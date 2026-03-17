@@ -1,0 +1,980 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Users, Activity, FileText, Plus, ArrowLeft, Search, 
+  Calendar, Heart, Thermometer, User, Phone, Home, 
+  Stethoscope, ClipboardList, Eye, Save, X, RotateCcw, Check, Filter, AlertCircle,
+  Download // Tambahkan icon Download untuk tombol install PWA
+} from 'lucide-react';
+
+// Import Firebase untuk Database Online
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, doc, setDoc, onSnapshot } from 'firebase/firestore';
+
+// Setup Konfigurasi Firebase Anda
+const firebaseConfig = {
+  apiKey: "AIzaSyBVXbveBRe8l_piZvSZC8PKynWAFjdxARA",
+  authDomain: "gsmapp-f1c14.firebaseapp.com",
+  projectId: "gsmapp-f1c14",
+  storageBucket: "gsmapp-f1c14.firebasestorage.app",
+  messagingSenderId: "1065084458505",
+  appId: "1:1065084458505:web:ff7cc995ae2618dc3a8ad8"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = firebaseConfig.projectId; // Menggunakan projectId Anda sebagai pengenal
+
+// --- INITIAL MOCK DATA ---
+const initialPatients = [
+  {
+    id: 'P-001',
+    name: 'Budi Santoso',
+    doctorName: 'dr. Andi Pratama',
+    age: 45,
+    gender: 'Laki-laki',
+    contact: '0812-3456-7890',
+    address: 'Jl. Merdeka No. 10, Pontianak',
+    records: [
+      {
+        id: 'R-001',
+        date: '2023-10-15',
+        bloodPressure: '120/80',
+        heartRate: 75,
+        temperature: 36.5,
+        symptoms: 'Pusing ringan dan pegal-pegal',
+        diagnosis: 'Kelelahan otot (Myalgia)',
+        notes: 'Istirahat yang cukup dan minum air putih.',
+      },
+      {
+        id: 'R-002',
+        date: '2023-11-20',
+        bloodPressure: '130/85',
+        heartRate: 80,
+        temperature: 37.0,
+        symptoms: 'Sakit kepala sebelah kanan',
+        diagnosis: 'Migrain',
+        notes: 'Resep obat pereda nyeri. Hindari stres.',
+      }
+    ]
+  },
+  {
+    id: 'P-002',
+    name: 'Siti Aminah',
+    doctorName: 'dr. Sarah Wijaya',
+    age: 32,
+    gender: 'Perempuan',
+    contact: '0856-7890-1234',
+    address: 'Jl. Gajah Mada, Pontianak',
+    records: [
+      {
+        id: 'R-003',
+        date: '2023-12-05',
+        bloodPressure: '110/70',
+        heartRate: 72,
+        temperature: 38.2,
+        symptoms: 'Demam tinggi, batuk berdahak',
+        diagnosis: 'Infeksi Saluran Pernapasan Akut (ISPA)',
+        notes: 'Resep antibiotik dan obat batuk. Kontrol 3 hari lagi.',
+      }
+    ]
+  }
+];
+
+export default function App() {
+  const [patients, setPatients] = useState([]);
+  const [currentView, setCurrentView] = useState('dashboard'); // dashboard, patients, detail, addPatient, addRecord
+  const [selectedPatientId, setSelectedPatientId] = useState(null);
+
+  // State untuk manajemen Database
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  // State untuk PWA (Progressive Web App)
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [isInstallable, setIsInstallable] = useState(false);
+
+  // Setup PWA: Registrasi Service Worker eksternal & event beforeinstallprompt
+  useEffect(() => {
+    // 1. Daftarkan Service Worker dari file eksternal (/sw.js)
+    // Tambahkan blok try-catch dan cek protokol agar tidak error di environment virtual/Canvas
+    try {
+      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+        navigator.serviceWorker.register('/sw.js')
+          .then(reg => console.log('Service Worker Registered!', reg.scope))
+          .catch(err => console.error('Service Worker Registration Failed!', err));
+      } else {
+        console.warn('PWA Service Worker dilewati karena berjalan di environment virtual.');
+      }
+    } catch (error) {
+      console.warn('Tidak dapat mendaftarkan Service Worker:', error.message);
+    }
+
+    // 2. Listen event untuk memunculkan tombol install
+    const handleBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+      setIsInstallable(true);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    };
+  }, []);
+
+  // Fungsi untuk memicu pop-up install
+  const handleInstallClick = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setDeferredPrompt(null);
+        setIsInstallable(false);
+      }
+    }
+  };
+
+  // Inisialisasi Autentikasi untuk Firebase Pribadi Anda
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        // Login secara anonim ke Firebase Anda
+        await signInAnonymously(auth);
+      } catch (error) {
+        console.error("Auth error:", error);
+        if (error.code === 'auth/operation-not-allowed') {
+          console.error("PENTING: Aktifkan 'Anonymous' sign-in di Firebase Console Anda!");
+        }
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  // Ambil data realtime dari Cloud Firestore
+  useEffect(() => {
+    if (!user) return;
+    setLoading(true);
+    
+    // Path khusus untuk penyimpanan aman
+    const patientsRef = collection(db, 'artifacts', appId, 'users', user.uid, 'patients');
+    
+    const unsubscribe = onSnapshot(patientsRef, (snapshot) => {
+      const patientsData = [];
+      snapshot.forEach((doc) => {
+        patientsData.push({ ...doc.data(), id: doc.id });
+      });
+      setPatients(patientsData);
+      setLoading(false);
+    }, (error) => {
+      console.error("Gagal mengambil data database:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const selectedPatient = patients.find(p => p.id === selectedPatientId);
+
+  const navigateTo = (view, patientId = null) => {
+    setCurrentView(view);
+    if (patientId) setSelectedPatientId(patientId);
+  };
+
+  // --- SUB-COMPONENTS ---
+  const TopNav = () => (
+    <header className="bg-blue-900 text-white sticky top-0 z-20 shadow-md">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex justify-between items-center h-16">
+          {/* Logo */}
+          <div 
+            className="flex items-center space-x-3 cursor-pointer"
+            onClick={() => navigateTo('dashboard')}
+          >
+            <Activity className="h-8 w-8 text-blue-300" />
+            <span className="text-xl md:text-2xl font-bold tracking-wider">Griya Sehat Maryam</span>
+          </div>
+          
+          {/* Navigation Menu */}
+          <nav className="flex space-x-2 md:space-x-4 items-center">
+            {/* Tombol Install PWA - Hanya muncul jika bisa diinstall */}
+            {isInstallable && (
+              <button 
+                onClick={handleInstallClick}
+                className="flex items-center space-x-1 p-2 bg-yellow-400 hover:bg-yellow-500 text-blue-900 font-bold rounded-lg transition-colors mr-2 shadow-sm text-sm"
+                title="Install ke HP/Laptop"
+              >
+                <Download className="h-4 w-4" />
+                <span className="hidden sm:inline">Install App</span>
+              </button>
+            )}
+
+            <button 
+              onClick={() => navigateTo('dashboard')}
+              className={`p-2 rounded-lg transition-colors ${currentView === 'dashboard' ? 'bg-blue-800 text-white' : 'text-blue-100 hover:bg-blue-800'}`}
+              title="Dashboard"
+            >
+              <Home className="h-5 w-5" />
+            </button>
+            <button 
+              onClick={() => navigateTo('patients')}
+              className={`p-2 rounded-lg transition-colors ${(currentView === 'patients' || currentView === 'detail' || currentView === 'addRecord') ? 'bg-blue-800 text-white' : 'text-blue-100 hover:bg-blue-800'}`}
+              title="Data Pasien"
+            >
+              <Users className="h-5 w-5" />
+            </button>
+            <button 
+              onClick={() => navigateTo('addPatient')}
+              className={`p-2 rounded-lg transition-colors ${currentView === 'addPatient' ? 'bg-blue-800 text-white' : 'text-blue-100 hover:bg-blue-800'}`}
+              title="Tambah Pasien Baru"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
+          </nav>
+        </div>
+      </div>
+    </header>
+  );
+
+  const Dashboard = () => {
+    const [showDateModal, setShowDateModal] = useState(false);
+    const [dateRange, setDateRange] = useState({ start: '', end: '' });
+
+    // Menggabungkan semua rekam medis untuk ditampilkan
+    let allRecords = patients.flatMap(p => p.records.map(r => ({ ...r, patientName: p.name, patientId: p.id })));
+    
+    // Logika untuk menyaring berdasarkan tanggal jika filter diaktifkan
+    if (dateRange.start) {
+      allRecords = allRecords.filter(r => r.date >= dateRange.start);
+    }
+    if (dateRange.end) {
+      allRecords = allRecords.filter(r => r.date <= dateRange.end);
+    }
+
+    // Menghitung total pasien dan rekam medis berdasarkan hasil filter
+    const isFilterActive = dateRange.start !== '' || dateRange.end !== '';
+    const totalRecords = allRecords.length;
+    
+    // Jika ada filter, hitung jumlah pasien unik dari data yang difilter. Jika tidak, tampilkan semua pasien.
+    const totalPatients = isFilterActive 
+      ? new Set(allRecords.map(r => r.patientId)).size 
+      : patients.length;
+
+    const recentRecords = allRecords
+      .sort((a, b) => new Date(b.date) - new Date(a.date))
+      .slice(0, 5);
+
+    // Menghitung keluhan terbanyak
+    const symptomCounts = {};
+    allRecords.forEach(r => {
+      const symptom = r.symptoms.trim();
+      if (symptom) {
+        symptomCounts[symptom] = (symptomCounts[symptom] || 0) + 1;
+      }
+    });
+    
+    const topSymptoms = Object.entries(symptomCounts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+
+    // Menghitung frekuensi kunjungan pasien
+    const visitCounts = {};
+    const patientNames = {};
+    allRecords.forEach(r => {
+      visitCounts[r.patientId] = (visitCounts[r.patientId] || 0) + 1;
+      patientNames[r.patientId] = r.patientName;
+    });
+
+    const visitFrequencies = Object.entries(visitCounts)
+      .map(([id, count]) => ({ id, name: patientNames[id], count }))
+      .sort((a, b) => b.count - a.count); // Urutkan dari yang paling sering
+
+    return (
+      <div className="p-6 max-w-6xl mx-auto">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 space-y-4 sm:space-y-0">
+          <h2 className="text-2xl font-bold text-gray-800">Ringkasan Sistem</h2>
+          <button 
+            onClick={() => setShowDateModal(true)}
+            title="Filter Tanggal"
+            className="p-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors shadow-sm"
+          >
+            <Filter className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Modal Pop-up Filter Tanggal */}
+        {showDateModal && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">
+            <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md">
+              <div className="flex justify-between items-center mb-4">
+                <h3 className="text-xl font-bold text-gray-800">Filter Waktu Pemeriksaan</h3>
+                <button onClick={() => setShowDateModal(false)} title="Tutup" className="text-gray-400 hover:text-gray-600">
+                  <X className="h-6 w-6" />
+                </button>
+              </div>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Mulai Tanggal</label>
+                  <input 
+                    type="date" 
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                    value={dateRange.start}
+                    onChange={(e) => setDateRange({...dateRange, start: e.target.value})}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Sampai Tanggal</label>
+                  <input 
+                    type="date" 
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                    value={dateRange.end}
+                    onChange={(e) => setDateRange({...dateRange, end: e.target.value})}
+                  />
+                </div>
+              </div>
+              <div className="mt-6 flex justify-end space-x-3">
+                <button 
+                  onClick={() => {
+                    setDateRange({ start: '', end: '' });
+                    setShowDateModal(false);
+                  }}
+                  title="Reset Filter"
+                  className="p-2 text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
+                >
+                  <RotateCcw className="h-5 w-5" />
+                </button>
+                <button 
+                  onClick={() => setShowDateModal(false)}
+                  title="Terapkan Filter"
+                  className="p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors shadow-sm"
+                >
+                  <Check className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+          <div className="bg-white rounded-xl shadow-sm p-6 flex items-center border border-gray-100">
+            <div className="bg-blue-100 p-4 rounded-full mr-4">
+              <Users className="h-8 w-8 text-blue-600" />
+            </div>
+            <div>
+              <p className="text-sm text-gray-500 font-medium">Total Pasien Terdaftar</p>
+              <p className="text-3xl font-bold text-gray-800">{totalPatients}</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-xl shadow-sm p-6 flex items-center border border-gray-100">
+            <div className="bg-green-100 p-4 rounded-full mr-4">
+              <ClipboardList className="h-8 w-8 text-green-600" />
+            </div>
+            <div>
+              <p className="text-sm text-gray-500 font-medium">Total Rekam Medis</p>
+              <p className="text-3xl font-bold text-gray-800">{totalRecords}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Tabel Pemeriksaan Terbaru */}
+          <div className="lg:col-span-2">
+            <h3 className="text-xl font-bold text-gray-800 mb-4">Pemeriksaan Terbaru</h3>
+            <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50 text-gray-600 text-sm uppercase tracking-wider border-b">
+                      <th className="p-4 font-medium">Tanggal</th>
+                      <th className="p-4 font-medium">Nama Pasien</th>
+                      <th className="p-4 font-medium">Keluhan</th>
+                      <th className="p-4 font-medium text-center">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {recentRecords.length > 0 ? recentRecords.map((record, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50 transition-colors">
+                        <td className="p-4 text-sm text-gray-700 whitespace-nowrap">{record.date}</td>
+                        <td className="p-4 text-sm font-medium text-gray-900 whitespace-nowrap">{record.patientName}</td>
+                        <td className="p-4 text-sm text-gray-600 truncate max-w-[200px]">{record.symptoms}</td>
+                        <td className="p-4 text-center">
+                          <button 
+                            onClick={() => navigateTo('detail', record.patientId)}
+                            title="Lihat Detail Pasien"
+                            className="text-blue-600 hover:text-blue-800 p-2 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors inline-block"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    )) : (
+                      <tr><td colSpan="4" className="p-4 text-center text-gray-500">Belum ada riwayat pemeriksaan.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* Kolom Kanan: Stack Panel */}
+          <div className="space-y-6">
+            {/* Daftar Keluhan Terbanyak */}
+            <div>
+              <h3 className="text-xl font-bold text-gray-800 mb-4">Keluhan Terbanyak</h3>
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                {topSymptoms.length > 0 ? (
+                  <ul className="divide-y divide-gray-100">
+                    {topSymptoms.map((item, idx) => (
+                      <li key={idx} className="py-3 flex justify-between items-center group">
+                        <div className="flex items-center space-x-3 overflow-hidden">
+                          <div className="bg-orange-50 p-2 rounded-lg flex-shrink-0 text-orange-500">
+                            <AlertCircle className="h-4 w-4" />
+                          </div>
+                          <p className="text-sm font-medium text-gray-700 truncate" title={item.name}>
+                            {item.name}
+                          </p>
+                        </div>
+                        <span className="ml-3 bg-gray-100 text-gray-600 text-xs font-bold px-2 py-1 rounded-full">
+                          {item.count}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-center py-6 text-gray-500 text-sm">
+                    Tidak ada data keluhan.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Frekuensi Kunjungan Pasien */}
+            <div>
+              <h3 className="text-xl font-bold text-gray-800 mb-4">Frekuensi Kunjungan</h3>
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 max-h-[300px] overflow-y-auto">
+                {visitFrequencies.length > 0 ? (
+                  <ul className="divide-y divide-gray-100">
+                    {visitFrequencies.map((item, idx) => (
+                      <li key={idx} className="py-3 flex justify-between items-center group">
+                        <div className="flex items-center space-x-3 overflow-hidden">
+                          <div className="bg-blue-50 p-2 rounded-full flex-shrink-0 text-blue-500">
+                            <User className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-medium text-gray-700 truncate" title={item.name}>
+                              {item.name}
+                            </p>
+                            <p className="text-xs text-gray-400">{item.id}</p>
+                          </div>
+                        </div>
+                        <span className="ml-3 bg-blue-100 text-blue-700 text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap">
+                          {item.count} kali
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-center py-6 text-gray-500 text-sm">
+                    Belum ada data kunjungan.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const PatientList = () => {
+    const [searchQuery, setSearchQuery] = useState('');
+
+    const filteredPatients = patients.filter(p => 
+      p.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+      p.id.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+
+    return (
+      <div className="p-6 max-w-6xl mx-auto">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 space-y-4 md:space-y-0">
+          <h2 className="text-2xl font-bold text-gray-800">Daftar Pasien</h2>
+          <button 
+            onClick={() => navigateTo('addPatient')}
+            title="Tambah Pasien Baru"
+            className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded-lg transition-colors shadow-sm"
+          >
+            <Plus className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 flex items-center">
+          <Search className="text-gray-400 mr-3 h-5 w-5" />
+          <input 
+            type="text" 
+            placeholder="Cari nama atau ID pasien..." 
+            className="w-full outline-none text-gray-700 bg-transparent"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {filteredPatients.map(patient => (
+            <div key={patient.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 hover:shadow-md transition-shadow">
+              <div className="flex justify-between items-start mb-4">
+                <div className="flex items-center space-x-3">
+                  <div className="bg-blue-100 p-3 rounded-full">
+                    <User className="h-6 w-6 text-blue-600" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-900">{patient.name}</h3>
+                    <p className="text-xs text-gray-500">{patient.id}</p>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-2 mb-4">
+                <p className="text-sm text-gray-600"><span className="font-medium">Umur:</span> {patient.age} tahun</p>
+                <p className="text-sm text-gray-600"><span className="font-medium">J.Kelamin:</span> {patient.gender}</p>
+                <p className="text-sm text-gray-600 flex items-center"><Phone className="h-3 w-3 mr-1"/> {patient.contact}</p>
+              </div>
+              <div className="pt-4 border-t border-gray-100 flex justify-between items-center">
+                <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-md font-medium text-blue-700">
+                  {patient.records.length} Kunjungan
+                </span>
+                <button 
+                  onClick={() => navigateTo('detail', patient.id)}
+                  title="Lihat Detail"
+                  className="text-blue-600 hover:text-blue-800 p-2 bg-blue-50 rounded-lg transition-colors"
+                >
+                  <Eye className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+          {filteredPatients.length === 0 && (
+            <div className="col-span-full text-center py-10 text-gray-500">
+              Tidak ada pasien yang ditemukan.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const PatientDetail = () => {
+    if (!selectedPatient) return null;
+
+    return (
+      <div className="p-6 max-w-5xl mx-auto">
+        <button 
+          onClick={() => navigateTo('patients')}
+          title="Kembali ke Daftar Pasien"
+          className="text-gray-500 hover:text-gray-800 p-2 bg-gray-100 rounded-lg mb-6 transition-colors inline-block"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+
+        {/* Profil Pasien */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 mb-8 flex flex-col md:flex-row gap-6">
+          <div className="flex-shrink-0 bg-blue-50 p-6 rounded-xl flex flex-col items-center justify-center md:w-48">
+            <User className="h-16 w-16 text-blue-400 mb-2" />
+            <h2 className="text-xl font-bold text-gray-800 text-center">{selectedPatient.name}</h2>
+            <p className="text-sm text-gray-500">{selectedPatient.id}</p>
+            <span className="mt-3 bg-blue-100 text-blue-800 text-xs font-bold px-3 py-1 rounded-full">
+              Total {selectedPatient.records.length} Kunjungan
+            </span>
+          </div>
+          <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <p className="text-sm text-gray-500">Umur</p>
+              <p className="font-medium text-gray-800">{selectedPatient.age} Tahun</p>
+            </div>
+            <div>
+              <p className="text-sm text-gray-500">Jenis Kelamin</p>
+              <p className="font-medium text-gray-800">{selectedPatient.gender}</p>
+            </div>
+            <div>
+              <p className="text-sm text-gray-500">Dokter Penanggung Jawab</p>
+              <p className="font-medium text-gray-800">{selectedPatient.doctorName || '-'}</p>
+            </div>
+            <div>
+              <p className="text-sm text-gray-500">Kontak</p>
+              <p className="font-medium text-gray-800">{selectedPatient.contact}</p>
+            </div>
+            <div>
+              <p className="text-sm text-gray-500">Alamat</p>
+              <p className="font-medium text-gray-800">{selectedPatient.address}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Header Riwayat */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 space-y-4 sm:space-y-0">
+          <h3 className="text-xl font-bold text-gray-800 flex items-center">
+            <FileText className="h-6 w-6 mr-2 text-blue-600" /> 
+            Riwayat Pemeriksaan
+          </h3>
+          <button 
+            onClick={() => navigateTo('addRecord', selectedPatient.id)}
+            title="Tambah Pemeriksaan"
+            className="bg-green-600 hover:bg-green-700 text-white p-2 rounded-lg transition-colors shadow-sm"
+          >
+            <Plus className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Daftar Riwayat */}
+        <div className="space-y-6">
+          {selectedPatient.records.map((record, idx) => (
+            <div key={idx} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-1 h-full bg-blue-500"></div>
+              
+              <div className="flex items-center text-sm text-gray-500 mb-4 bg-gray-50 inline-block px-3 py-1 rounded-full border border-gray-200">
+                <Calendar className="h-4 w-4 mr-2" />
+                {record.date} <span className="ml-2 text-xs opacity-70">({record.id})</span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-4">
+                <div className="flex items-center space-x-3 bg-red-50 p-3 rounded-lg">
+                  <Heart className="h-6 w-6 text-red-500" />
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase tracking-wide">Tekanan Darah</p>
+                    <p className="font-bold text-gray-800">{record.bloodPressure} <span className="text-xs font-normal">mmHg</span></p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-3 bg-rose-50 p-3 rounded-lg">
+                  <Activity className="h-6 w-6 text-rose-500" />
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase tracking-wide">Detak Jantung</p>
+                    <p className="font-bold text-gray-800">{record.heartRate} <span className="text-xs font-normal">bpm</span></p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-3 bg-orange-50 p-3 rounded-lg">
+                  <Thermometer className="h-6 w-6 text-orange-500" />
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase tracking-wide">Suhu Tubuh</p>
+                    <p className="font-bold text-gray-800">{record.temperature} <span className="text-xs font-normal">°C</span></p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6 border-t border-gray-100 pt-6">
+                <div>
+                  <p className="text-sm font-semibold text-gray-700 mb-1 flex items-center">
+                    <User className="h-4 w-4 mr-1 text-gray-400" /> Keluhan Pasien
+                  </p>
+                  <p className="text-gray-600 bg-gray-50 p-3 rounded-lg min-h-[4rem]">{record.symptoms}</p>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-gray-700 mb-1 flex items-center">
+                    <Stethoscope className="h-4 w-4 mr-1 text-gray-400" /> Diagnosis
+                  </p>
+                  <p className="text-gray-600 bg-blue-50 p-3 rounded-lg min-h-[4rem]">{record.diagnosis}</p>
+                </div>
+              </div>
+              
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-gray-700 mb-1">Catatan / Resep:</p>
+                <p className="text-gray-600 text-sm italic">{record.notes || '-'}</p>
+              </div>
+            </div>
+          ))}
+          {selectedPatient.records.length === 0 && (
+            <div className="text-center py-12 bg-white rounded-xl border border-dashed border-gray-300">
+              <ClipboardList className="h-12 w-12 text-gray-300 mx-auto mb-3" />
+              <p className="text-gray-500">Belum ada riwayat pemeriksaan untuk pasien ini.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const AddPatientForm = () => {
+    const [newPatient, setNewPatient] = useState({ name: '', doctorName: '', age: '', gender: 'Laki-laki', contact: '', address: '' });
+
+    const handleAddPatient = async (e) => {
+      e.preventDefault();
+      if (!user) return; // Pastikan sudah terhubung ke db
+      
+      const newId = `P-${String(patients.length + 1).padStart(3, '0')}`;
+      const patientToAdd = { ...newPatient, id: newId, records: [] };
+      
+      try {
+        // Menyimpan data ke cloud
+        const patientRef = doc(db, 'artifacts', appId, 'users', user.uid, 'patients', newId);
+        await setDoc(patientRef, patientToAdd);
+        setCurrentView('patients');
+      } catch (error) {
+        console.error("Gagal menyimpan pasien:", error);
+      }
+    };
+
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <h2 className="text-2xl font-bold text-gray-800 mb-6">Pendaftaran Pasien Baru</h2>
+        <form onSubmit={handleAddPatient} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 md:p-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Kolom Nama Lengkap Ditambahkan */}
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-2">Nama Lengkap</label>
+            <input 
+              required
+              type="text" 
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              value={newPatient.name}
+              onChange={(e) => setNewPatient({...newPatient, name: e.target.value})}
+              placeholder="Masukkan nama lengkap pasien"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-2">Nama Dokter Penanggung Jawab</label>
+            <input 
+              required
+              type="text" 
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              value={newPatient.doctorName}
+              onChange={(e) => setNewPatient({...newPatient, doctorName: e.target.value})}
+              placeholder="Masukkan nama dokter yang menangani"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Umur (Tahun)</label>
+            <input 
+              required
+              type="number" 
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              value={newPatient.age}
+              onChange={(e) => setNewPatient({...newPatient, age: e.target.value})}
+              placeholder="Contoh: 35"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Jenis Kelamin</label>
+            <select 
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              value={newPatient.gender}
+              onChange={(e) => setNewPatient({...newPatient, gender: e.target.value})}
+            >
+              <option value="Laki-laki">Laki-laki</option>
+              <option value="Perempuan">Perempuan</option>
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-2">Nomor Telepon / HP</label>
+            <input 
+              required
+              type="tel" 
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              value={newPatient.contact}
+              onChange={(e) => setNewPatient({...newPatient, contact: e.target.value})}
+              placeholder="Contoh: 0812..."
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-2">Alamat Lengkap</label>
+            <textarea 
+              required
+              rows="3"
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all resize-none"
+              value={newPatient.address}
+              onChange={(e) => setNewPatient({...newPatient, address: e.target.value})}
+              placeholder="Masukkan alamat domisili"
+            ></textarea>
+          </div>
+        </div>
+        <div className="mt-8 flex justify-end space-x-4">
+          <button 
+            type="button" 
+            onClick={() => navigateTo('patients')}
+            title="Batal"
+            className="p-3 bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-800 rounded-lg transition-colors"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <button 
+            type="submit" 
+            title="Simpan Data Pasien"
+            className="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-lg transition-colors shadow-sm"
+          >
+            <Save className="h-5 w-5" />
+          </button>
+        </div>
+      </form>
+    </div>
+    );
+  };
+
+  const AddRecordForm = () => {
+    const [newRecord, setNewRecord] = useState({ date: new Date().toISOString().split('T')[0], bloodPressure: '', heartRate: '', temperature: '', symptoms: '', diagnosis: '', notes: '' });
+
+    if (!selectedPatient) return null;
+
+    const handleAddRecord = async (e) => {
+      e.preventDefault();
+      if (!user || !selectedPatient) return;
+      
+      const newRecordId = `R-${Date.now().toString().slice(-4)}`;
+      const updatedRecords = [{ ...newRecord, id: newRecordId }, ...selectedPatient.records];
+      
+      try {
+        // Update data pasien di cloud beserta rekaman barunya
+        const patientRef = doc(db, 'artifacts', appId, 'users', user.uid, 'patients', selectedPatient.id);
+        await setDoc(patientRef, { ...selectedPatient, records: updatedRecords });
+        setCurrentView('detail');
+      } catch (error) {
+        console.error("Gagal menyimpan pemeriksaan:", error);
+      }
+    };
+
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <button 
+          onClick={() => navigateTo('detail', selectedPatient.id)}
+          title="Batal & Kembali"
+          className="text-gray-500 hover:text-gray-800 p-2 bg-gray-100 rounded-lg mb-6 transition-colors inline-block"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+
+        <h2 className="text-2xl font-bold text-gray-800 mb-2">Tambah Pemeriksaan Baru</h2>
+        <p className="text-gray-500 mb-6">Pasien: <span className="font-semibold text-gray-700">{selectedPatient.name}</span> ({selectedPatient.id})</p>
+        
+        <form onSubmit={handleAddRecord} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 md:p-8">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+            <div className="md:col-span-3">
+              <label className="block text-sm font-medium text-gray-700 mb-2">Tanggal Pemeriksaan</label>
+              <input 
+                required
+                type="date" 
+                className="w-full md:w-1/3 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                value={newRecord.date}
+                onChange={(e) => setNewRecord({...newRecord, date: e.target.value})}
+              />
+            </div>
+
+            {/* Vital Signs */}
+            <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
+              <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center"><Heart className="h-4 w-4 mr-1 text-red-500"/> Tensi Darah</label>
+              <div className="relative">
+                <input 
+                  type="text" 
+                  required
+                  className="w-full px-4 py-2 pr-16 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
+                  placeholder="cth: 120/80"
+                  value={newRecord.bloodPressure}
+                  onChange={(e) => setNewRecord({...newRecord, bloodPressure: e.target.value})}
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">mmHg</span>
+              </div>
+            </div>
+            <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
+              <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center"><Activity className="h-4 w-4 mr-1 text-rose-500"/> Detak Jantung</label>
+              <div className="relative">
+                <input 
+                  type="number" 
+                  required
+                  className="w-full px-4 py-2 pr-12 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
+                  placeholder="cth: 75"
+                  value={newRecord.heartRate}
+                  onChange={(e) => setNewRecord({...newRecord, heartRate: e.target.value})}
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">bpm</span>
+              </div>
+            </div>
+            <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
+              <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center"><Thermometer className="h-4 w-4 mr-1 text-orange-500"/> Suhu Tubuh</label>
+               <div className="relative">
+                <input 
+                  type="number" 
+                  step="0.1"
+                  required
+                  className="w-full px-4 py-2 pr-10 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
+                  placeholder="cth: 36.5"
+                  value={newRecord.temperature}
+                  onChange={(e) => setNewRecord({...newRecord, temperature: e.target.value})}
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">°C</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-6">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Keluhan / Gejala Utama</label>
+              <textarea 
+                required
+                rows="2"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none resize-none"
+                value={newRecord.symptoms}
+                onChange={(e) => setNewRecord({...newRecord, symptoms: e.target.value})}
+                placeholder="Deskripsikan keluhan pasien..."
+              ></textarea>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Diagnosis Medis</label>
+              <input 
+                required
+                type="text" 
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                value={newRecord.diagnosis}
+                onChange={(e) => setNewRecord({...newRecord, diagnosis: e.target.value})}
+                placeholder="Hasil diagnosis..."
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Catatan Tindakan / Resep Obat</label>
+              <textarea 
+                rows="3"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none resize-none"
+                value={newRecord.notes}
+                onChange={(e) => setNewRecord({...newRecord, notes: e.target.value})}
+                placeholder="Catatan tambahan, saran, atau resep obat yang diberikan..."
+              ></textarea>
+            </div>
+          </div>
+
+          <div className="mt-8 flex justify-end">
+            <button 
+              type="submit" 
+              title="Simpan Pemeriksaan"
+              className="bg-green-600 hover:bg-green-700 text-white p-3 rounded-lg transition-colors shadow-md"
+            >
+              <Save className="h-5 w-5" />
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  };
+
+  // --- RENDER ---
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center font-sans">
+        <div className="text-center text-blue-600 flex flex-col items-center">
+          <Activity className="h-12 w-12 animate-pulse mb-4" />
+          <p className="font-semibold text-lg">Menghubungkan ke Database Cloud...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
+      <TopNav />
+      <main className="flex-1 overflow-y-auto w-full">
+        {currentView === 'dashboard' && <Dashboard />}
+        {currentView === 'patients' && <PatientList />}
+        {currentView === 'detail' && <PatientDetail />}
+        {currentView === 'addPatient' && <AddPatientForm />}
+        {currentView === 'addRecord' && <AddRecordForm />}
+      </main>
+    </div>
+  );
+}
