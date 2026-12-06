@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "gsmapp-f1c14",
     "public": ".",
     "ignore": [
       "firebase.json",
