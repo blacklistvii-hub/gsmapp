@@ -5,8 +5,13 @@
     "ignore": [
       "firebase.json",
       ".firebaserc",
+      ".git",
+      ".git/**",
+      "**/.git/**",
+      ".firebase/**",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "sw.js"
     ]
   }
 }
