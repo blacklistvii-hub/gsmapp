@@ -1,980 +1,1252 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Users, Activity, FileText, Plus, ArrowLeft, Search, 
-  Calendar, Heart, Thermometer, User, Phone, Home, 
-  Stethoscope, ClipboardList, Eye, Save, X, RotateCcw, Check, Filter, AlertCircle,
-  Download // Tambahkan icon Download untuk tombol install PWA
-} from 'lucide-react';
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0F766E" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.json" />
+  <title>GSM Care — Rekam Medis &amp; Pantauan Harian Ashqaf &amp; Maryam College</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=14" />
+</head>
+<body>
 
-// Import Firebase untuk Database Online
-import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore, collection, doc, setDoc, onSnapshot } from 'firebase/firestore';
+  <!-- ==================== AUTH / SPLASH SCREEN ==================== -->
+  <div id="authGate" class="auth-gate">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14M5 12h14"/>
+          <rect x="3" y="3" width="18" height="18" rx="5" stroke-width="1.8"/>
+        </svg>
+      </div>
+      <h1 class="auth-title">GSM Care</h1>
+      <p class="auth-sub">Sistem Rekam Medis &amp; Pantauan Harian<br/><strong>Ashqaf &amp; Maryam College</strong></p>
 
-// Setup Konfigurasi Firebase Anda
-const firebaseConfig = {
-  apiKey: "AIzaSyBVXbveBRe8l_piZvSZC8PKynWAFjdxARA",
-  authDomain: "gsmapp-f1c14.firebaseapp.com",
-  projectId: "gsmapp-f1c14",
-  storageBucket: "gsmapp-f1c14.firebasestorage.app",
-  messagingSenderId: "1065084458505",
-  appId: "1:1065084458505:web:ff7cc995ae2618dc3a8ad8"
-};
+      <!-- Loading state -->
+      <div id="authLoading" class="auth-state">
+        <div class="spinner"></div>
+        <p class="muted-sm" style="margin-top:10px;">Menghubungkan ke Firebase Cloud...</p>
+      </div>
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const appId = firebaseConfig.projectId; // Menggunakan projectId Anda sebagai pengenal
+      <!-- Sign-in prompt -->
+      <div id="authLoginBox" class="auth-state hidden">
+        <div class="auth-feature-list">
+          <div>🏥 <strong>Standar RS (SOAP &amp; Triase 🔴🟡🟢)</strong></div>
+          <div>📱 <strong>Sinkron Real-Time 5 HP Sekaligus</strong></div>
+          <div>🔒 <strong>Privat — Khusus Tim GSM &amp; Pimpinan</strong></div>
+        </div>
+        <button id="btnGoogleLogin" class="btn-google" onclick="app.loginWithGoogle()">
+          <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+          <span>Masuk dengan Akun Google</span>
+        </button>
+        <p id="authErrorMsg" class="auth-error hidden"></p>
+      </div>
 
-// --- INITIAL MOCK DATA ---
-const initialPatients = [
-  {
-    id: 'P-001',
-    name: 'Budi Santoso',
-    doctorName: 'dr. Andi Pratama',
-    age: 45,
-    gender: 'Laki-laki',
-    contact: '0812-3456-7890',
-    address: 'Jl. Merdeka No. 10, Pontianak',
-    records: [
-      {
-        id: 'R-001',
-        date: '2023-10-15',
-        bloodPressure: '120/80',
-        heartRate: 75,
-        temperature: 36.5,
-        symptoms: 'Pusing ringan dan pegal-pegal',
-        diagnosis: 'Kelelahan otot (Myalgia)',
-        notes: 'Istirahat yang cukup dan minum air putih.',
-      },
-      {
-        id: 'R-002',
-        date: '2023-11-20',
-        bloodPressure: '130/85',
-        heartRate: 80,
-        temperature: 37.0,
-        symptoms: 'Sakit kepala sebelah kanan',
-        diagnosis: 'Migrain',
-        notes: 'Resep obat pereda nyeri. Hindari stres.',
-      }
-    ]
-  },
-  {
-    id: 'P-002',
-    name: 'Siti Aminah',
-    doctorName: 'dr. Sarah Wijaya',
-    age: 32,
-    gender: 'Perempuan',
-    contact: '0856-7890-1234',
-    address: 'Jl. Gajah Mada, Pontianak',
-    records: [
-      {
-        id: 'R-003',
-        date: '2023-12-05',
-        bloodPressure: '110/70',
-        heartRate: 72,
-        temperature: 38.2,
-        symptoms: 'Demam tinggi, batuk berdahak',
-        diagnosis: 'Infeksi Saluran Pernapasan Akut (ISPA)',
-        notes: 'Resep antibiotik dan obat batuk. Kontrol 3 hari lagi.',
-      }
-    ]
-  }
-];
+      <!-- Unauthorized state (Signed in with Google, but email not whitelisted yet) -->
+      <div id="authPendingBox" class="auth-state hidden">
+        <div class="pending-badge">🔒 Akses Belum Terdaftar</div>
+        <p class="muted" style="margin:8px 0 10px;">
+          Akun Google Anda belum terdaftar dalam daftar Tim GSM / Pimpinan Ashqaf &amp; Maryam College:
+        </p>
+        <div class="email-pill mono" id="pendingEmailText">-</div>
+        <p class="muted-sm" style="margin:10px 0 14px;">
+          Kirimkan email di atas ke Admin GSM agar ditambahkan di menu <strong>Kelola Petugas</strong>.
+        </p>
+        <div class="two-col">
+          <button class="btn-primary" onclick="app.copyPendingEmail()">📋 Salin Email</button>
+          <button class="btn-secondary" onclick="app.logout()">Keluar / Ganti Akun</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
-export default function App() {
-  const [patients, setPatients] = useState([]);
-  const [currentView, setCurrentView] = useState('dashboard'); // dashboard, patients, detail, addPatient, addRecord
-  const [selectedPatientId, setSelectedPatientId] = useState(null);
-
-  // State untuk manajemen Database
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  // State untuk PWA (Progressive Web App)
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [isInstallable, setIsInstallable] = useState(false);
-
-  // Setup PWA: Registrasi Service Worker eksternal & event beforeinstallprompt
-  useEffect(() => {
-    // 1. Daftarkan Service Worker dari file eksternal (/sw.js)
-    // Tambahkan blok try-catch dan cek protokol agar tidak error di environment virtual/Canvas
-    try {
-      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-        navigator.serviceWorker.register('/sw.js')
-          .then(reg => console.log('Service Worker Registered!', reg.scope))
-          .catch(err => console.error('Service Worker Registration Failed!', err));
-      } else {
-        console.warn('PWA Service Worker dilewati karena berjalan di environment virtual.');
-      }
-    } catch (error) {
-      console.warn('Tidak dapat mendaftarkan Service Worker:', error.message);
-    }
-
-    // 2. Listen event untuk memunculkan tombol install
-    const handleBeforeInstallPrompt = (e) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-      setIsInstallable(true);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    };
-  }, []);
-
-  // Fungsi untuk memicu pop-up install
-  const handleInstallClick = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') {
-        setDeferredPrompt(null);
-        setIsInstallable(false);
-      }
-    }
-  };
-
-  // Inisialisasi Autentikasi untuk Firebase Pribadi Anda
-  useEffect(() => {
-    const initAuth = async () => {
-      try {
-        // Login secara anonim ke Firebase Anda
-        await signInAnonymously(auth);
-      } catch (error) {
-        console.error("Auth error:", error);
-        if (error.code === 'auth/operation-not-allowed') {
-          console.error("PENTING: Aktifkan 'Anonymous' sign-in di Firebase Console Anda!");
-        }
-      }
-    };
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, setUser);
-    return () => unsubscribe();
-  }, []);
-
-  // Ambil data realtime dari Cloud Firestore
-  useEffect(() => {
-    if (!user) return;
-    setLoading(true);
-    
-    // Path khusus untuk penyimpanan aman
-    const patientsRef = collection(db, 'artifacts', appId, 'users', user.uid, 'patients');
-    
-    const unsubscribe = onSnapshot(patientsRef, (snapshot) => {
-      const patientsData = [];
-      snapshot.forEach((doc) => {
-        patientsData.push({ ...doc.data(), id: doc.id });
-      });
-      setPatients(patientsData);
-      setLoading(false);
-    }, (error) => {
-      console.error("Gagal mengambil data database:", error);
-      setLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, [user]);
-
-  const selectedPatient = patients.find(p => p.id === selectedPatientId);
-
-  const navigateTo = (view, patientId = null) => {
-    setCurrentView(view);
-    if (patientId) setSelectedPatientId(patientId);
-  };
-
-  // --- SUB-COMPONENTS ---
-  const TopNav = () => (
-    <header className="bg-blue-900 text-white sticky top-0 z-20 shadow-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
-          {/* Logo */}
-          <div 
-            className="flex items-center space-x-3 cursor-pointer"
-            onClick={() => navigateTo('dashboard')}
-          >
-            <Activity className="h-8 w-8 text-blue-300" />
-            <span className="text-xl md:text-2xl font-bold tracking-wider">Griya Sehat Maryam</span>
+  <!-- ==================== MAIN APP SHELL ==================== -->
+  <div id="appShell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M5 12h14"/>
+              <rect x="3" y="3" width="18" height="18" rx="5" stroke-width="1.8"/>
+            </svg>
           </div>
-          
-          {/* Navigation Menu */}
-          <nav className="flex space-x-2 md:space-x-4 items-center">
-            {/* Tombol Install PWA - Hanya muncul jika bisa diinstall */}
-            {isInstallable && (
-              <button 
-                onClick={handleInstallClick}
-                className="flex items-center space-x-1 p-2 bg-yellow-400 hover:bg-yellow-500 text-blue-900 font-bold rounded-lg transition-colors mr-2 shadow-sm text-sm"
-                title="Install ke HP/Laptop"
-              >
-                <Download className="h-4 w-4" />
-                <span className="hidden sm:inline">Install App</span>
-              </button>
-            )}
+          <div>
+            <div class="brand-title">
+              GSM Care
+              <span class="live-pill" id="cloudSyncPill"><span class="dot-online"></span> LIVE CLOUD</span>
+            </div>
+            <div class="brand-sub">Ashqaf &amp; Maryam College • Multi-HP</div>
+          </div>
+        </div>
 
-            <button 
-              onClick={() => navigateTo('dashboard')}
-              className={`p-2 rounded-lg transition-colors ${currentView === 'dashboard' ? 'bg-blue-800 text-white' : 'text-blue-100 hover:bg-blue-800'}`}
-              title="Dashboard"
-            >
-              <Home className="h-5 w-5" />
-            </button>
-            <button 
-              onClick={() => navigateTo('patients')}
-              className={`p-2 rounded-lg transition-colors ${(currentView === 'patients' || currentView === 'detail' || currentView === 'addRecord') ? 'bg-blue-800 text-white' : 'text-blue-100 hover:bg-blue-800'}`}
-              title="Data Pasien"
-            >
-              <Users className="h-5 w-5" />
-            </button>
-            <button 
-              onClick={() => navigateTo('addPatient')}
-              className={`p-2 rounded-lg transition-colors ${currentView === 'addPatient' ? 'bg-blue-800 text-white' : 'text-blue-100 hover:bg-blue-800'}`}
-              title="Tambah Pasien Baru"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-          </nav>
+        <div class="topbar-controls">
+          <div class="shift-toggle" role="group" aria-label="Pilih Shift">
+            <button id="btnShiftPagi" class="shift-btn active" onclick="app.setShift('Pagi')">☀️ Pagi</button>
+            <button id="btnShiftMalam" class="shift-btn" onclick="app.setShift('Malam')">🌙 Malam</button>
+          </div>
+          <button class="staff-chip" id="btnStaffSwitch" onclick="app.openStaffModal()" title="Profil, Kelola Petugas & Pengaturan">
+            <span id="currentRoleEmoji">🩺</span>
+            <span id="currentStaffLabel">Petugas</span>
+          </button>
         </div>
       </div>
     </header>
-  );
 
-  const Dashboard = () => {
-    const [showDateModal, setShowDateModal] = useState(false);
-    const [dateRange, setDateRange] = useState({ start: '', end: '' });
+    <main class="main-content">
+      <!-- Admin First-Time Cloud Migration Banner -->
+      <div id="seedBanner" class="seed-banner hidden">
+        <div class="seed-banner-head">
+          <strong>☁️ Database Cloud Firestore Siap Diisi!</strong>
+          <p>Impor langsung seluruh data asli November 2026 (<strong>69 pasien &amp; 733 riwayat cek harian</strong> dari WhatsApp) ke Firebase Cloud agar langsung sinkron ke 5 HP petugas &amp; atasan.</p>
+        </div>
+        <div id="seedProgressWrap" class="hidden" style="margin-top:8px;">
+          <div class="progress-track"><div id="seedProgressFill" class="progress-fill" style="width:0%"></div></div>
+          <div id="seedProgressText" class="muted-sm" style="margin-top:4px;">Memulai unggah...</div>
+        </div>
+        <button id="btnRunSeed" class="btn-primary" style="margin-top:10px;width:100%;" onclick="app.seedNovemberToCloud()">🚀 Impor 69 Pasien &amp; 733 Data November ke Cloud</button>
+      </div>
 
-    // Menggabungkan semua rekam medis untuk ditampilkan
-    let allRecords = patients.flatMap(p => p.records.map(r => ({ ...r, patientName: p.name, patientId: p.id })));
-    
-    // Logika untuk menyaring berdasarkan tanggal jika filter diaktifkan
-    if (dateRange.start) {
-      allRecords = allRecords.filter(r => r.date >= dateRange.start);
-    }
-    if (dateRange.end) {
-      allRecords = allRecords.filter(r => r.date <= dateRange.end);
-    }
+      <!-- ==================== TAB 1: HARI INI ==================== -->
+      <section id="view-dashboard" class="view active">
+        <div class="context-strip">
+          <div>
+            <div class="context-date" id="shiftDateHeading">Hari Ini</div>
+            <div class="context-meta" id="shiftWindowMeta">Jam Cek: 06.00–09.00 WIB • Sinkron Cloud Real-Time</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn-add-mini" style="background:#EEF2FF;color:#3730A3;border-color:#C7D2FE;" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
+            <button class="btn-add-mini" id="btnAddPatientTop" onclick="app.openNewPatientModal()">+ Pasien Baru</button>
+          </div>
+        </div>
 
-    // Menghitung total pasien dan rekam medis berdasarkan hasil filter
-    const isFilterActive = dateRange.start !== '' || dateRange.end !== '';
-    const totalRecords = allRecords.length;
-    
-    // Jika ada filter, hitung jumlah pasien unik dari data yang difilter. Jika tidak, tampilkan semua pasien.
-    const totalPatients = isFilterActive 
-      ? new Set(allRecords.map(r => r.patientId)).size 
-      : patients.length;
+        <div class="progress-card">
+          <div class="progress-head">
+            <div>
+              <div class="progress-title" id="progressTitle">Progress Pengecekan Shift</div>
+              <div class="progress-sub">Otomatis sinkron ke semua HP petugas secara real-time (anti dobel cek &amp; anti copy-paste)</div>
+            </div>
+            <div class="progress-pct" id="progressPct">0%</div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+          </div>
+          <div class="progress-foot" id="progressFoot"></div>
+        </div>
 
-    const recentRecords = allRecords
-      .sort((a, b) => new Date(b.date) - new Date(a.date))
-      .slice(0, 5);
+        <div id="alertClusterCard" class="alert-banner hidden"></div>
 
-    // Menghitung keluhan terbanyak
-    const symptomCounts = {};
-    allRecords.forEach(r => {
-      const symptom = r.symptoms.trim();
-      if (symptom) {
-        symptomCounts[symptom] = (symptomCounts[symptom] || 0) + 1;
-      }
-    });
-    
-    const topSymptoms = Object.entries(symptomCounts)
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-
-    // Menghitung frekuensi kunjungan pasien
-    const visitCounts = {};
-    const patientNames = {};
-    allRecords.forEach(r => {
-      visitCounts[r.patientId] = (visitCounts[r.patientId] || 0) + 1;
-      patientNames[r.patientId] = r.patientName;
-    });
-
-    const visitFrequencies = Object.entries(visitCounts)
-      .map(([id, count]) => ({ id, name: patientNames[id], count }))
-      .sort((a, b) => b.count - a.count); // Urutkan dari yang paling sering
-
-    return (
-      <div className="p-6 max-w-6xl mx-auto">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 space-y-4 sm:space-y-0">
-          <h2 className="text-2xl font-bold text-gray-800">Ringkasan Sistem</h2>
-          <button 
-            onClick={() => setShowDateModal(true)}
-            title="Filter Tanggal"
-            className="p-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors shadow-sm"
-          >
-            <Filter className="h-5 w-5" />
+        <div class="kpi-grid">
+          <button class="kpi-card kpi-merah" onclick="app.setFilter('merah')">
+            <div class="kpi-label">🔴 Merah</div>
+            <div class="kpi-val" id="kpiMerah">0</div>
+            <div class="kpi-hint">Pantau Ketat</div>
+          </button>
+          <button class="kpi-card kpi-kuning" onclick="app.setFilter('kuning')">
+            <div class="kpi-label">🟡 Kuning</div>
+            <div class="kpi-val" id="kpiKuning">0</div>
+            <div class="kpi-hint">Observasi</div>
+          </button>
+          <button class="kpi-card kpi-hijau" onclick="app.setFilter('hijau')">
+            <div class="kpi-label">🟢 Hijau</div>
+            <div class="kpi-val" id="kpiHijau">0</div>
+            <div class="kpi-hint">Pemulihan</div>
+          </button>
+          <button class="kpi-card kpi-sembuh" onclick="app.setFilter('sembuh')">
+            <div class="kpi-label">✅ Sembuh</div>
+            <div class="kpi-val" id="kpiSembuh">0</div>
+            <div class="kpi-hint">Total Sembuh</div>
           </button>
         </div>
 
-        {/* Modal Pop-up Filter Tanggal */}
-        {showDateModal && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">
-            <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md">
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xl font-bold text-gray-800">Filter Waktu Pemeriksaan</h3>
-                <button onClick={() => setShowDateModal(false)} title="Tutup" className="text-gray-400 hover:text-gray-600">
-                  <X className="h-6 w-6" />
-                </button>
-              </div>
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Mulai Tanggal</label>
-                  <input 
-                    type="date" 
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
-                    value={dateRange.start}
-                    onChange={(e) => setDateRange({...dateRange, start: e.target.value})}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Sampai Tanggal</label>
-                  <input 
-                    type="date" 
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
-                    value={dateRange.end}
-                    onChange={(e) => setDateRange({...dateRange, end: e.target.value})}
-                  />
-                </div>
-              </div>
-              <div className="mt-6 flex justify-end space-x-3">
-                <button 
-                  onClick={() => {
-                    setDateRange({ start: '', end: '' });
-                    setShowDateModal(false);
-                  }}
-                  title="Reset Filter"
-                  className="p-2 text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
-                >
-                  <RotateCcw className="h-5 w-5" />
-                </button>
-                <button 
-                  onClick={() => setShowDateModal(false)}
-                  title="Terapkan Filter"
-                  className="p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors shadow-sm"
-                >
-                  <Check className="h-5 w-5" />
-                </button>
-              </div>
-            </div>
+        <div class="search-wrap">
+          <div class="search-box">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="searchInput" placeholder="Cari nama pasien, divisi, atau keluhan..." oninput="app.renderDashboard()" />
+            <button id="btnClearSearch" class="clear-btn hidden" onclick="app.clearSearch()">×</button>
           </div>
-        )}
-        
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-          <div className="bg-white rounded-xl shadow-sm p-6 flex items-center border border-gray-100">
-            <div className="bg-blue-100 p-4 rounded-full mr-4">
-              <Users className="h-8 w-8 text-blue-600" />
-            </div>
+          <div class="filter-chips" id="filterChips">
+            <button class="chip active" data-filter="aktif" onclick="app.setFilter('aktif')">Semua Aktif</button>
+            <button class="chip" data-filter="merah" onclick="app.setFilter('merah')">🔴 Merah</button>
+            <button class="chip" data-filter="kuning" onclick="app.setFilter('kuning')">🟡 Kuning</button>
+            <button class="chip" data-filter="hijau" onclick="app.setFilter('hijau')">🟢 Hijau</button>
+            <button class="chip" data-filter="belum_cek" onclick="app.setFilter('belum_cek')">⏳ Belum Cek Shift Ini</button>
+            <button class="chip" data-filter="klaster" onclick="app.setFilter('klaster')">🦟 Klaster</button>
+            <button class="chip" data-filter="sembuh" onclick="app.setFilter('sembuh')">✅ Sembuh</button>
+          </div>
+        </div>
+
+        <div id="patientList" class="patient-list"></div>
+      </section>
+
+      <!-- ==================== TAB 2: CPPT HARIAN PER PASIEN ==================== -->
+      <section id="view-cppt" class="view">
+        <div class="cppt-picker-bar">
+          <label for="cpptPatientSelect" class="field-label-sm">Pilih Pasien (Rekam Medis Cloud Real-Time)</label>
+          <select id="cpptPatientSelect" class="select-input" onchange="app.selectCpptPatient(this.value)"></select>
+        </div>
+        <div id="cpptContainer"></div>
+      </section>
+
+      <!-- ==================== TAB 3: DASHBOARD LAPORAN RAKER BULANAN ==================== -->
+      <section id="view-rekap" class="view">
+        <div class="raker-top-bar">
+          <div>
+            <h2 id="rakerHeading">Laporan Raker Bulanan</h2>
+            <p class="muted" id="rakerSubHeading">Dashboard otomatis dari input harian Cloud Firestore — siap presentasi Raker</p>
+          </div>
+          <div class="raker-controls no-print">
+            <select id="rakerMonthSelect" class="select-input raker-month-sel" onchange="app.selectRakerMonth(this.value)"></select>
+            <button class="btn-secondary raker-btn hidden" id="btnOpenWaImportRaker" onclick="app.openWaImportModal()">📥 Impor WA</button>
+            <button class="btn-primary raker-btn" onclick="app.printRakerPdf()">🖨️ Cetak / PDF</button>
+            <button class="btn-secondary raker-btn" onclick="app.exportRakerCsv()">📊 Excel (CSV)</button>
+          </div>
+        </div>
+
+        <!-- Print-Only Formal Raker Header -->
+        <div class="print-only-header">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#0F766E;">GRIYA SEHAT MARYAM • ASHQAF &amp; MARYAM COLLEGE</div>
+          <h1 id="printRakerTitle" style="font-size:20px;margin:4px 0;">LAPORAN RAKER BULANAN — NOVEMBER 2026</h1>
+          <div id="printRakerMeta" style="font-size:11px;color:#475569;">Dicetak dari GSM Care Cloud</div>
+        </div>
+
+        <!-- MODUL 1A: RINGKASAN EKSEKUTIF KLINIS -->
+        <div class="stat-summary-grid" id="monthlyStatsGrid"></div>
+
+        <!-- MODUL 1B: KPI TIM GSM (6 ANGGOTA) & ZONA AMAL SHOLEH -->
+        <div class="card-block">
+          <div class="card-block-head">
             <div>
-              <p className="text-sm text-gray-500 font-medium">Total Pasien Terdaftar</p>
-              <p className="text-3xl font-bold text-gray-800">{totalPatients}</p>
+              <h3>1. KPI Tim GSM &amp; Zona Amal Sholeh</h3>
+              <p class="muted-sm">Rekap bulanan 6 anggota tim + kontribusi pengecekan data sakit dari GSM Care</p>
+            </div>
+            <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn-sm" id="btnKpiViewChecklist" onclick="app.setKpiView('checklist')">🗂️ Trello Board</button>
+              <button class="btn-sm" id="btnKpiViewZona" onclick="app.setKpiView('zona')">Zona Amal Sholeh</button>
+              <button class="btn-sm" id="btnKpiViewDetail" onclick="app.setKpiView('detail')">Detail KPI</button>
+              <button class="btn-sm btn-sm-primary hidden" id="btnEditKpi" onclick="app.openKpiEditorModal()">🛡️ Denda &amp; Zona</button>
             </div>
           </div>
-          <div className="bg-white rounded-xl shadow-sm p-6 flex items-center border border-gray-100">
-            <div className="bg-green-100 p-4 rounded-full mr-4">
-              <ClipboardList className="h-8 w-8 text-green-600" />
-            </div>
+          <div id="rakerKpiContainer"></div>
+          <div id="rakerStaffActivityStrip" class="staff-activity-strip"></div>
+        </div>
+
+        <!-- MODUL 2: DIAGRAM DATA SAKIT 4 UNIT + TREN HARIAN (SLIDE 12) -->
+        <div class="card-block">
+          <div class="card-block-head">
             <div>
-              <p className="text-sm text-gray-500 font-medium">Total Rekam Medis</p>
-              <p className="text-3xl font-bold text-gray-800">{totalRecords}</p>
+              <h3>2. Diagram Data Sakit per Unit (4 Kategori + Pengurus)</h3>
+              <p class="muted-sm">Paduan Slide 12 Raker dengan legenda &amp; rasio kesembuhan</p>
             </div>
+            <span class="badge-soft" id="rakerUnitTotalBadge">0 pasien</span>
           </div>
+          <div id="rakerUnitChart" class="unit-chart-grid"></div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Tabel Pemeriksaan Terbaru */}
-          <div className="lg:col-span-2">
-            <h3 className="text-xl font-bold text-gray-800 mb-4">Pemeriksaan Terbaru</h3>
-            <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-gray-50 text-gray-600 text-sm uppercase tracking-wider border-b">
-                      <th className="p-4 font-medium">Tanggal</th>
-                      <th className="p-4 font-medium">Nama Pasien</th>
-                      <th className="p-4 font-medium">Keluhan</th>
-                      <th className="p-4 font-medium text-center">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {recentRecords.length > 0 ? recentRecords.map((record, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50 transition-colors">
-                        <td className="p-4 text-sm text-gray-700 whitespace-nowrap">{record.date}</td>
-                        <td className="p-4 text-sm font-medium text-gray-900 whitespace-nowrap">{record.patientName}</td>
-                        <td className="p-4 text-sm text-gray-600 truncate max-w-[200px]">{record.symptoms}</td>
-                        <td className="p-4 text-center">
-                          <button 
-                            onClick={() => navigateTo('detail', record.patientId)}
-                            title="Lihat Detail Pasien"
-                            className="text-blue-600 hover:text-blue-800 p-2 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors inline-block"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    )) : (
-                      <tr><td colSpan="4" className="p-4 text-center text-gray-500">Belum ada riwayat pemeriksaan.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          {/* Kolom Kanan: Stack Panel */}
-          <div className="space-y-6">
-            {/* Daftar Keluhan Terbanyak */}
+        <div class="card-block">
+          <div class="card-block-head">
             <div>
-              <h3 className="text-xl font-bold text-gray-800 mb-4">Keluhan Terbanyak</h3>
-              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-                {topSymptoms.length > 0 ? (
-                  <ul className="divide-y divide-gray-100">
-                    {topSymptoms.map((item, idx) => (
-                      <li key={idx} className="py-3 flex justify-between items-center group">
-                        <div className="flex items-center space-x-3 overflow-hidden">
-                          <div className="bg-orange-50 p-2 rounded-lg flex-shrink-0 text-orange-500">
-                            <AlertCircle className="h-4 w-4" />
-                          </div>
-                          <p className="text-sm font-medium text-gray-700 truncate" title={item.name}>
-                            {item.name}
-                          </p>
-                        </div>
-                        <span className="ml-3 bg-gray-100 text-gray-600 text-xs font-bold px-2 py-1 rounded-full">
-                          {item.count}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="text-center py-6 text-gray-500 text-sm">
-                    Tidak ada data keluhan.
-                  </div>
-                )}
-              </div>
+              <h3>Tren Pasien Sakit Harian</h3>
+              <p class="muted-sm">Ketuk batang tanggal untuk melihat daftar pasien pada hari tersebut</p>
             </div>
+            <span class="badge-soft" id="selectedDayBadge">-</span>
+          </div>
+          <div class="bar-chart-wrap" id="dailyBarChart"></div>
+        </div>
 
-            {/* Frekuensi Kunjungan Pasien */}
-            <div>
-              <h3 className="text-xl font-bold text-gray-800 mb-4">Frekuensi Kunjungan</h3>
-              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 max-h-[300px] overflow-y-auto">
-                {visitFrequencies.length > 0 ? (
-                  <ul className="divide-y divide-gray-100">
-                    {visitFrequencies.map((item, idx) => (
-                      <li key={idx} className="py-3 flex justify-between items-center group">
-                        <div className="flex items-center space-x-3 overflow-hidden">
-                          <div className="bg-blue-50 p-2 rounded-full flex-shrink-0 text-blue-500">
-                            <User className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <p className="text-sm font-medium text-gray-700 truncate" title={item.name}>
-                              {item.name}
-                            </p>
-                            <p className="text-xs text-gray-400">{item.id}</p>
-                          </div>
-                        </div>
-                        <span className="ml-3 bg-blue-100 text-blue-700 text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap">
-                          {item.count} kali
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="text-center py-6 text-gray-500 text-sm">
-                    Belum ada data kunjungan.
-                  </div>
-                )}
+        <div class="card-block no-print">
+          <div class="card-block-head">
+            <h3 id="dayDetailTitle">Pasien Terdata</h3>
+            <span class="badge-soft" id="dayDetailCount">0 orang</span>
+          </div>
+          <div id="dayPatientTable" class="day-patient-list"></div>
+        </div>
+
+        <!-- MODUL 3 & 4: SAKIT TERLAMA (SLIDE 13) & SAKIT TERBANYAK + PREVENTIF (SLIDE 14 & 16) -->
+        <div class="raker-two-col">
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>3. Data Sakit Terlama</h3>
+                <p class="muted-sm">Evaluasi kasus kronis &amp; rujukan RS (Slide 13)</p>
               </div>
             </div>
+            <div id="rakerLongestList" class="raker-list"></div>
+          </div>
+
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>4. Data Sakit Terbanyak &amp; Klaster</h3>
+                <p class="muted-sm">Dasar intervensi preventif bulan berikutnya (Slide 14 &amp; 16)</p>
+              </div>
+            </div>
+            <div id="rakerComplaintsChart" class="div-bars"></div>
+            <div id="rakerPreventiveBox" class="preventive-box"></div>
           </div>
         </div>
-      </div>
-    );
-  };
 
-  const PatientList = () => {
-    const [searchQuery, setSearchQuery] = useState('');
-
-    const filteredPatients = patients.filter(p => 
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-      p.id.toLowerCase().includes(searchQuery.toLowerCase())
-    );
-
-    return (
-      <div className="p-6 max-w-6xl mx-auto">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 space-y-4 md:space-y-0">
-          <h2 className="text-2xl font-bold text-gray-800">Daftar Pasien</h2>
-          <button 
-            onClick={() => navigateTo('addPatient')}
-            title="Tambah Pasien Baru"
-            className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded-lg transition-colors shadow-sm"
-          >
-            <Plus className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 flex items-center">
-          <Search className="text-gray-400 mr-3 h-5 w-5" />
-          <input 
-            type="text" 
-            placeholder="Cari nama atau ID pasien..." 
-            className="w-full outline-none text-gray-700 bg-transparent"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredPatients.map(patient => (
-            <div key={patient.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 hover:shadow-md transition-shadow">
-              <div className="flex justify-between items-start mb-4">
-                <div className="flex items-center space-x-3">
-                  <div className="bg-blue-100 p-3 rounded-full">
-                    <User className="h-6 w-6 text-blue-600" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-gray-900">{patient.name}</h3>
-                    <p className="text-xs text-gray-500">{patient.id}</p>
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-2 mb-4">
-                <p className="text-sm text-gray-600"><span className="font-medium">Umur:</span> {patient.age} tahun</p>
-                <p className="text-sm text-gray-600"><span className="font-medium">J.Kelamin:</span> {patient.gender}</p>
-                <p className="text-sm text-gray-600 flex items-center"><Phone className="h-3 w-3 mr-1"/> {patient.contact}</p>
-              </div>
-              <div className="pt-4 border-t border-gray-100 flex justify-between items-center">
-                <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-md font-medium text-blue-700">
-                  {patient.records.length} Kunjungan
-                </span>
-                <button 
-                  onClick={() => navigateTo('detail', patient.id)}
-                  title="Lihat Detail"
-                  className="text-blue-600 hover:text-blue-800 p-2 bg-blue-50 rounded-lg transition-colors"
-                >
-                  <Eye className="h-4 w-4" />
-                </button>
-              </div>
+        <!-- MODUL 5: REKAP 4 PILAR PENANGANAN + RASIO HERBAL VS KIMIA (SLIDE 3, 6, 15) -->
+        <div class="card-block">
+          <div class="card-block-head">
+            <div>
+              <h3>5. Rekap 4 Pilar Penanganan (Herbal, Obat, Terapi &amp; Medis)</h3>
+              <p class="muted-sm">Mengukur pencapaian Misi Thibbun Nabawi: herbal &amp; terapi alami sebelum obat kimia</p>
             </div>
-          ))}
-          {filteredPatients.length === 0 && (
-            <div className="col-span-full text-center py-10 text-gray-500">
-              Tidak ada pasien yang ditemukan.
-            </div>
-          )}
+            <span class="badge-soft" id="rakerAlamiBadge">Alami 0%</span>
+          </div>
+          <div id="rakerAlamiBarWrap" style="margin-bottom:12px;"></div>
+          <div id="rakerFourPillars" class="pillars-grid"></div>
         </div>
-      </div>
-    );
-  };
 
-  const PatientDetail = () => {
-    if (!selectedPatient) return null;
+        <!-- MODUL 6: SLIDE "JIKA..." / ESTIMASI NILAI PENGHEMATAN (SLIDE 25) -->
+        <div class="card-block">
+          <div class="card-block-head">
+            <div>
+              <h3>6. Slide "Jika..." — Estimasi Nilai Layanan Internal GSM</h3>
+              <p class="muted-sm">Perkiraan biaya yang berhasil dihemat pesantren melalui layanan mandiri GSM (Slide 25)</p>
+            </div>
+            <button class="btn-sm btn-sm-primary no-print hidden" id="btnEditJika" onclick="app.openJikaEditorModal()">✏️ Edit Tarif/Sesi</button>
+          </div>
+          <div id="rakerJikaContainer"></div>
+        </div>
+      </section>
 
-    return (
-      <div className="p-6 max-w-5xl mx-auto">
-        <button 
-          onClick={() => navigateTo('patients')}
-          title="Kembali ke Daftar Pasien"
-          className="text-gray-500 hover:text-gray-800 p-2 bg-gray-100 rounded-lg mb-6 transition-colors inline-block"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
+      <!-- ==================== TAB 4: GENERATOR LAPORAN WA ==================== -->
+      <section id="view-wa" class="view">
+        <div class="section-head">
+          <div>
+            <h2>Generator Laporan WhatsApp</h2>
+            <p class="muted">Format standar Rumah Sakit (Triase 🔴🟡🟢 + Verifikasi Petugas)</p>
+          </div>
+        </div>
 
-        {/* Profil Pasien */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 mb-8 flex flex-col md:flex-row gap-6">
-          <div className="flex-shrink-0 bg-blue-50 p-6 rounded-xl flex flex-col items-center justify-center md:w-48">
-            <User className="h-16 w-16 text-blue-400 mb-2" />
-            <h2 className="text-xl font-bold text-gray-800 text-center">{selectedPatient.name}</h2>
-            <p className="text-sm text-gray-500">{selectedPatient.id}</p>
-            <span className="mt-3 bg-blue-100 text-blue-800 text-xs font-bold px-3 py-1 rounded-full">
-              Total {selectedPatient.records.length} Kunjungan
+        <div class="card-block wa-options">
+          <label class="toggle-row">
+            <input type="checkbox" id="optOnlyChecked" checked onchange="app.renderWaReport()" />
+            <span>
+              <strong>Ketat Anti-Copy-Paste:</strong> Hanya tampilkan detail pasien yang <em>sudah dicek</em> di shift ini (sisanya masuk daftar tunggu cek)
             </span>
+          </label>
+          <label class="toggle-row">
+            <input type="checkbox" id="optIncludeCluster" checked onchange="app.renderWaReport()" />
+            <span>Sertakan Peringatan Klaster Chikungunya &amp; Red Flag</span>
+          </label>
+        </div>
+
+        <div class="wa-actions">
+          <button class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Salin Teks Laporan WA</button>
+          <button class="btn-whatsapp btn-full" onclick="app.openWhatsApp()">📤 Kirim ke WhatsApp</button>
+        </div>
+
+        <div class="wa-preview-shell">
+          <div class="wa-preview-header">Pratinjau Pesan WhatsApp</div>
+          <pre id="waPreviewText" class="wa-preview-body"></pre>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: FINANCE GSM (DAILY INPUT & BAGI HASIL 1/3) ==================== -->
+      <section id="view-finance" class="view">
+        <div class="raker-top-bar no-print">
+          <div>
+            <h2>💰 Finance GSM</h2>
+            <p class="muted">Daily Input Penjualan, Modal Jasa &amp; BHP, Operasional, hingga Bagi Hasil 1/3</p>
           </div>
-          <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <p className="text-sm text-gray-500">Umur</p>
-              <p className="font-medium text-gray-800">{selectedPatient.age} Tahun</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Jenis Kelamin</p>
-              <p className="font-medium text-gray-800">{selectedPatient.gender}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Dokter Penanggung Jawab</p>
-              <p className="font-medium text-gray-800">{selectedPatient.doctorName || '-'}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Kontak</p>
-              <p className="font-medium text-gray-800">{selectedPatient.contact}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Alamat</p>
-              <p className="font-medium text-gray-800">{selectedPatient.address}</p>
-            </div>
+          <div class="raker-controls no-print">
+            <select id="finMonthSelect" class="select-input raker-month-sel" onchange="app.selectFinanceMonth(this.value)"></select>
+            <button class="btn-primary raker-btn hidden" id="btnFinAddSale" onclick="app.openFinanceSaleModal()">+ Input Harian</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinPasteTg" onclick="app.openTelegramImportModal()">📥 Paste Telegram</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinCopyTg" onclick="app.openTelegramCopyModal()">📋 Salin Telegram</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinCatalog" onclick="app.openFinanceCatalogModal()">⚙️ Master Harga</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinPrintDash" onclick="app.printFinancePdf('dashboard')">🖨️ PDF Dashboard</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinCsvDash" onclick="app.exportFinanceCsv('dashboard')">📊 Excel Dashboard</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinPrint" onclick="app.printFinancePdf('all')">🖨️ PDF Semua</button>
+            <button class="btn-secondary raker-btn hidden" id="btnFinCsv" onclick="app.exportFinanceCsv('all')">📊 Excel Semua</button>
           </div>
         </div>
 
-        {/* Header Riwayat */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 space-y-4 sm:space-y-0">
-          <h3 className="text-xl font-bold text-gray-800 flex items-center">
-            <FileText className="h-6 w-6 mr-2 text-blue-600" /> 
-            Riwayat Pemeriksaan
-          </h3>
-          <button 
-            onClick={() => navigateTo('addRecord', selectedPatient.id)}
-            title="Tambah Pemeriksaan"
-            className="bg-green-600 hover:bg-green-700 text-white p-2 rounded-lg transition-colors shadow-sm"
-          >
-            <Plus className="h-5 w-5" />
-          </button>
+        <!-- Print-Only Formal Finance Audit Header -->
+        <div class="print-only-header">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#0F766E;">GRIYA SEHAT MARYAM • DIVISI KEUANGAN &amp; USAHA</div>
+          <h1 id="printFinanceTitle" style="font-size:20px;margin:4px 0;">LAPORAN KEUANGAN GRIYA SEHAT MARYAM</h1>
+          <div id="printFinanceMeta" style="font-size:11px;color:#475569;">Dicetak dari GSM Care Cloud</div>
         </div>
 
-        {/* Daftar Riwayat */}
-        <div className="space-y-6">
-          {selectedPatient.records.map((record, idx) => (
-            <div key={idx} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 relative overflow-hidden">
-              <div className="absolute top-0 left-0 w-1 h-full bg-blue-500"></div>
-              
-              <div className="flex items-center text-sm text-gray-500 mb-4 bg-gray-50 inline-block px-3 py-1 rounded-full border border-gray-200">
-                <Calendar className="h-4 w-4 mr-2" />
-                {record.date} <span className="ml-2 text-xs opacity-70">({record.id})</span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-4">
-                <div className="flex items-center space-x-3 bg-red-50 p-3 rounded-lg">
-                  <Heart className="h-6 w-6 text-red-500" />
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase tracking-wide">Tekanan Darah</p>
-                    <p className="font-bold text-gray-800">{record.bloodPressure} <span className="text-xs font-normal">mmHg</span></p>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-3 bg-rose-50 p-3 rounded-lg">
-                  <Activity className="h-6 w-6 text-rose-500" />
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase tracking-wide">Detak Jantung</p>
-                    <p className="font-bold text-gray-800">{record.heartRate} <span className="text-xs font-normal">bpm</span></p>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-3 bg-orange-50 p-3 rounded-lg">
-                  <Thermometer className="h-6 w-6 text-orange-500" />
-                  <div>
-                    <p className="text-xs text-gray-500 uppercase tracking-wide">Suhu Tubuh</p>
-                    <p className="font-bold text-gray-800">{record.temperature} <span className="text-xs font-normal">°C</span></p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6 border-t border-gray-100 pt-6">
-                <div>
-                  <p className="text-sm font-semibold text-gray-700 mb-1 flex items-center">
-                    <User className="h-4 w-4 mr-1 text-gray-400" /> Keluhan Pasien
-                  </p>
-                  <p className="text-gray-600 bg-gray-50 p-3 rounded-lg min-h-[4rem]">{record.symptoms}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-700 mb-1 flex items-center">
-                    <Stethoscope className="h-4 w-4 mr-1 text-gray-400" /> Diagnosis
-                  </p>
-                  <p className="text-gray-600 bg-blue-50 p-3 rounded-lg min-h-[4rem]">{record.diagnosis}</p>
-                </div>
-              </div>
-              
-              <div className="mt-4">
-                <p className="text-sm font-semibold text-gray-700 mb-1">Catatan / Resep:</p>
-                <p className="text-gray-600 text-sm italic">{record.notes || '-'}</p>
-              </div>
-            </div>
-          ))}
-          {selectedPatient.records.length === 0 && (
-            <div className="text-center py-12 bg-white rounded-xl border border-dashed border-gray-300">
-              <ClipboardList className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-              <p className="text-gray-500">Belum ada riwayat pemeriksaan untuk pasien ini.</p>
-            </div>
-          )}
+        <!-- Petugas Notice (Modal/Profit hidden for petugas) -->
+        <div id="finPetugasNotice" class="info-strip-soap hidden no-print" style="margin-bottom:12px;">
+          🩺 <strong>Mode Petugas:</strong> Anda dapat mencatat pemasukan harian dan menyalin format laporan Telegram. Ringkasan Modal, Pengeluaran, &amp; Bagi Hasil 1/3 hanya tampil untuk Admin &amp; Pimpinan.
         </div>
+
+        <!-- Executive Summary & Bagi Hasil 1/3 (Admin & Pimpinan ONLY) -->
+        <div id="finExecutiveSection" class="hidden">
+          <div id="finSummaryCards" class="fin-stat-grid"></div>
+          <div id="finProfitSplitCard" class="fin-split-card"></div>
+        </div>
+
+        <!-- Sub-Tab Bar -->
+        <div class="fin-subtabs no-print">
+          <button class="fin-subtab-btn active" data-fintab="sales" onclick="app.setFinanceSubTab('sales')">📒 Penjualan Harian</button>
+          <button class="fin-subtab-btn hidden" id="finTabJasaBtn" data-fintab="jasa_bhp" onclick="app.setFinanceSubTab('jasa_bhp')">🧰 Modal Jasa &amp; BHP</button>
+          <button class="fin-subtab-btn hidden" id="finTabOprBtn" data-fintab="operasional" onclick="app.setFinanceSubTab('operasional')">⚡ Operasional &amp; Bagi 3</button>
+        </div>
+
+        <!-- PANEL 1: PENJUALAN PRODUK & JASA -->
+        <div id="finPanelSales" class="fin-panel">
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>1. Laporan Penjualan Produk &amp; Jasa</h3>
+                <p class="muted-sm">Rekap otomatis 8 pos pemasukan &amp; rincian harian (Legenda otomatis isi Modal)</p>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <span class="badge-soft" id="finSalesCountBadge">0 baris</span>
+                <span id="finSalesExportBtns" class="no-print hidden" style="display:inline-flex;gap:5px;">
+                  <button class="btn-sm" onclick="app.printFinancePdf('sales')">🖨️ PDF Penjualan</button>
+                  <button class="btn-sm" onclick="app.exportFinanceCsv('sales')">📊 Excel</button>
+                </span>
+              </div>
+            </div>
+            <div id="finPosBreakdown" class="fin-pos-strip"></div>
+            <div class="fin-filter-bar no-print">
+              <input type="text" class="select-input" style="flex:1;min-width:160px;" placeholder="Cari produk/jasa, kategori, atau catatan..." oninput="app.setFinanceSearch(this.value)" />
+              <input type="date" class="select-input" style="width:auto;" onchange="app.setFinanceFilterDate(this.value)" title="Filter tanggal tertentu" />
+            </div>
+            <div id="finSalesTableWrap"></div>
+          </div>
+        </div>
+
+        <!-- PANEL 2: PENGELUARAN MODAL JASA & BHP -->
+        <div id="finPanelJasa" class="fin-panel hidden">
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>2. Laporan Pengeluaran Jasa &amp; BHP</h3>
+                <p class="muted-sm">Total Modal Jasa dikurangi belanja bahan habis pakai (jarum, bekam, alkohol, alat)</p>
+              </div>
+              <div class="no-print" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                <span id="finJasaExportBtns" class="hidden" style="display:inline-flex;gap:5px;">
+                  <button class="btn-sm" onclick="app.printFinancePdf('jasa_bhp')">🖨️ PDF Jasa &amp; BHP</button>
+                  <button class="btn-sm" onclick="app.exportFinanceCsv('jasa_bhp')">📊 Excel</button>
+                </span>
+                <button class="btn-sm btn-sm-primary hidden" id="btnAddExpJasa" onclick="app.openFinanceExpenseModal('jasa_bhp')">+ Pengeluaran Jasa/BHP</button>
+              </div>
+            </div>
+            <div id="finJasaSummaryBox" class="fin-ledger-box"></div>
+            <div id="finJasaTableWrap"></div>
+          </div>
+        </div>
+
+        <!-- PANEL 3: PENGELUARAN OPERASIONAL -->
+        <div id="finPanelOpr" class="fin-panel hidden">
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>3. Laporan Pengeluaran Operasional</h3>
+                <p class="muted-sm">Profit Kotor dikurangi biaya operasional = Profit Bersih (dibagi 3: Pengelola, Koperasi, Pondok)</p>
+              </div>
+              <div class="no-print" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                <span id="finOprExportBtns" class="hidden" style="display:inline-flex;gap:5px;">
+                  <button class="btn-sm" onclick="app.printFinancePdf('operasional')">🖨️ PDF Operasional</button>
+                  <button class="btn-sm" onclick="app.exportFinanceCsv('operasional')">📊 Excel</button>
+                </span>
+                <button class="btn-sm btn-sm-primary hidden" id="btnAddExpOpr" onclick="app.openFinanceExpenseModal('operasional')">+ Pengeluaran Operasional</button>
+              </div>
+            </div>
+            <div id="finOprSummaryBox" class="fin-ledger-box"></div>
+            <div id="finOprTableWrap"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Navigasi Utama">
+      <button class="nav-item active" data-tab="dashboard" onclick="app.switchTab('dashboard')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        <span>Hari Ini</span>
+      </button>
+      <button class="nav-item" data-tab="cppt" onclick="app.switchTab('cppt')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+        <span>CPPT</span>
+      </button>
+      <button class="nav-item" data-tab="rekap" onclick="app.switchTab('rekap')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15v3M12 11v7M17 7v11"/></svg>
+        <span>Raker</span>
+      </button>
+      <button class="nav-item" data-tab="finance" onclick="app.switchTab('finance')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><circle cx="16" cy="14.5" r="1.5"/></svg>
+        <span>Finance</span>
+      </button>
+      <button class="nav-item" data-tab="wa" onclick="app.switchTab('wa')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        <span>Lapor WA</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== MODAL: INPUT CEK HARIAN (SOAP) ==================== -->
+  <div id="modalCheckin" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalCheckin')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3 id="ciModalTitle">Input Cek Harian (SOAP)</h3>
+          <div class="muted-sm" id="ciModalSub">Pasien • Shift</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalCheckin')">×</button>
       </div>
-    );
-  };
+      <form id="checkinForm" class="modal-body" onsubmit="app.submitCheckin(event)">
+        <input type="hidden" id="ciPatientId" />
 
-  const AddPatientForm = () => {
-    const [newPatient, setNewPatient] = useState({ name: '', doctorName: '', age: '', gender: 'Laki-laki', contact: '', address: '' });
+        <div class="info-strip-soap">
+          🛡️ <strong>Anti-Copy-Paste:</strong> Isi hasil pemeriksaan aktual hari ini. Data langsung tersinkron ke semua HP Tim GSM &amp; Pimpinan.
+        </div>
 
-    const handleAddPatient = async (e) => {
-      e.preventDefault();
-      if (!user) return; // Pastikan sudah terhubung ke db
-      
-      const newId = `P-${String(patients.length + 1).padStart(3, '0')}`;
-      const patientToAdd = { ...newPatient, id: newId, records: [] };
-      
-      try {
-        // Menyimpan data ke cloud
-        const patientRef = doc(db, 'artifacts', appId, 'users', user.uid, 'patients', newId);
-        await setDoc(patientRef, patientToAdd);
-        setCurrentView('patients');
-      } catch (error) {
-        console.error("Gagal menyimpan pasien:", error);
-      }
-    };
+        <div id="ciLiveAlert" class="live-redflag hidden"></div>
 
-    return (
-      <div className="p-6 max-w-3xl mx-auto">
-        <h2 className="text-2xl font-bold text-gray-800 mb-6">Pendaftaran Pasien Baru</h2>
-        <form onSubmit={handleAddPatient} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 md:p-8">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Kolom Nama Lengkap Ditambahkan */}
-          <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Nama Lengkap</label>
-            <input 
-              required
-              type="text" 
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-              value={newPatient.name}
-              onChange={(e) => setNewPatient({...newPatient, name: e.target.value})}
-              placeholder="Masukkan nama lengkap pasien"
-            />
+        <div class="form-section-title">O — Tanda Vital (TTV) Aktual</div>
+        <div class="vitals-grid">
+          <div class="form-group">
+            <label>Suhu (°C)</label>
+            <input type="number" step="0.1" min="34" max="43" id="ciSuhu" placeholder="36.5" oninput="app.evaluateLiveFormFlags()" />
+            <small class="ref-hint" id="refSuhu"></small>
           </div>
-          <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Nama Dokter Penanggung Jawab</label>
-            <input 
-              required
-              type="text" 
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-              value={newPatient.doctorName}
-              onChange={(e) => setNewPatient({...newPatient, doctorName: e.target.value})}
-              placeholder="Masukkan nama dokter yang menangani"
-            />
+          <div class="form-group">
+            <label>Nadi (x/mnt)</label>
+            <input type="number" min="40" max="200" id="ciNadi" placeholder="80" oninput="app.evaluateLiveFormFlags()" />
+            <small class="ref-hint" id="refNadi"></small>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Umur (Tahun)</label>
-            <input 
-              required
-              type="number" 
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-              value={newPatient.age}
-              onChange={(e) => setNewPatient({...newPatient, age: e.target.value})}
-              placeholder="Contoh: 35"
-            />
+          <div class="form-group">
+            <label>Tensi Sistolik</label>
+            <input type="number" min="60" max="220" id="ciSistolik" placeholder="110" oninput="app.evaluateLiveFormFlags()" />
+            <small class="ref-hint" id="refTensi"></small>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Jenis Kelamin</label>
-            <select 
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-              value={newPatient.gender}
-              onChange={(e) => setNewPatient({...newPatient, gender: e.target.value})}
-            >
-              <option value="Laki-laki">Laki-laki</option>
-              <option value="Perempuan">Perempuan</option>
+          <div class="form-group">
+            <label>Tensi Diastolik</label>
+            <input type="number" min="30" max="140" id="ciDiastolik" placeholder="70" oninput="app.evaluateLiveFormFlags()" />
+            <small class="ref-hint">mmHg</small>
+          </div>
+          <div class="form-group">
+            <label>Napas / RR (x/mnt)</label>
+            <input type="number" min="8" max="70" id="ciRr" placeholder="18" oninput="app.evaluateLiveFormFlags()" />
+            <small class="ref-hint">Wajib jk sesak/bayi</small>
+          </div>
+          <div class="form-group">
+            <label>SpO2 (%)</label>
+            <input type="number" min="70" max="100" id="ciSpo2" placeholder="98" oninput="app.evaluateLiveFormFlags()" />
+            <small class="ref-hint">Normal ≥95%</small>
+          </div>
+        </div>
+
+        <div class="form-section-title">S — Subjektif (Keluhan Hari Ini)</div>
+        <div class="form-group">
+          <textarea id="ciKeluhan" rows="2" required placeholder="Contoh: Demam sudah turun, masih sedikit pusing dan batuk..." oninput="app.evaluateLiveFormFlags()"></textarea>
+          <small class="ref-hint" id="refKeluhan"></small>
+        </div>
+
+        <div class="form-section-title">A — Asesmen &amp; Perkembangan</div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tren Dibanding Kemarin</label>
+            <select id="ciTrend">
+              <option value="membaik">⬆️ Membaik</option>
+              <option value="stabil">➡️ Stabil / Tetap</option>
+              <option value="waspada">⬇️ Memburuk / Waspada</option>
             </select>
           </div>
-          <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Nomor Telepon / HP</label>
-            <input 
-              required
-              type="tel" 
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-              value={newPatient.contact}
-              onChange={(e) => setNewPatient({...newPatient, contact: e.target.value})}
-              placeholder="Contoh: 0812..."
-            />
-          </div>
-          <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Alamat Lengkap</label>
-            <textarea 
-              required
-              rows="3"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all resize-none"
-              value={newPatient.address}
-              onChange={(e) => setNewPatient({...newPatient, address: e.target.value})}
-              placeholder="Masukkan alamat domisili"
-            ></textarea>
+          <div class="form-group">
+            <label>Level Triase</label>
+            <select id="ciTriage">
+              <option value="merah">🔴 Merah (Pantau Ketat)</option>
+              <option value="kuning" selected>🟡 Kuning (Observasi)</option>
+              <option value="hijau">🟢 Hijau (Pemulihan)</option>
+            </select>
           </div>
         </div>
-        <div className="mt-8 flex justify-end space-x-4">
-          <button 
-            type="button" 
-            onClick={() => navigateTo('patients')}
-            title="Batal"
-            className="p-3 bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-800 rounded-lg transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <button 
-            type="submit" 
-            title="Simpan Data Pasien"
-            className="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-lg transition-colors shadow-sm"
-          >
-            <Save className="h-5 w-5" />
-          </button>
+        <div class="form-group">
+          <label>Catatan Perkembangan / Hasil Lab/Dokter</label>
+          <input type="text" id="ciPerkembangan" placeholder="Contoh: Alhamdulillah sudah tidak muntah / Hasil lab trombosit..." />
+        </div>
+
+        <div class="form-section-title">P — Plan (Obat, Terapi &amp; Rencana Besok)</div>
+        <div class="form-group">
+          <label>Obat / Tindakan Diberikan Hari Ini</label>
+          <input type="text" id="ciPenanganan" required placeholder="Contoh: Paracetamol 500mg, air kelapa, kompres hangat" />
+          <small class="ref-hint" id="refPenanganan"></small>
+        </div>
+        <div class="form-group">
+          <label>Rencana / Target Besok (dengan Tanggal jika Kontrol)</label>
+          <input type="text" id="ciCatatan" placeholder="Contoh: Cek darah tgl 30 Nov jika demam masih naik" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalCheckin')">Batal</button>
+          <button type="submit" id="btnSubmitCheckin" class="btn-primary">☁️ Simpan ke Cloud</button>
         </div>
       </form>
     </div>
-    );
-  };
+  </div>
 
-  const AddRecordForm = () => {
-    const [newRecord, setNewRecord] = useState({ date: new Date().toISOString().split('T')[0], bloodPressure: '', heartRate: '', temperature: '', symptoms: '', diagnosis: '', notes: '' });
-
-    if (!selectedPatient) return null;
-
-    const handleAddRecord = async (e) => {
-      e.preventDefault();
-      if (!user || !selectedPatient) return;
-      
-      const newRecordId = `R-${Date.now().toString().slice(-4)}`;
-      const updatedRecords = [{ ...newRecord, id: newRecordId }, ...selectedPatient.records];
-      
-      try {
-        // Update data pasien di cloud beserta rekaman barunya
-        const patientRef = doc(db, 'artifacts', appId, 'users', user.uid, 'patients', selectedPatient.id);
-        await setDoc(patientRef, { ...selectedPatient, records: updatedRecords });
-        setCurrentView('detail');
-      } catch (error) {
-        console.error("Gagal menyimpan pemeriksaan:", error);
-      }
-    };
-
-    return (
-      <div className="p-6 max-w-3xl mx-auto">
-        <button 
-          onClick={() => navigateTo('detail', selectedPatient.id)}
-          title="Batal & Kembali"
-          className="text-gray-500 hover:text-gray-800 p-2 bg-gray-100 rounded-lg mb-6 transition-colors inline-block"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-
-        <h2 className="text-2xl font-bold text-gray-800 mb-2">Tambah Pemeriksaan Baru</h2>
-        <p className="text-gray-500 mb-6">Pasien: <span className="font-semibold text-gray-700">{selectedPatient.name}</span> ({selectedPatient.id})</p>
-        
-        <form onSubmit={handleAddRecord} className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 md:p-8">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-            <div className="md:col-span-3">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Tanggal Pemeriksaan</label>
-              <input 
-                required
-                type="date" 
-                className="w-full md:w-1/3 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition-all"
-                value={newRecord.date}
-                onChange={(e) => setNewRecord({...newRecord, date: e.target.value})}
-              />
-            </div>
-
-            {/* Vital Signs */}
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
-              <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center"><Heart className="h-4 w-4 mr-1 text-red-500"/> Tensi Darah</label>
-              <div className="relative">
-                <input 
-                  type="text" 
-                  required
-                  className="w-full px-4 py-2 pr-16 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="cth: 120/80"
-                  value={newRecord.bloodPressure}
-                  onChange={(e) => setNewRecord({...newRecord, bloodPressure: e.target.value})}
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">mmHg</span>
-              </div>
-            </div>
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
-              <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center"><Activity className="h-4 w-4 mr-1 text-rose-500"/> Detak Jantung</label>
-              <div className="relative">
-                <input 
-                  type="number" 
-                  required
-                  className="w-full px-4 py-2 pr-12 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="cth: 75"
-                  value={newRecord.heartRate}
-                  onChange={(e) => setNewRecord({...newRecord, heartRate: e.target.value})}
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">bpm</span>
-              </div>
-            </div>
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
-              <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center"><Thermometer className="h-4 w-4 mr-1 text-orange-500"/> Suhu Tubuh</label>
-               <div className="relative">
-                <input 
-                  type="number" 
-                  step="0.1"
-                  required
-                  className="w-full px-4 py-2 pr-10 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="cth: 36.5"
-                  value={newRecord.temperature}
-                  onChange={(e) => setNewRecord({...newRecord, temperature: e.target.value})}
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">°C</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-6">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Keluhan / Gejala Utama</label>
-              <textarea 
-                required
-                rows="2"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none resize-none"
-                value={newRecord.symptoms}
-                onChange={(e) => setNewRecord({...newRecord, symptoms: e.target.value})}
-                placeholder="Deskripsikan keluhan pasien..."
-              ></textarea>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Diagnosis Medis</label>
-              <input 
-                required
-                type="text" 
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
-                value={newRecord.diagnosis}
-                onChange={(e) => setNewRecord({...newRecord, diagnosis: e.target.value})}
-                placeholder="Hasil diagnosis..."
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Catatan Tindakan / Resep Obat</label>
-              <textarea 
-                rows="3"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none resize-none"
-                value={newRecord.notes}
-                onChange={(e) => setNewRecord({...newRecord, notes: e.target.value})}
-                placeholder="Catatan tambahan, saran, atau resep obat yang diberikan..."
-              ></textarea>
-            </div>
-          </div>
-
-          <div className="mt-8 flex justify-end">
-            <button 
-              type="submit" 
-              title="Simpan Pemeriksaan"
-              className="bg-green-600 hover:bg-green-700 text-white p-3 rounded-lg transition-colors shadow-md"
-            >
-              <Save className="h-5 w-5" />
-            </button>
-          </div>
-        </form>
+  <!-- ==================== MODAL: TAMBAH PASIEN BARU (ADMISI) ==================== -->
+  <div id="modalNewPatient" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalNewPatient')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>Admisi Pasien Baru (Hari ke-1)</h3>
+          <div class="muted-sm">Otomatis tersimpan ke Firebase Cloud &amp; tampil di semua HP</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalNewPatient')">×</button>
       </div>
-    );
-  };
+      <form id="newPatientForm" class="modal-body" onsubmit="app.submitNewPatient(event)">
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nama Pasien *</label>
+            <input type="text" id="npName" required placeholder="Contoh: Fulanah" />
+          </div>
+          <div class="form-group">
+            <label>Kategori *</label>
+            <select id="npGroup">
+              <option value="Santri/Santriwati">Santri/Santriwati</option>
+              <option value="Pengurus">Pengurus</option>
+              <option value="Ketua Divisi">Ketua Divisi</option>
+              <option value="Wakil Pengasuh">Wakil Pengasuh</option>
+              <option value="Baby Tahfidz">Baby Tahfidz</option>
+              <option value="Keluarga / Umum">Keluarga / Umum</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Divisi / Kelas *</label>
+            <input type="text" id="npDivisi" required placeholder="Contoh: Maryam College / BBT" />
+          </div>
+          <div class="form-group">
+            <label>Tanggal Mulai Sakit *</label>
+            <input type="date" id="npStartDate" required />
+            <small class="ref-hint">Sistem otomatis hitung Hari ke-X</small>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Keluhan Utama (Hari ke-1) *</label>
+          <textarea id="npKeluhan" rows="2" required placeholder="Contoh: Demam sejak subuh, pusing, nyeri sendi"></textarea>
+        </div>
+        <div class="vitals-grid">
+          <div class="form-group">
+            <label>Suhu (°C)</label>
+            <input type="number" step="0.1" id="npSuhu" placeholder="37.8" />
+          </div>
+          <div class="form-group">
+            <label>Nadi (x/mnt)</label>
+            <input type="number" id="npNadi" placeholder="88" />
+          </div>
+          <div class="form-group">
+            <label>Sistolik</label>
+            <input type="number" id="npSistolik" placeholder="110" />
+          </div>
+          <div class="form-group">
+            <label>Diastolik</label>
+            <input type="number" id="npDiastolik" placeholder="70" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Penanganan / Obat Awal *</label>
+          <input type="text" id="npPenanganan" required placeholder="Contoh: Paracetamol 500mg, istirahat di mihrab" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalNewPatient')">Batal</button>
+          <button type="submit" id="btnSubmitNewPatient" class="btn-primary">➕ Daftarkan ke Cloud</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
-  // --- RENDER ---
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center font-sans">
-        <div className="text-center text-blue-600 flex flex-col items-center">
-          <Activity className="h-12 w-12 animate-pulse mb-4" />
-          <p className="font-semibold text-lg">Menghubungkan ke Database Cloud...</p>
+  <!-- ==================== MODAL: DISCHARGE / NYATAKAN SEMBUH ==================== -->
+  <div id="modalDischarge" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalDischarge')">
+    <div class="modal-sheet modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>Nyatakan Sembuh (Discharge)</h3>
+          <div class="muted-sm" id="dcPatientName">Pasien</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalDischarge')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitDischarge(event)">
+        <input type="hidden" id="dcPatientId" />
+        <p class="muted-sm" style="margin-bottom:12px;">Pastikan 3 kriteria pulang standar RS terpenuhi sebelum pasien kembali beraktivitas:</p>
+        <label class="check-row"><input type="checkbox" required /> Bebas demam (suhu &lt;37,5°C) minimal 24 jam tanpa obat penurun panas</label>
+        <label class="check-row"><input type="checkbox" required /> Tanda Vital (TD, Nadi, Napas) dalam batas normal &amp; stabil</label>
+        <label class="check-row"><input type="checkbox" required /> Keluhan utama hilang/terkendali &amp; mampu makan/aktivitas normal</label>
+        <div class="form-group" style="margin-top:12px;">
+          <label>Catatan Pulang / Edukasi</label>
+          <input type="text" id="dcNote" placeholder="Contoh: Boleh kembali beraktivitas, tetap perbanyak air putih" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalDischarge')">Batal</button>
+          <button type="submit" id="btnSubmitDischarge" class="btn-success">✅ Sahkan Sembuh</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PROFIL, KELOLA 5 HP PETUGAS & PENGATURAN ==================== -->
+  <div id="modalStaff" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalStaff')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>Akun &amp; Kelola Akses Tim GSM</h3>
+          <div class="muted-sm" id="profileEmailMeta">-</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalStaff')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="profile-card">
+          <div>
+            <div style="font-weight:800;font-size:15px;" id="profileNameText">-</div>
+            <div class="muted-sm" id="profileRoleText">-</div>
+          </div>
+          <button class="btn-danger-outline" style="padding:7px 12px;font-size:12px;" onclick="app.logout()">Keluar</button>
+        </div>
+
+        <!-- Admin Only: Manage Allowed Google Accounts (5 HP Petugas + Atasan) -->
+        <div id="adminStaffSection" class="hidden" style="margin-top:14px;">
+          <div class="form-section-title" style="margin-top:0;">👥 Kelola Gmail Petugas &amp; Pimpinan (Multi-HP)</div>
+          <form class="add-user-form" onsubmit="app.addAllowedUser(event)">
+            <div class="two-col">
+              <div class="form-group">
+                <label>Email Google *</label>
+                <input type="email" id="auEmail" required placeholder="petugas@gmail.com" />
+              </div>
+              <div class="form-group">
+                <label>Nama Panggilan *</label>
+                <input type="text" id="auName" required placeholder="Malika / Ust. Nurul" />
+              </div>
+            </div>
+            <div class="two-col">
+              <div class="form-group">
+                <label>Peran Akses</label>
+                <select id="auRole">
+                  <option value="petugas">🩺 Petugas GSM (Input &amp; Cek)</option>
+                  <option value="pimpinan">👔 Pimpinan / Atasan (Pantau Saja)</option>
+                  <option value="admin">🛡️ Admin (Kelola Petugas)</option>
+                </select>
+              </div>
+              <div class="form-group" style="display:flex;align-items:flex-end;">
+                <button type="submit" class="btn-primary btn-full" style="padding:10px;">+ Tambah Akses</button>
+              </div>
+            </div>
+          </form>
+
+          <div id="allowedUsersList" class="allowed-users-list"></div>
+
+          <div class="sync-info-box" style="margin-top:14px;">
+            <strong>☁️ Data Cloud &amp; Impor WhatsApp</strong>
+            <p>Tambahkan laporan susulan langsung dari file <code>.txt</code> Export Chat WA atau copy-paste pesan laporan tanpa menghapus data lama.</p>
+            <button type="button" class="btn-primary btn-full" style="margin-top:8px;padding:9px;font-size:12.5px;" onclick="app.openWaImportModal()">📥 Impor Chat WA (.txt / Copy-Paste)</button>
+            <div class="two-col" style="margin-top:8px;">
+              <button type="button" class="btn-secondary" style="padding:8px;font-size:12px;" onclick="app.exportBackupJson()">⬇️ Backup JSON</button>
+              <button type="button" class="btn-secondary" style="padding:8px;font-size:12px;" onclick="app.seedNovemberToCloud()">🔄 Reset Seed Nov</button>
+            </div>
+          </div>
         </div>
       </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
-      <TopNav />
-      <main className="flex-1 overflow-y-auto w-full">
-        {currentView === 'dashboard' && <Dashboard />}
-        {currentView === 'patients' && <PatientList />}
-        {currentView === 'detail' && <PatientDetail />}
-        {currentView === 'addPatient' && <AddPatientForm />}
-        {currentView === 'addRecord' && <AddRecordForm />}
-      </main>
     </div>
-  );
-}
+  </div>
+
+  <!-- ==================== MODAL: EDIT KPI & ZONA AMAL SHOLEH (ADMIN) ==================== -->
+  <div id="modalKpiEditor" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalKpiEditor')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:640px;">
+      <div class="modal-header">
+        <div>
+          <h3>Edit KPI &amp; Zona Amal Sholeh Bulanan</h3>
+          <div class="muted-sm" id="kpiEditorSub">Tersimpan langsung ke Cloud Firestore</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalKpiEditor')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Pilih Anggota Tim GSM (6 Orang)</label>
+          <select id="kpiMemberSelect" class="select-input" onchange="app.loadKpiMemberIntoForm(this.value)"></select>
+        </div>
+        <div id="kpiEditorFormBody"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalKpiEditor')">Tutup</button>
+          <button type="button" id="btnSaveKpiCloud" class="btn-primary" onclick="app.saveKpiMemberToCloud()">☁️ Simpan KPI Anggota Ini</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: EDIT SLIDE "JIKA..." (ADMIN) ==================== -->
+  <div id="modalJikaEditor" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalJikaEditor')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>Edit Slide "Jika..." (Estimasi Penghematan)</h3>
+          <div class="muted-sm">Sesuaikan jumlah layanan (termasuk bekam/homecare eksternal) &amp; tarif</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalJikaEditor')">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="jikaEditorRows"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalJikaEditor')">Batal</button>
+          <button type="button" id="btnSaveJikaCloud" class="btn-primary" onclick="app.saveJikaToCloud()">☁️ Simpan Slide "Jika..."</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMPOR CHAT WHATSAPP (.TXT / PASTE) ==================== -->
+  <div id="modalWaImport" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalWaImport')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3>📥 Impor Laporan dari Chat WhatsApp</h3>
+          <div class="muted-sm">Upload file .txt hasil Export Chat WA atau copy-paste langsung pesan laporan</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalWaImport')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-strip-soap">
+          ✅ <strong>Aman (Mode Gabung):</strong> Data lama tidak terhapus. Pasien yang sudah ada di Cloud otomatis digabungkan ke riwayat CPPT hari lanjutannya.
+        </div>
+
+        <div class="two-col">
+          <div class="form-group">
+            <label>Dari Tanggal</label>
+            <input type="date" id="wiFromDate" onchange="app.previewWaImport()" />
+          </div>
+          <div class="form-group">
+            <label>Sampai Tanggal</label>
+            <input type="date" id="wiToDate" onchange="app.previewWaImport()" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Cara 1 — Pilih File Export Chat WA (<code>.txt</code>)</label>
+          <input type="file" id="wiFileInput" accept=".txt,text/plain" onchange="app.handleWaFileSelect(event)" />
+          <small class="ref-hint" id="wiFileMeta">Tips: Ekspor chat WA → Tanpa media → ekstrak file .txt (misal chat.txt) lalu pilih di sini.</small>
+        </div>
+
+        <div class="form-group">
+          <label>Cara 2 — Atau Paste Langsung Pesan Laporan WA di Sini</label>
+          <textarea id="wiRawText" rows="4" placeholder="Paste isi file .txt atau langsung copy-paste 1 atau beberapa pesan *UPDATE DATA SAKIT SANTRI* dari WhatsApp..." oninput="app.previewWaImport()"></textarea>
+        </div>
+
+        <label class="check-row" style="margin-bottom:10px;">
+          <input type="checkbox" id="wiAutoDischarge" onchange="app.previewWaImport()" />
+          <span>Otomatis tandai pasien aktif yang <strong>sudah tidak muncul lagi</strong> di laporan terakhir impor sebagai <strong>✅ SEMBUH</strong></span>
+        </label>
+
+        <!-- Preview Box -->
+        <div id="wiPreviewBox" class="wi-preview-box hidden"></div>
+
+        <!-- Progress Bar -->
+        <div id="wiProgressWrap" class="hidden" style="margin-top:10px;">
+          <div class="progress-track"><div id="wiProgressFill" class="progress-fill" style="width:0%"></div></div>
+          <div id="wiProgressText" class="muted-sm" style="margin-top:4px;">Menyiapkan unggahan...</div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalWaImport')">Batal</button>
+          <button type="button" id="btnCommitWaImport" class="btn-primary" disabled onclick="app.commitWaImportToCloud()">☁️ Simpan ke Cloud</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: DAILY INPUT FINANCE (PENJUALAN) ==================== -->
+  <div id="modalFinanceSale" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalFinanceSale')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3 id="fsModalTitle">➕ Daily Input Finance GSM</h3>
+          <div class="muted-sm">Pilih item dari Legenda → Modal &amp; Profit Kotor terhitung otomatis</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalFinanceSale')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitFinanceSale(event)">
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal *</label>
+            <input type="date" id="fsDate" required />
+          </div>
+          <div class="form-group">
+            <label>Pos Laporan Telegram</label>
+            <select id="fsTelegramPos">
+              <option value="1">1. Infaq umum</option>
+              <option value="2">2. Infaq terapi</option>
+              <option value="3" selected>3. Produk Pondok</option>
+              <option value="4">4. SR12</option>
+              <option value="5">5. HNI</option>
+              <option value="6">6. Griya Seluler</option>
+              <option value="7">7. Minuman Herbal</option>
+              <option value="8">8. Cek GCU</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Produk / Jasa (Ketik untuk cari dari Legenda) *</label>
+          <input type="text" id="fsItemName" list="finItemDatalist" required placeholder="Contoh: Jahe Santri-100gr / Terapi Internal / Paket GCU..." oninput="app.onFinanceSaleItemPicked()" />
+          <datalist id="finItemDatalist"></datalist>
+        </div>
+
+        <div class="two-col">
+          <div class="form-group">
+            <label>Jumlah (Jml) *</label>
+            <input type="number" id="fsQty" min="1" step="1" value="1" required oninput="app.onFinanceSaleQtyChanged()" />
+          </div>
+          <div class="form-group">
+            <label>Omzet / Pemasukan (Rp) *</label>
+            <input type="number" id="fsOmzet" min="0" step="500" required placeholder="50000" oninput="app.onFinanceSaleOmzetTyped()" />
+          </div>
+        </div>
+
+        <div id="fsAdminFields">
+          <div class="two-col">
+            <div class="form-group">
+              <label>Kategori Tabel</label>
+              <select id="fsCategory" onchange="app.updateFinanceSalePreview()">
+                <option value="Produk">Produk</option>
+                <option value="Jasa">Jasa</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Kelompok Modal</label>
+              <select id="fsModalBucket" onchange="app.updateFinanceSalePreview()">
+                <option value="produk">Modal Produk (termasuk GCU)</option>
+                <option value="jasa">Modal Jasa (Terapi)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Modal per Satuan (Rp) — otomatis dari Legenda</label>
+            <input type="number" id="fsModalUnit" min="0" step="500" value="0" oninput="app.updateFinanceSalePreview()" />
+          </div>
+          <div id="fsLiveCalc" class="fin-live-calc"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Catatan (Opsional)</label>
+          <input type="text" id="fsNote" placeholder="Contoh: 2 santri / atas nama..." />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalFinanceSale')">Batal</button>
+          <button type="submit" id="btnSaveFinanceSale" class="btn-primary">☁️ Simpan ke Cloud</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: INPUT PENGELUARAN (JASA BHP / OPERASIONAL) ==================== -->
+  <div id="modalFinanceExpense" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalFinanceExpense')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3 id="feModalTitle">➕ Catat Pengeluaran</h3>
+          <div class="muted-sm">Otomatis memotong Saldo Modal Jasa atau Profit Kotor secara real-time</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalFinanceExpense')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitFinanceExpense(event)">
+        <input type="hidden" id="feType" value="operasional" />
+        <div class="form-group">
+          <label>Pilih Cepat dari Legenda (Opsional)</label>
+          <div id="fePresetChips" class="filter-chips" style="margin-top:4px;"></div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal *</label>
+            <input type="date" id="feDate" required />
+          </div>
+          <div class="form-group">
+            <label>Nominal (Rp) *</label>
+            <input type="number" id="feAmount" min="0" step="100" required placeholder="25000" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Kategori / Keterangan Pengeluaran *</label>
+          <input type="text" id="feDesc" required placeholder="Contoh: Jarum akupuntur 2 kotak / Bensin motor revo mobile" />
+        </div>
+        <label class="check-row" style="margin-bottom:10px;">
+          <input type="checkbox" id="feHasNota" checked />
+          <span><strong>☑️ Nota Terlampir</strong> (centang jika bukti nota/struk sudah diterima)</span>
+        </label>
+        <div class="form-group">
+          <label>Catatan Tambahan (Opsional)</label>
+          <input type="text" id="feNote" placeholder="Contoh: Beli di apotek / bon titipan" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalFinanceExpense')">Batal</button>
+          <button type="submit" id="btnSaveFinanceExpense" class="btn-primary">☁️ Simpan Pengeluaran</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PASTE / UPLOAD LAPORAN TELEGRAM ==================== -->
+  <div id="modalTelegramImport" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalTelegramImport')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:620px;">
+      <div class="modal-header">
+        <div>
+          <h3>📥 Impor Laporan dari Telegram</h3>
+          <div class="muted-sm">Copy-paste pesan *Laporan Pemasukan Harian Griya Sehat* atau upload result.json</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalTelegramImport')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-strip-soap">
+          ⚡ <strong>Otomatis Pecah Item &amp; Cocokkan Legenda:</strong> Baris seperti <code>Produk Pondok : Rp. 341.000 (4 jahe 100gr, 3 jahe 200gr, 2 madu 250 ml)</code> otomatis dipecah per item beserta modalnya.
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Upload File Export Telegram (<code>.json</code> / <code>.txt</code>)</label>
+            <input type="file" id="tgFileInput" accept=".json,.txt,application/json,text/plain" onchange="app.handleTelegramFileSelect(event)" />
+          </div>
+          <div class="form-group">
+            <label>Tanggal Cadangan (jika pesan tanpa tanggal)</label>
+            <input type="date" id="tgFallbackDate" onchange="app.previewTelegramImport()" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Atau Paste Langsung Pesan Laporan Telegram di Sini</label>
+          <textarea id="tgRawText" rows="5" placeholder="Paste 1 atau beberapa laporan *Laporan Pemasukan Harian Griya Sehat* dari Telegram..." oninput="app.previewTelegramImport()"></textarea>
+        </div>
+        <div id="tgPreviewBox" class="wi-preview-box empty"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalTelegramImport')">Batal</button>
+          <button type="button" id="btnCommitTgImport" class="btn-primary" disabled onclick="app.commitTelegramImport()">☁️ Simpan ke Cloud</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SALIN FORMAT LAPORAN TELEGRAM ==================== -->
+  <div id="modalTelegramCopy" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalTelegramCopy')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>📋 Salin Laporan Harian Telegram</h3>
+          <div class="muted-sm">Format resmi *Laporan Pemasukan Harian Griya Sehat* — tinggal paste ke grup Telegram</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalTelegramCopy')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal Laporan</label>
+            <input type="date" id="tgCopyDate" onchange="app.renderTelegramCopyPreview()" />
+          </div>
+          <div class="form-group">
+            <label>Target Omzet Harian (Rp)</label>
+            <input type="number" id="tgCopyTarget" step="50000" value="2400000" oninput="app.renderTelegramCopyPreview()" />
+          </div>
+        </div>
+        <div class="wa-preview-shell">
+          <div class="wa-preview-header">Pratinjau Pesan Telegram</div>
+          <pre id="tgCopyPreviewText" class="wa-preview-body"></pre>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalTelegramCopy')">Tutup</button>
+          <button type="button" class="btn-primary" onclick="app.copyTelegramReport()">📋 Salin Teks Telegram</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: MASTER HARGA / LEGENDA (ADMIN) ==================== -->
+  <div id="modalFinanceCatalog" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalFinanceCatalog')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:640px;">
+      <div class="modal-header">
+        <div>
+          <h3>⚙️ Master Harga &amp; Legenda GSM</h3>
+          <div class="muted-sm" id="fcCountMeta">Terisi lengkap dari legenda.pdf — ubah atau tambah item kapan saja</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalFinanceCatalog')">×</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <input type="text" class="select-input" style="flex:1;" placeholder="Cari nama produk / jasa di Legenda..." oninput="app.setFinanceCatalogSearch(this.value)" />
+          <button type="button" class="btn-primary" style="padding:8px 12px;font-size:12.5px;white-space:nowrap;" onclick="app.openCatalogEditForm()">+ Item Baru</button>
+        </div>
+
+        <div class="filter-chips" style="margin-bottom:10px;">
+          <button type="button" class="chip fc-filter-chip active" data-fcfilter="all" onclick="app.setFinanceCatalogFilter('all')">Semua</button>
+          <button type="button" class="chip fc-filter-chip" data-fcfilter="priced" onclick="app.setFinanceCatalogFilter('priced')">Sudah Ada Harga</button>
+          <button type="button" class="chip fc-filter-chip" data-fcfilter="jasa" onclick="app.setFinanceCatalogFilter('jasa')">Jasa &amp; GCU</button>
+          <button type="button" class="chip fc-filter-chip" data-fcfilter="pondok" onclick="app.setFinanceCatalogFilter('pondok')">Produk Pondok</button>
+          <button type="button" class="chip fc-filter-chip" data-fcfilter="hni" onclick="app.setFinanceCatalogFilter('hni')">HNI</button>
+          <button type="button" class="chip fc-filter-chip" data-fcfilter="sr12" onclick="app.setFinanceCatalogFilter('sr12')">SR12</button>
+        </div>
+
+        <form id="fcFormWrap" class="kpi-edit-item hidden" style="border:1.5px solid #0F766E;background:#F0FDFA;margin-bottom:12px;" onsubmit="app.saveFinanceCatalogItem(event)">
+          <div style="font-weight:800;margin-bottom:8px;color:#115E59;" id="fcFormTitle">Edit Item</div>
+          <div class="form-group">
+            <label>Nama Item *</label>
+            <input type="text" id="fcName" required />
+          </div>
+          <div class="two-col">
+            <div class="form-group">
+              <label>Kategori</label>
+              <select id="fcCategory">
+                <option value="Produk">Produk</option>
+                <option value="Jasa">Jasa</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Kelompok Modal</label>
+              <select id="fcModalBucket">
+                <option value="produk">Modal Produk</option>
+                <option value="jasa">Modal Jasa</option>
+              </select>
+            </div>
+          </div>
+          <div class="two-col">
+            <div class="form-group">
+              <label>Harga Modal / HPP (Rp) *</label>
+              <input type="number" id="fcModal" min="0" step="500" required />
+            </div>
+            <div class="form-group">
+              <label>Harga Jual Default (Rp)</label>
+              <input type="number" id="fcSellPrice" min="0" step="500" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Pos Laporan Telegram (1–8)</label>
+            <select id="fcTelegramPos">
+              <option value="1">1. Infaq umum</option>
+              <option value="2">2. Infaq terapi</option>
+              <option value="3">3. Produk Pondok</option>
+              <option value="4">4. SR12</option>
+              <option value="5">5. HNI</option>
+              <option value="6">6. Griya Seluler</option>
+              <option value="7">7. Minuman Herbal</option>
+              <option value="8">8. Cek GCU</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn-secondary" style="padding:7px 12px;font-size:12px;" onclick="document.getElementById('fcFormWrap').classList.add('hidden')">Batal</button>
+            <button type="submit" class="btn-primary" style="padding:7px 14px;font-size:12px;">☁️ Simpan ke Legenda</button>
+          </div>
+        </form>
+
+        <div id="fcCatalogList" style="max-height:360px;overflow-y:auto;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: HUBUNGKAN GMAIL TIM KE PROFIL KPI (ADMIN) ==================== -->
+  <div id="modalKpiMemberLink" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalKpiMemberLink')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:560px;">
+      <div class="modal-header">
+        <div>
+          <h3>🔗 Hubungkan Gmail Anggota Tim (Mode Mandiri)</h3>
+          <div class="muted-sm">Setiap anggota yang terhubung bisa langsung centang Checklist KPI hariannya sendiri dari HP</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalKpiMemberLink')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.saveKpiMemberLinks(event)">
+        <div class="info-strip-soap" style="margin-bottom:10px;">
+          🛡️ <strong>Keamanan Opsi A:</strong> Anggota hanya bisa mengisi checklist miliknya sendiri. <strong>Denda Habbit &amp; Zona Amal Sholeh</strong> tetap dikunci khusus Admin.
+        </div>
+        <datalist id="kpiAllowedEmailsList"></datalist>
+        <div id="kpiMemberLinkRows"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalKpiMemberLink')">Batal</button>
+          <button type="submit" id="btnSaveKpiMemberLinks" class="btn-primary">☁️ Simpan Pemetaan Gmail</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMPOR WA KOORDINASI JOBDESC & KEHADIRAN HP ==================== -->
+  <div id="modalKpiWaImport" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalKpiWaImport')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3>💬 Impor WA Koordinasi Jobdesc &amp; Kehadiran</h3>
+          <div class="muted-sm">Otomatis mengisi KPI 1.1 (Briefing Jobdesc, Pembinaan Tim, &amp; Kehadiran HP Amal Sholeh)</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalKpiWaImport')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-strip-soap" style="margin-bottom:10px;">
+          ⚡ <strong>Otomatis Terbaca:</strong> Pesan <code>Jobdesc Griya Sehat</code> otomatis mengisi <strong>Briefing (+1) &amp; Pembinaan (+1)</strong>; pesan <code>Konfirmasi Pengembalian HP Amal Sholeh</code> otomatis menghitung jumlah tim yang mengisi jam <strong>Ambil/Kumpul</strong>!
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Upload File Export Chat WA (<code>.txt</code>)</label>
+            <input type="file" id="kwaFileInput" accept=".txt,text/plain" onchange="app.handleKpiWaFileSelect(event)" />
+          </div>
+          <div class="form-group">
+            <label>Filter Bulan (YYYY-MM, kosongkan = semua)</label>
+            <input type="month" id="kwaMonthFilter" onchange="app.previewKpiWaImport()" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Atau Copy-Paste Langsung Pesan WA di Sini</label>
+          <textarea id="kwaRawText" rows="5" placeholder="Paste isi file .txt Koordinasi Jobdesc Griya Sehat atau copy-paste pesan Jobdesc Griya Sehat / Konfirmasi Pengembalian HP Amal Sholeh..." oninput="app.previewKpiWaImport()"></textarea>
+        </div>
+        <div id="kwaPreviewBox" class="wi-preview-box empty"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalKpiWaImport')">Batal</button>
+          <button type="button" id="btnCommitKwaImport" class="btn-primary" disabled onclick="app.commitKpiWaImport()">☁️ Terapkan ke Trello KPI</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: UPLOAD FOTO BUKTI KEGIATAN KPI (MIN. 2 ORG) ==================== -->
+  <div id="modalKpiPhoto" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalKpiPhoto')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:520px;">
+      <div class="modal-header">
+        <div>
+          <h3>📷 Upload Foto Bukti Kegiatan KPI</h3>
+          <div class="muted-sm" id="kpModalSub">Pengembangan keilmuan tim (min. 2 orang)</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalKpiPhoto')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitKpiPhotoEvidence(event)">
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal Kegiatan *</label>
+            <input type="date" id="kpDate" required />
+          </div>
+          <div class="form-group">
+            <label>Pilih Foto Kegiatan *</label>
+            <input type="file" id="kpFileInput" accept="image/*" required onchange="app.handleKpiPhotoFileSelect(event)" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Judul Materi / Nama Kegiatan *</label>
+          <input type="text" id="kpTitle" required placeholder="Contoh: Sharing SOP Bekam & Penanganan Demam Anak" />
+        </div>
+        <div class="form-group">
+          <label>Peserta yang Hadir * <span class="muted-sm">(Minimal 2 orang untuk kualifikasi keilmuan)</span></label>
+          <div id="kpParticipantsWrap" class="kp-part-grid"></div>
+        </div>
+        <div id="kpPhotoPreviewWrap" class="hidden" style="margin-bottom:10px;text-align:center;">
+          <img id="kpPhotoPreviewImg" src="" alt="Pratinjau foto" style="max-height:180px;max-width:100%;border-radius:10px;border:1px solid #CBD5E1;" />
+          <div class="muted-sm" style="margin-top:4px;">✅ Foto otomatis dikompres ringan &amp; tersimpan aman di Cloud</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalKpiPhoto')">Batal</button>
+          <button type="submit" id="btnSaveKpiPhoto" class="btn-primary">☁️ Unggah Foto &amp; Tandai Selesai</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Preloaded November 2026 Seed Dataset (used only by Admin for 1-click Cloud Import) -->
+  <script src="data.js?v=14"></script>
+  <script type="module" src="app.js?v=14"></script>
+</body>
+</html>

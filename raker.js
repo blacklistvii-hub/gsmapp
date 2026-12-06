@@ -1,0 +1,372 @@
+// =========================================================================
+// GSM Care — Monthly Raker Dashboard, KPI Tim & Zona Amal Sholeh Engine
+// =========================================================================
+
+export function createDefaultKpiTeam() {
+  return [
+    {
+      id: "syam",
+      name: "Syam Dwiky Amaldy",
+      bidang: "Koordinator GSM",
+      hariKerja: 31,
+      dendaHabbit: 0,
+      persenHabbit: "10%",
+      mustator: 150000,
+      hafalan: "Al-Ghosiyyah 1-26",
+      amalSholeh: "1. Monitoring jobdesc anggota\n2. Monitoring data sakit\n3. Antar berobat yang sakit\n4. Home care\n5. Produksi Jahe Santri\n6. Bekam santri & pengurus\n7. Cek kesehatan bulanan",
+      items: [
+        { no: "1.1", bidang: "HR", kpi: "Pengelolaan SDM & Tim", waktu: "Harian", bobot: 20, target: 187, realisasi: 0 },
+        { no: "2.1", bidang: "Operasional", kpi: "Kepatuhan SOP Operasional Klinik & Pelaporan Harian", waktu: "Harian", bobot: 25, target: 138, realisasi: 0 },
+        { no: "2.2", bidang: "Operasional", kpi: "Layanan Kesehatan Pondok & Rekap Data Sakit", waktu: "Bulanan", bobot: 25, target: 102, realisasi: 0 },
+        { no: "3.1", bidang: "Marketing", kpi: "Brand Awareness, Home Care External & Baksos", waktu: "Bulanan", bobot: 20, target: 33, realisasi: 0 },
+        { no: "3.2", bidang: "Marketing", kpi: "Pertumbuhan Omzet Produk Herbal", waktu: "Bulanan", bobot: 10, target: 32, realisasi: 0 }
+      ]
+    },
+    {
+      id: "mita",
+      name: "Mita Laraswati S.Km",
+      bidang: "Koordinator Griya Sehat Maryam",
+      hariKerja: 30,
+      dendaHabbit: 0,
+      persenHabbit: "10%",
+      mustator: 160000,
+      hafalan: "Al-Ghosiyyah 1-26",
+      amalSholeh: "1. Bekam\n2. Terapi santri sakit\n3. P3AI\n4. Antar santri berobat\n5. Kerjakan audit\n6. Terapi homecare\n7. Terapi Husnul Khatimah\n8. Update jadwal fisioterapi & jobdesc harian",
+      items: [
+        { no: "1", bidang: "Koordinator", kpi: "Kontrol Jobdesc Tim", waktu: "Harian", bobot: 40, target: 215, realisasi: 0 },
+        { no: "2", bidang: "Koordinator", kpi: "Kontrol Piket Mihrab & Ruang GSM", waktu: "Harian", bobot: 15, target: 496, realisasi: 0 },
+        { no: "3", bidang: "Koordinator", kpi: "Laporan Audit & Raker", waktu: "Bulanan", bobot: 15, target: 17, realisasi: 0 },
+        { no: "4", bidang: "Koordinator", kpi: "Kontrol Data Sakit", waktu: "Harian", bobot: 15, target: 124, realisasi: 0 },
+        { no: "5", bidang: "Koordinator", kpi: "Kontrol Terapi Home Care & Penjualan Produk", waktu: "Harian", bobot: 15, target: 180, realisasi: 0 }
+      ]
+    },
+    {
+      id: "arifah",
+      name: "Arifah Raiqah Ardias",
+      bidang: "Staff Operasional GSM",
+      hariKerja: 30,
+      dendaHabbit: 0,
+      persenHabbit: "5%",
+      mustator: 10000,
+      hafalan: "Al-Ghosiyah 1-26, Maryam 1-98",
+      amalSholeh: "1. Bekam\n2. Antar santri berobat\n3. Piket GSM & update data sakit\n4. Fisioterapi & cek kesehatan Husnul Khatimah\n5. Beli obat & piket makan yang sakit",
+      items: [
+        { no: "1", bidang: "Sustainable", kpi: "Habbit Individual", waktu: "Harian", bobot: 25, target: 1240, realisasi: 0 },
+        { no: "2", bidang: "Sustainable", kpi: "Piket Mihrab & Ruang GSM", waktu: "Pekanan", bobot: 25, target: 168, realisasi: 0 },
+        { no: "3", bidang: "Sustainable", kpi: "Terapi dan Bekam", waktu: "Pekanan", bobot: 20, target: 20, realisasi: 0 },
+        { no: "4", bidang: "Sustainable", kpi: "Antar Santri Berobat & Beli Obat", waktu: "Pekanan", bobot: 15, target: 17, realisasi: 0 },
+        { no: "5", bidang: "Sustainable", kpi: "Fisioterapi Husnul Khatimah", waktu: "Pekanan", bobot: 15, target: 112, realisasi: 0 }
+      ]
+    },
+    {
+      id: "sazkia",
+      name: "Sazkia Nur Azizah",
+      bidang: "Staff Operating GSM",
+      hariKerja: 30,
+      dendaHabbit: 0,
+      persenHabbit: "5%",
+      mustator: 30000,
+      hafalan: "Al-Ghosiyah 1-26, Maryam 1-58",
+      amalSholeh: "1. Bekam\n2. Piket GSM & update data sakit\n3. Antar santri berobat\n4. Beli obat\n5. Fisioterapi & cek kesehatan Husnul Khatimah\n6. Piket makan GSM",
+      items: [
+        { no: "1", bidang: "Sustainable", kpi: "Habbit Individual", waktu: "Harian", bobot: 25, target: 1240, realisasi: 0 },
+        { no: "2", bidang: "Sustainable", kpi: "Piket Mihrab & Ruang GSM", waktu: "Pekanan", bobot: 25, target: 168, realisasi: 0 },
+        { no: "3", bidang: "Sustainable", kpi: "Belanja Obat, Herbal & Antar Berobat", waktu: "Pekanan", bobot: 20, target: 10, realisasi: 0 },
+        { no: "4", bidang: "Sustainable", kpi: "Terapi dan Bekam", waktu: "Pekanan", bobot: 15, target: 20, realisasi: 0 },
+        { no: "5", bidang: "Sustainable", kpi: "Fisioterapi Husnul Khatimah", waktu: "Pekanan", bobot: 15, target: 61, realisasi: 0 }
+      ]
+    },
+    {
+      id: "malika",
+      name: "Malika Maulia Zahira",
+      bidang: "Staff Marketing GSM",
+      hariKerja: 30,
+      dendaHabbit: 0,
+      persenHabbit: "10%",
+      mustator: 10000,
+      hafalan: "Al-Ghosiyah 1-26, Maryam 1-53",
+      amalSholeh: "1. Piket GSM & update data sakit\n2. Bekam\n3. Cek kesehatan santri\n4. Rekapan data sakit bulanan\n5. Antar santri berobat\n6. Piket makan yg sakit",
+      items: [
+        { no: "1", bidang: "Sustainable", kpi: "Habbit Individual", waktu: "Harian", bobot: 25, target: 1240, realisasi: 0 },
+        { no: "2", bidang: "Sustainable", kpi: "Piket Mihrab & Ruang GSM", waktu: "Pekanan", bobot: 25, target: 168, realisasi: 0 },
+        { no: "3", bidang: "Sustainable", kpi: "Bawa Santri Berobat & Beli Obat", waktu: "Pekanan", bobot: 20, target: 12, realisasi: 0 },
+        { no: "4", bidang: "Sustainable", kpi: "Terapi dan Bekam", waktu: "Pekanan", bobot: 15, target: 17, realisasi: 0 },
+        { no: "5", bidang: "Sustainable", kpi: "Fisioterapi Husnul Khatimah", waktu: "Pekanan", bobot: 15, target: 112, realisasi: 0 }
+      ]
+    },
+    {
+      id: "adam",
+      name: "Muhammad Adam Rusel",
+      bidang: "Operation & Marketing",
+      hariKerja: 31,
+      dendaHabbit: 0,
+      persenHabbit: "5%",
+      mustator: 10000,
+      hafalan: "Al-Ghosiyah 1-26",
+      amalSholeh: "1. Ikut mobile bang Syam\n2. Belajar input data\n3. Cek kesehatan bulanan\n4. Laporan sakit\n5. Antar berobat yang sakit",
+      items: [
+        { no: "1.1", bidang: "Operation", kpi: "Sustainable Task (Mobile, Habbits, Laporan Sakit)", waktu: "Harian", bobot: 40, target: 56, realisasi: 0 },
+        { no: "1.2", bidang: "Operation", kpi: "Pelayanan Kesehatan & Cek Bulanan", waktu: "Bulanan", bobot: 40, target: 13, realisasi: 0 },
+        { no: "2.1", bidang: "Marketing", kpi: "Marketing Support & Produksi Herbal", waktu: "Bulanan", bobot: 20, target: 10, realisasi: 0 }
+      ]
+    }
+  ];
+}
+
+export const VERIFIED_FISIO_BY_MONTH = {
+  "2026-11": {
+    total: 35,
+    bekamTotal: 17,
+    gurahTotal: 1,
+    sourceNote: "Audit WA Koordinasi Jobdesc Griya Sehat (1–30 Nov 2026)",
+    patients: [
+      { name: "Mr. Arkan (Pak Anton)", sessions: 15, note: "Jadwal Sen–Jum (21 hari kerja) − 6 hari tidak terlaksana" },
+      { name: "Oma Sukarti", sessions: 9, note: "2, 3, 5, 6, 10, 12, 13, 20, 27 Nov (foto + tensi)" },
+      { name: "Uti Mr. Arkan (Uti B17)", sessions: 6, note: "2, 6, 10, 20, 25, 27 Nov (foto/video + tensi)" },
+      { name: "Ummi Waliyya", sessions: 4, note: "3, 6, 9, 14 Nov (+1 sesi terapi & bekam 22 Nov)" },
+      { name: "Bu Rini", sessions: 1, note: "2 Nov (foto + tensi 145/96 → 131/88)" }
+    ]
+  }
+};
+
+export function createDefaultJikaMetrics(autoStats, monthId = "") {
+  const verified = VERIFIED_FISIO_BY_MONTH[monthId];
+  return [
+    { key: "fisioterapi", label: "Fisioterapi Homecare / Lansia", unit: "sesi", count: verified ? verified.total : (autoStats?.fohowaiCount || 0), unitPrice: 200000 },
+    { key: "bekam", label: "Bekam Santri & Pengurus", unit: "org", count: verified ? verified.bekamTotal : (autoStats?.bekamCount || 0), unitPrice: 70000 },
+    { key: "perban", label: "Ganti Perban & Perawatan Luka", unit: "org", count: autoStats?.lukaCount || 0, unitPrice: 200000 },
+    { key: "maknur", label: "Terapi Mak Nur / Khusus", unit: "org", count: autoStats?.makNurCount || 0, unitPrice: 187500 },
+    { key: "mihrab", label: "Observasi & Rawat Mihrab Internal", unit: "pasien", count: autoStats?.totalPatients || 0, unitPrice: 50000 },
+    { key: "obat", label: "Belanja Obat & Herbal Internal", unit: "paket", count: 1, unitPrice: 150000 }
+  ];
+}
+
+export function calcKpiScore(member) {
+  let total = 0;
+  const rows = (member.items || []).map(it => {
+    const tgt = Math.max(1, Number(it.target) || 1);
+    const real = Math.max(0, Number(it.realisasi) || 0);
+    const pct = Math.min(1.5, real / tgt); // cap extreme outliers reasonably while allowing >100%
+    const pctDisplay = Math.round((real / tgt) * 1000) / 10;
+    const score = Math.round(((real / tgt) * (Number(it.bobot) || 0)) * 10) / 10;
+    total += score;
+    return { ...it, pctDisplay, score, cappedPct: Math.min(100, Math.round(pct * 100)) };
+  });
+  return { rows, totalScore: Math.round(total * 10) / 10 };
+}
+
+export function formatRp(num) {
+  return "Rp " + Math.round(Number(num) || 0).toLocaleString("id-ID");
+}
+
+export function formatMonthId(ym) {
+  if (!ym || ym.length !== 7) return ym || "-";
+  const months = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+  ];
+  const [y, m] = ym.split("-").map(Number);
+  return `${months[m - 1] || m} ${y}`;
+}
+
+// Classify patient into the 4 standard Raker Units + Pengurus (Slide 12)
+export function classifyRakerUnit(p) {
+  const txt = `${p.group || ""} ${p.divisi || ""} ${p.name || ""}`.toLowerCase();
+  if (/khusnul|husnul\s*khotimah|husnul\s*khatimah|uti\s+|oma\s+|jiddah|lansia/i.test(txt)) {
+    return "Khusnul Khotimah";
+  }
+  if (/baby|bbt|auladul|aulaadul|baitullah|sd\b/i.test(txt)) {
+    return "Baby, Auladul & SD";
+  }
+  if (/wakil pengasuh|ketua divisi|pengurus|dewan guru/i.test(p.group || "")) {
+    return "Pengurus & Pimpinan";
+  }
+  if (/maryam/i.test(txt)) {
+    return "Maryam College";
+  }
+  return "Ashqaf Millenial";
+}
+
+// Compute complete Raker analytics for a selected YYYY-MM month
+export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
+  // 1. Daily reports belonging to monthId
+  const monthDays = dailyReports
+    .filter(d => d.date && d.date.startsWith(monthId))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  // Build set of patientIds active/checked during monthId from dailyReports + patients dates
+  const patientDayMap = new Map(); // pid -> { daysCount, shiftsCount, keluhanSamples: [] }
+  let totalDailyCheckInstances = 0;
+
+  monthDays.forEach(d => {
+    const entries = d.entries ? Object.values(d.entries) : [];
+    entries.forEach(e => {
+      const shCount = Math.max(1, (e.shifts || []).length);
+      totalDailyCheckInstances += shCount;
+      if (!patientDayMap.has(e.patientId)) {
+        patientDayMap.set(e.patientId, { daysCount: 0, shiftsCount: 0, keluhanSamples: [] });
+      }
+      const rec = patientDayMap.get(e.patientId);
+      rec.daysCount += 1;
+      rec.shiftsCount += shCount;
+      if (e.keluhan) rec.keluhanSamples.push(e.keluhan);
+    });
+  });
+
+  // Patients relevant to this month
+  const monthPatients = patients.filter(p => {
+    if (patientDayMap.has(p.id)) return true;
+    const f = p.firstSeen || "";
+    const l = p.lastSeen || "";
+    return f.startsWith(monthId) || l.startsWith(monthId) || (f < `${monthId}-01` && l >= `${monthId}-01`);
+  });
+
+  const sembuhInMonth = monthPatients.filter(p => p.status === "sembuh");
+  const aktifInMonth = monthPatients.filter(p => p.status === "aktif");
+  const recoveryRate = monthPatients.length ? Math.round((sembuhInMonth.length / monthPatients.length) * 100) : 0;
+
+  const ttvCompletePatients = monthPatients.filter(p => p.latestCheckin?.ttvVerified).length;
+  const ttvCompliancePct = monthPatients.length ? Math.round((ttvCompletePatients / monthPatients.length) * 100) : 0;
+
+  // Avg duration (excluding chronic >60d outliers for realistic acute avg, also track overall)
+  const acuteDurations = monthPatients.map(p => p.currentHariKe || 1).filter(d => d <= 45);
+  const avgDuration = acuteDurations.length
+    ? Math.round((acuteDurations.reduce((a, b) => a + b, 0) / acuteDurations.length) * 10) / 10
+    : 0;
+
+  // Unit Breakdown (Slide 12)
+  const unitOrder = ["Maryam College", "Ashqaf Millenial", "Baby, Auladul & SD", "Pengurus & Pimpinan", "Khusnul Khotimah"];
+  const unitColors = {
+    "Maryam College": "#0F766E",
+    "Ashqaf Millenial": "#0284C7",
+    "Baby, Auladul & SD": "#7C3AED",
+    "Pengurus & Pimpinan": "#D97706",
+    "Khusnul Khotimah": "#DB2777"
+  };
+  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, color: unitColors[u] }]));
+
+  // Longest Illness (Slide 13)
+  const longestList = [...monthPatients]
+    .sort((a, b) => (b.currentHariKe || 1) - (a.currentHariKe || 1))
+    .slice(0, 8)
+    .map(p => ({
+      id: p.id,
+      name: p.name,
+      unit: classifyRakerUnit(p),
+      divisi: p.divisi,
+      hariKe: p.currentHariKe || 1,
+      keluhan: p.latestCheckin?.keluhan || "-",
+      status: p.status,
+      triage: p.triage
+    }));
+
+  // Top Complaints / Diseases (Slide 14)
+  const complaintBuckets = [
+    { key: "Demam / Meriang", re: /demam|meriang|panas|menggigil/i, count: 0 },
+    { key: "Batuk, Pilek & Flu (ISPA)", re: /batuk|pilek|bapil|flu|sesak|nafas\s*berat|tenggorokan/i, count: 0 },
+    { key: "Pusing & Migrain", re: /pusing|migren|migrain|sakit kepala|ngambang/i, count: 0 },
+    { key: "Lambung, Mual & Muntah", re: /lambung|maag|mual|muntah|sakit perut|diare|mencret/i, count: 0 },
+    { key: "Nyeri Sendi / Chikungunya / Ruam", re: /chikungunya|nyeri sendi|ngilu|ruam|campak|mimisan/i, count: 0 },
+    { key: "Luka, Otot, Keseleo & Pasca Laka", re: /luka|sobek|melepuh|keseleo|terkilir|otot|kaku|laka|memar|retak/i, count: 0 },
+    { key: "Gigi, THT & Mata", re: /gigi|gusi|telinga|tht|mata/i, count: 0 },
+    { key: "Sakit Kuning / Kronis Lainnya", re: /kuning|asam urat|kolesterol|hipertensi|tensi/i, count: 0 }
+  ];
+
+  // 4 Pillars of Treatment (Slide 6 & 15) + Cost Avoidance auto-counters (Slide 25)
+  const pillars = {
+    herbal: [
+      { name: "Air Kelapa", re: /air kelapa/i, count: 0 },
+      { name: "Jahe Santri / Air Jahe", re: /jahe/i, count: 0 },
+      { name: "Madu / Propolis", re: /madu|propolis/i, count: 0 },
+      { name: "Susu Kambing & Gula Aren", re: /susu kambing|gula aren/i, count: 0 },
+      { name: "Herbal Lain (Antangin/Sehat Lambung/Tolak Angin)", re: /antangin|sehat lambung|herbal|tolak angin|habbat/i, count: 0 }
+    ],
+    obat: [
+      { name: "Paracetamol / Sanmol", re: /paracetamol|sanmol|pamol/i, count: 0 },
+      { name: "Flucadex / Obat Flu", re: /flucadex|flucadek|obat flu/i, count: 0 },
+      { name: "Antasida / Ranitidine / Lambung", re: /antasida|ranitidine|omeprazole|promag/i, count: 0 },
+      { name: "Etabion / Vitamin / Penambah Darah", re: /etabion|vitamin|sangobion/i, count: 0 },
+      { name: "Antibiotik / Neuralgin / Obat Puskesmas", re: /antibiotik|neuralgin|obat puskesmas|obat rs|obat dokter/i, count: 0 }
+    ],
+    terapi: [
+      { name: "Terapi Fohowai / Fisioterapi", re: /fohowai|fohoway|fisioterapi/i, count: 0 },
+      { name: "Terapi Mak Nur", re: /mak nur/i, count: 0 },
+      { name: "Terapi Master Mita / Pijat / Syam", re: /terapi kak mita|master mita|pijat|terapi syam/i, count: 0 },
+      { name: "Bekam / Topung / Akupuntur", re: /bekam|topung|akupuntur/i, count: 0 }
+    ],
+    medis: [
+      { name: "Puskesmas (Korpri / Nebu / Lab)", re: /puskesmas|nebu|cek lab/i, count: 0 },
+      { name: "Rumah Sakit (Soedarso / Nabasa / Mitra Medika / Untan)", re: /\brs\b|rumah sakit|soedarso|nabasa|mitra medika|untan|rawat inap|igd/i, count: 0 },
+      { name: "Dokter Spesialis (THT / Penyakit Dalam / Gigi)", re: /spesialis|tht|rontgen|operasi|anastesi/i, count: 0 },
+      { name: "P3K / Perban / Sterilisasi Luka", re: /p3k|perban|sterilkan luka|bersihkan luka|jahit/i, count: 0 }
+    ]
+  };
+
+  // Staff check activity count (from latestCheckin.petugas & checkins)
+  const staffCounts = new Map();
+  let clusterCount = 0;
+
+  monthPatients.forEach(p => {
+    const unit = classifyRakerUnit(p);
+    unitCounts[unit].total += 1;
+    if (p.status === "aktif") unitCounts[unit].aktif += 1;
+    else unitCounts[unit].sembuh += 1;
+
+    if (p.isCluster) clusterCount += 1;
+
+    const latest = p.latestCheckin || {};
+    const combinedKeluhan = `${latest.keluhan || ""} ${latest.hasilBerobat || ""} ${(patientDayMap.get(p.id)?.keluhanSamples || []).join(" ")}`;
+    complaintBuckets.forEach(cb => {
+      if (cb.re.test(combinedKeluhan)) cb.count += 1;
+    });
+
+    const combinedTx = `${latest.penanganan || ""} ${latest.catatan || ""} ${latest.perkembangan || ""}`;
+    Object.values(pillars).forEach(group => {
+      group.forEach(item => {
+        if (item.re.test(combinedTx)) item.count += 1;
+      });
+    });
+
+    const ptg = latest.petugas || "Tim GSM";
+    staffCounts.set(ptg, (staffCounts.get(ptg) || 0) + (patientDayMap.get(p.id)?.shiftsCount || 1));
+  });
+
+  const sumPillar = arr => arr.reduce((a, b) => a + b.count, 0);
+  const herbalTotal = sumPillar(pillars.herbal);
+  const obatTotal = sumPillar(pillars.obat);
+  const terapiTotal = sumPillar(pillars.terapi);
+  const medisTotal = sumPillar(pillars.medis);
+  const alamiVsKimiaDenom = herbalTotal + terapiTotal + obatTotal;
+  const alamiRatioPct = alamiVsKimiaDenom ? Math.round(((herbalTotal + terapiTotal) / alamiVsKimiaDenom) * 100) : 0;
+
+  const autoJikaCounts = {
+    fohowaiCount: pillars.terapi[0].count,
+    bekamCount: pillars.terapi[3].count,
+    lukaCount: pillars.medis[3].count,
+    makNurCount: pillars.terapi[1].count,
+    totalPatients: monthPatients.length
+  };
+
+  return {
+    monthId,
+    monthLabel: formatMonthId(monthId),
+    monthDays,
+    monthPatients,
+    totalPatients: monthPatients.length,
+    totalDailyCheckInstances,
+    sembuhCount: sembuhInMonth.length,
+    aktifCount: aktifInMonth.length,
+    recoveryRate,
+    ttvCompliancePct,
+    avgDuration,
+    clusterCount,
+    unitCounts,
+    unitOrder,
+    longestList,
+    topComplaints: complaintBuckets.sort((a, b) => b.count - a.count),
+    pillars,
+    pillarTotals: { herbal: herbalTotal, obat: obatTotal, terapi: terapiTotal, medis: medisTotal, alamiRatioPct },
+    staffActivity: Array.from(staffCounts.entries()).sort((a, b) => b[1] - a[1]),
+    autoJikaCounts
+  };
+}

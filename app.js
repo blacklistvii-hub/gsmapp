@@ -1,0 +1,2540 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  onAuthStateChanged,
+  signOut
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  onSnapshot,
+  writeBatch,
+  serverTimestamp
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { firebaseConfig, BOOTSTRAP_ADMIN_EMAIL } from "./firebase-config.js";
+import {
+  VERIFIED_FISIO_BY_MONTH,
+  createDefaultKpiTeam,
+  createDefaultJikaMetrics,
+  calcKpiScore,
+  formatRp,
+  formatMonthId,
+  classifyRakerUnit,
+  computeMonthlyRakerAnalytics
+} from "./raker.js?v=14";
+import { parseWhatsAppText, buildMergePlan } from "./wa-import.js?v=14";
+import { createFinanceController } from "./finance-ui.js?v=14";
+import { createKpiController } from "./kpi-ui.js?v=14";
+
+// Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
+const fbApp = initializeApp(firebaseConfig);
+const auth = getAuth(fbApp);
+const db = initializeFirestore(fbApp, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+});
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+// ==================== DATE & SHIFT HELPERS ====================
+function getLocalTodayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function defaultShiftByClock() {
+  return new Date().getHours() >= 15 ? "Malam" : "Pagi";
+}
+
+function nowTimeStr() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatDateId(iso) {
+  if (!iso) return "-";
+  const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${months[m - 1]} ${y}`;
+}
+
+function formatFullDayDateId(iso) {
+  const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return `${days[dt.getDay()]}, ${formatDateId(iso)}`;
+}
+
+function daysBetween(isoA, isoB) {
+  if (!isoA || !isoB) return 0;
+  const [ya, ma, da] = isoA.split("-").map(Number);
+  const [yb, mb, dbDay] = isoB.split("-").map(Number);
+  const a = Date.UTC(ya, ma - 1, da);
+  const b = Date.UTC(yb, mb - 1, dbDay);
+  return Math.max(0, Math.round((b - a) / 86400000));
+}
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+}
+
+// ==================== APP STATE ====================
+const state = {
+  user: null,          // Firebase Auth User
+  profile: null,       // { email, name, role: 'admin'|'petugas'|'pimpinan' }
+  patients: [],        // Live array from Firestore collection('patients')
+  dailyReports: [],    // Live array from Firestore collection('dailyReports')
+  allowedUsers: [],    // Live array (admin only)
+  cpptCheckins: [],    // Live array for selected patient's checkins subcollection
+  cpptLoading: false,
+
+  todayIso: getLocalTodayIso(),
+  currentShift: defaultShiftByClock(),
+  currentTab: "dashboard",
+  currentFilter: "aktif",
+  selectedCpptId: null,
+  selectedRekapDate: null,
+  selectedRakerMonth: getLocalTodayIso().slice(0, 7),
+  rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
+  kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
+  selectedKpiMemberId: "syam",
+
+  unsubPatients: null,
+  unsubDaily: null,
+  unsubCppt: null,
+  unsubUsers: null,
+  unsubRaker: null,
+  seedingLock: false
+};
+
+function isAdmin() {
+  return state.profile?.role === "admin";
+}
+
+function canWriteClinical() {
+  return state.profile?.role === "admin" || state.profile?.role === "petugas";
+}
+
+const financeCtrl = createFinanceController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
+  getState: () => state,
+  isAdmin,
+  canWriteClinical,
+  showToast,
+  closeModal
+});
+
+const kpiCtrl = createKpiController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot,
+  getState: () => state,
+  isAdmin,
+  canWriteClinical,
+  showToast,
+  closeModal,
+  onKpiChanged: () => {
+    if (state.currentTab === "rekap") renderRekap();
+  }
+});
+
+function addDaysIso(iso, deltaDays) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Automatically compute accurate calendar-based "Hari ke-X" across a patient's
+ * chronological check-in timeline (immune to manual typos in WhatsApp reports).
+ * Automatically starts a new Episode (Hari ke-1) if there is a >= 3-day gap
+ * or after a DISCHARGE / SEMBUH check-in.
+ */
+function computeAutoHariTimeline(sortedCheckins) {
+  let episodeNum = 0;
+  let episodeStartIso = null;
+  let prevDate = null;
+  let prevWasDischarge = false;
+
+  return sortedCheckins.map((c, idx) => {
+    const gap = prevDate ? daysBetween(prevDate, c.date) : 999;
+    const isNewEpisode = idx === 0 || prevWasDischarge || gap >= 3;
+
+    if (isNewEpisode) {
+      episodeNum += 1;
+      // On the very first record of an episode, if it's a pre-existing chronic case (idx===0 & hariKe>1),
+      // anchor onset date back by (hariKe - 1) days; otherwise onset = this check-in's date (Hari ke-1).
+      const initialOffset = (idx === 0 && c.hariKe && c.hariKe > 1 && c.hariKe <= 3650) ? (c.hariKe - 1) : 0;
+      episodeStartIso = addDaysIso(c.date, -initialOffset);
+    }
+
+    const autoHariKe = Math.max(1, daysBetween(episodeStartIso, c.date) + 1);
+    const hadWaTypo = c.hariKe != null && c.hariKe !== autoHariKe;
+
+    prevDate = c.date;
+    prevWasDischarge = /DISCHARGE|SEMBUH\s*\(DISCHARGE\)/i.test(`${c.id} ${c.perkembangan}`);
+
+    return {
+      ...c,
+      autoHariKe,
+      episodeNum,
+      episodeStartIso,
+      hadWaTypo
+    };
+  });
+}
+
+function getEffectiveHariKe(p) {
+  if (p.status !== "aktif") return p.currentHariKe || 1;
+  const extra = daysBetween(p.lastSeen, state.todayIso);
+  return Math.max(1, (p.currentHariKe || 1) + extra);
+}
+
+function isCheckedThisShift(p) {
+  const lsc = p.lastShiftChecked;
+  if (!lsc) return false;
+  return lsc.date === state.todayIso && lsc.shift === state.currentShift;
+}
+
+function computeFlagsFromCheckin(c, keluhanText, hariKe) {
+  const flags = [];
+  const txt = `${keluhanText || ""} ${c.perkembangan || ""} ${c.catatan || ""} ${c.hasilBerobat || ""}`.toLowerCase();
+  if (c.nadi && c.nadi >= 110) flags.push(`Takikardia (Nadi ${c.nadi}x/mnt)`);
+  if ((c.sistolik && c.sistolik < 95) || (c.diastolik && c.diastolik < 50)) {
+    flags.push(`Hipotensi (TD ${c.sistolik || "?"}/${c.diastolik || "?"})`);
+  }
+  if (c.sistolik && c.sistolik >= 140) flags.push(`Hipertensi (TD ${c.sistolik}/${c.diastolik})`);
+  if (c.suhu && c.suhu >= 38.5) flags.push(`Demam Tinggi (${c.suhu}°C)`);
+  if (c.spo2 && c.spo2 < 95) flags.push(`SpO2 Rendah (${c.spo2}%)`);
+  if (c.rr && c.rr >= 24) flags.push(`Napas Cepat (RR ${c.rr}x/mnt)`);
+  if (/mimisan/i.test(keluhanText || "")) flags.push("Riwayat Mimisan (Waspada DBD)");
+  if (/nafas\s+(terasa\s+)?berat|sesak/i.test(keluhanText || "") && !/berkurang signifikan/i.test(c.catatan || "")) {
+    flags.push("Keluhan Napas Berat (Wajib Cek RR/SpO2)");
+  }
+  if (/sakit kuning/i.test(keluhanText || "") && (hariKe || 0) >= 30) {
+    flags.push(`Sakit Kuning Kronis (${hariKe} hari)`);
+  }
+  if (/menggigil/i.test(keluhanText || "") && /nyeri pinggang/i.test(keluhanText || "") && (hariKe || 0) >= 7) {
+    flags.push(`Demam + Nyeri Pinggang ${hariKe} Hari`);
+  }
+  if (/chikungunya/i.test(txt)) {
+    flags.push(/positif\s+chikungunya/i.test(txt) ? "Klaster: Positif Chikungunya" : "Klaster: Suspek Chikungunya");
+  }
+  return flags;
+}
+
+// ==================== AUTHENTICATION & RBAC ====================
+function showAuthScreen(mode) {
+  // mode: 'loading' | 'login' | 'pending' | 'app'
+  const gate = document.getElementById("authGate");
+  const shell = document.getElementById("appShell");
+  if (mode === "app") {
+    gate.classList.add("hidden");
+    shell.classList.remove("hidden");
+    return;
+  }
+  gate.classList.remove("hidden");
+  shell.classList.add("hidden");
+  document.getElementById("authLoading").classList.toggle("hidden", mode !== "loading");
+  document.getElementById("authLoginBox").classList.toggle("hidden", mode !== "login");
+  document.getElementById("authPendingBox").classList.toggle("hidden", mode !== "pending");
+}
+
+async function loginWithGoogle() {
+  const errEl = document.getElementById("authErrorMsg");
+  errEl.classList.add("hidden");
+  try {
+    await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    if (err.code === "auth/popup-blocked" || err.code === "auth/cancelled-popup-request") {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    }
+    errEl.textContent = `Gagal masuk: ${err.message}`;
+    errEl.classList.remove("hidden");
+  }
+}
+
+async function logout() {
+  cleanupListeners();
+  closeModal("modalStaff");
+  await signOut(auth);
+  state.user = null;
+  state.profile = null;
+  showAuthScreen("login");
+  showToast("Berhasil keluar dari akun");
+}
+
+function copyPendingEmail() {
+  const email = state.user?.email || "";
+  navigator.clipboard?.writeText(email);
+  showToast("📋 Email berhasil disalin!");
+}
+
+function cleanupListeners() {
+  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker].forEach(fn => {
+    if (typeof fn === "function") fn();
+  });
+  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = null;
+  financeCtrl.cleanup();
+  kpiCtrl.cleanup();
+}
+
+async function handleSignedInUser(user) {
+  state.user = user;
+  showAuthScreen("loading");
+  const emailLower = (user.email || "").toLowerCase();
+
+  try {
+    const userDocRef = doc(db, "allowedUsers", emailLower);
+    const snap = await getDoc(userDocRef);
+
+    if (emailLower === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
+      // Ensure bootstrap admin profile doc exists in Firestore
+      if (!snap.exists()) {
+        await setDoc(userDocRef, {
+          email: emailLower,
+          name: user.displayName || "Syam Ajmal (Admin)",
+          role: "admin",
+          active: true,
+          addedAt: new Date().toISOString(),
+          addedBy: emailLower
+        });
+      }
+      const data = snap.exists() ? snap.data() : {};
+      state.profile = {
+        email: emailLower,
+        name: data.name || user.displayName || "Syam Ajmal",
+        role: "admin"
+      };
+    } else if (snap.exists() && snap.data().active === true) {
+      const data = snap.data();
+      state.profile = {
+        email: emailLower,
+        name: data.name || user.displayName || emailLower.split("@")[0],
+        role: data.role || "petugas"
+      };
+    } else {
+      // Signed in with Google, but not whitelisted yet
+      document.getElementById("pendingEmailText").textContent = emailLower;
+      showAuthScreen("pending");
+      return;
+    }
+
+    // Update topbar UI with authenticated role & name
+    const roleEmoji = { admin: "🛡️", petugas: "🩺", pimpinan: "👔" }[state.profile.role] || "🩺";
+    document.getElementById("currentRoleEmoji").textContent = roleEmoji;
+    document.getElementById("currentStaffLabel").textContent = state.profile.name.split(" ")[0];
+    document.getElementById("btnShiftPagi").classList.toggle("active", state.currentShift === "Pagi");
+    document.getElementById("btnShiftMalam").classList.toggle("active", state.currentShift === "Malam");
+
+    showAuthScreen("app");
+    startRealtimeListeners();
+  } catch (err) {
+    console.error("Auth profile error:", err);
+    document.getElementById("authErrorMsg").textContent = `Gagal memverifikasi akses: ${err.message}`;
+    document.getElementById("authErrorMsg").classList.remove("hidden");
+    showAuthScreen("login");
+  }
+}
+
+// ==================== REAL-TIME FIRESTORE LISTENERS ====================
+function startRealtimeListeners() {
+  cleanupListeners();
+
+  // 1. Patients collection (real-time across all 5 phones + pimpinan!)
+  state.unsubPatients = onSnapshot(
+    collection(db, "patients"),
+    (snapshot) => {
+      // Filter out any legacy docs from earlier March 2026 tests (e.g. P-005) that lack GSM Care schema fields
+      state.patients = snapshot.docs
+        .map(d => ({ ...d.data(), id: d.id }))
+        .filter(p => typeof p.firstSeen === "string" && p.firstSeen.length === 10 && p.name && p.status);
+      // Show 1-click November import banner for Admin if database is empty (never hide while seeding/error is shown!)
+      if (!state.seedingLock) {
+        const showSeed = isAdmin() && state.patients.length === 0 && Boolean(window.GSM_INITIAL_DATA);
+        document.getElementById("seedBanner").classList.toggle("hidden", !showSeed);
+      }
+      refreshAll();
+    },
+    (err) => {
+      console.error("Patients listener error:", err);
+      showToast("⚠️ Gagal sinkron pasien: " + err.code);
+    }
+  );
+
+  // 2. Daily Reports collection (Rekap Harian)
+  state.unsubDaily = onSnapshot(
+    collection(db, "dailyReports"),
+    (snapshot) => {
+      state.dailyReports = snapshot.docs
+        .map(d => ({ ...d.data(), date: d.id }))
+        .sort((a, b) => a.date.localeCompare(b.date));
+      if (!state.selectedRekapDate && state.dailyReports.length > 0) {
+        state.selectedRekapDate = state.dailyReports[state.dailyReports.length - 1].date;
+      }
+      if (state.currentTab === "rekap") renderRekap();
+    },
+    (err) => console.error("Daily reports listener error:", err)
+  );
+
+  // 3. Monthly Raker Docs (KPI, Zona Amal Sholeh, Slide "Jika...")
+  state.unsubRaker = onSnapshot(
+    collection(db, "monthlyRaker"),
+    (snapshot) => {
+      const map = {};
+      snapshot.docs.forEach(d => { map[d.id] = { ...d.data(), monthId: d.id }; });
+      state.rakerDocs = map;
+      if (state.currentTab === "rekap") renderRekap();
+    },
+    (err) => console.error("Monthly Raker listener error:", err)
+  );
+
+  // 4. Allowed Users (Admin only)
+  if (isAdmin()) {
+    state.unsubUsers = onSnapshot(
+      collection(db, "allowedUsers"),
+      (snapshot) => {
+        state.allowedUsers = snapshot.docs
+          .map(d => ({ ...d.data(), email: d.id }))
+          .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
+        renderAllowedUsersList();
+      },
+      (err) => console.error("Users listener error:", err)
+    );
+  }
+
+  // 5. Finance GSM Listeners (Catalog, Daily Sales, Expenses)
+  financeCtrl.startListeners();
+
+  // 6. Self-Service Daily KPI Checklist Listeners (kpiMembers, kpiLogs)
+  kpiCtrl.startListeners();
+}
+
+function subscribeCpptCheckins(patientId) {
+  if (typeof state.unsubCppt === "function") {
+    state.unsubCppt();
+    state.unsubCppt = null;
+  }
+  if (!patientId) return;
+  state.cpptLoading = true;
+  renderCppt();
+
+  state.unsubCppt = onSnapshot(
+    collection(db, "patients", patientId, "checkins"),
+    (snapshot) => {
+      state.cpptLoading = false;
+      state.cpptCheckins = snapshot.docs
+        .map(d => ({ ...d.data(), id: d.id }))
+        .sort((a, b) => {
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          if (a.shift !== b.shift) return a.shift === "Pagi" ? -1 : 1;
+          return (a.time || "").localeCompare(b.time || "");
+        });
+      if (state.currentTab === "cppt") renderCppt();
+    },
+    (err) => {
+      state.cpptLoading = false;
+      console.error("CPPT subcollection error:", err);
+      showToast("⚠️ Gagal memuat CPPT: " + err.code);
+    }
+  );
+}
+
+// ==================== 1-CLICK CLOUD MIGRATION (NOVEMBER 2026) ====================
+async function seedNovemberToCloud() {
+  if (!isAdmin() || !window.GSM_INITIAL_DATA) return;
+  if (state.patients.length > 0) {
+    if (!confirm("Data cloud sudah terisi. Tetap sinkronkan/timpa data dasar November 2026 (69 pasien & 733 riwayat cek)?")) {
+      return;
+    }
+  }
+
+  const btn = document.getElementById("btnRunSeed");
+  const progWrap = document.getElementById("seedProgressWrap");
+  const progFill = document.getElementById("seedProgressFill");
+  const progText = document.getElementById("seedProgressText");
+  state.seedingLock = true;
+  if (btn) btn.disabled = true;
+  if (progWrap) progWrap.classList.remove("hidden");
+  if (progText) {
+    progText.style.color = "";
+    progText.style.fontWeight = "600";
+    progText.textContent = "Menyiapkan 69 pasien & 733 riwayat cek...";
+  }
+  closeModal("modalStaff");
+  switchTab("dashboard");
+  document.getElementById("seedBanner").classList.remove("hidden");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+
+  try {
+    const seed = window.GSM_INITIAL_DATA;
+    const patientOps = [];
+    const checkinsByPatient = []; // array of arrays (grouped per patient so each batch hits <= 5 distinct existsAfter() calls!)
+    const dailyOps = [];
+    const clampNum = (v, min, max) => (v != null && typeof v === "number" && v >= min && v <= max ? v : null);
+    const clampInt = (v, min, max) => (v != null && Number.isInteger(v) && v >= min && v <= max ? v : null);
+
+    // 1. Build patient docs & subcollection checkin docs
+    const dailyEntriesMap = new Map(); // isoDate -> { date, day, shifts: Set, entries: {} }
+
+    for (const p of seed.patients) {
+      const latest = p.checkins[p.checkins.length - 1] || {};
+      const patientDoc = {
+        id: p.id,
+        key: (p.key || "").slice(0, 100),
+        name: p.name.slice(0, 100),
+        group: (p.group || "Umum").slice(0, 60),
+        divisi: (p.divisi || "Umum").slice(0, 80),
+        firstSeen: p.firstSeen,
+        lastSeen: p.lastSeen,
+        triage: p.triage,
+        status: p.status,
+        trend: p.trend || "stabil",
+        flags: Array.isArray(p.flags) ? p.flags.slice(0, 20) : [],
+        currentHariKe: Math.max(1, Math.min(3650, Math.round(p.currentHariKe || 1))),
+        dischargedDate: p.dischargedDate || null,
+        isCluster: Boolean(p.isCluster),
+        checkinCount: p.checkins.length,
+        latestCheckin: {
+          id: (latest.id || `${p.id}-latest`).slice(0, 100),
+          date: latest.date || p.lastSeen,
+          shift: latest.shift === "Malam" ? "Malam" : "Pagi",
+          time: (latest.time || "09:00").slice(0, 20),
+          petugas: (latest.petugas || "Tim GSM").slice(0, 100),
+          hariKe: clampInt(latest.hariKe ?? p.currentHariKe ?? 1, 1, 3650),
+          keluhan: (latest.keluhan || "-").slice(0, 500),
+          penanganan: (latest.penanganan || "-").slice(0, 500),
+          keterangan: (latest.keterangan || "").slice(0, 300),
+          hasilBerobat: (latest.hasilBerobat || "").slice(0, 500),
+          perkembangan: (latest.perkembangan || "").slice(0, 500),
+          catatan: (latest.catatan || "").slice(0, 500),
+          suhu: clampNum(latest.suhu, 30, 45),
+          sistolik: clampInt(latest.sistolik, 40, 300),
+          diastolik: clampInt(latest.diastolik, 20, 200),
+          nadi: clampInt(latest.nadi, 20, 250),
+          rr: clampInt(latest.rr, 5, 80),
+          spo2: clampInt(latest.spo2, 50, 100),
+          asamUrat: clampNum(latest.asamUrat, 0, 30),
+          ttvVerified: Boolean(latest.ttvVerified)
+        },
+        lastShiftChecked: {
+          date: latest.date || p.lastSeen,
+          shift: latest.shift === "Malam" ? "Malam" : "Pagi",
+          time: (latest.time || "09:00").slice(0, 20),
+          petugas: (latest.petugas || "Tim GSM").slice(0, 100),
+          ttvVerified: Boolean(latest.ttvVerified)
+        },
+        updatedAt: new Date().toISOString(),
+        updatedBy: state.profile.email
+      };
+      patientOps.push({ ref: doc(db, "patients", p.id), data: patientDoc });
+
+      const thisPatientCheckins = [];
+      for (const c of p.checkins) {
+        const cid = `${c.date}_${c.shift === "Malam" ? "Malam" : "Pagi"}`;
+        const checkinDoc = {
+          id: cid,
+          date: c.date,
+          shift: c.shift === "Malam" ? "Malam" : "Pagi",
+          time: (c.time || "09:00").slice(0, 20),
+          petugas: (c.petugas || "Tim GSM").slice(0, 100),
+          hariKe: clampInt(c.hariKe, 1, 3650),
+          keluhan: (c.keluhan || "-").slice(0, 500),
+          penanganan: (c.penanganan || "-").slice(0, 500),
+          keterangan: (c.keterangan || "").slice(0, 300),
+          hasilBerobat: (c.hasilBerobat || "").slice(0, 500),
+          perkembangan: (c.perkembangan || "").slice(0, 500),
+          catatan: (c.catatan || "").slice(0, 500),
+          locationNote: (c.locationNote || "").slice(0, 120),
+          suhu: clampNum(c.suhu, 30, 45),
+          sistolik: clampInt(c.sistolik, 40, 300),
+          diastolik: clampInt(c.diastolik, 20, 200),
+          nadi: clampInt(c.nadi, 20, 250),
+          rr: clampInt(c.rr, 5, 80),
+          spo2: clampInt(c.spo2, 50, 100),
+          asamUrat: clampNum(c.asamUrat, 0, 30),
+          ttvVerified: Boolean(c.ttvVerified),
+          createdBy: state.profile.email,
+          updatedAt: new Date().toISOString()
+        };
+        thisPatientCheckins.push({ ref: doc(db, "patients", p.id, "checkins", cid), data: checkinDoc });
+
+        // Aggregate dailyReports map
+        if (!dailyEntriesMap.has(c.date)) {
+          dailyEntriesMap.set(c.date, {
+            date: c.date,
+            day: parseInt(c.date.slice(8, 10), 10),
+            shifts: new Set(),
+            entries: {}
+          });
+        }
+        const dayBucket = dailyEntriesMap.get(c.date);
+        dayBucket.shifts.add(checkinDoc.shift);
+        const existingEntry = dayBucket.entries[p.id];
+        const entryShifts = existingEntry ? Array.from(new Set([...existingEntry.shifts, checkinDoc.shift])) : [checkinDoc.shift];
+        dayBucket.entries[p.id] = {
+          patientId: p.id,
+          name: p.name,
+          divisi: p.divisi || "Umum",
+          keluhan: checkinDoc.keluhan.slice(0, 120),
+          suhu: checkinDoc.suhu ?? existingEntry?.suhu ?? null,
+          shifts: entryShifts
+        };
+      }
+      if (thisPatientCheckins.length) checkinsByPatient.push(thisPatientCheckins);
+    }
+
+    // 2. Build dailyReports docs (include empty days 1..28 Nov for continuous chart)
+    for (let d = 1; d <= 28; d++) {
+      const iso = `2026-11-${String(d).padStart(2, "0")}`;
+      const bucket = dailyEntriesMap.get(iso);
+      const entriesObj = bucket ? bucket.entries : {};
+      dailyOps.push({
+        ref: doc(db, "dailyReports", iso),
+        data: {
+          date: iso,
+          day: d,
+          totalSakit: Object.keys(entriesObj).length,
+          shifts: bucket ? Array.from(bucket.shifts) : [],
+          entries: entriesObj,
+          updatedAt: new Date().toISOString()
+        }
+      });
+    }
+
+    // 3. App metadata doc
+    dailyOps.push({
+      ref: doc(db, "appConfig", "meta"),
+      data: {
+        institution: "Ashqaf & Maryam College",
+        unit: "Griya Sehat Maryam (Tim GSM)",
+        novemberSeeded: true,
+        seededAt: new Date().toISOString(),
+        seededBy: state.profile.email
+      }
+    });
+
+    // Build safe batches:
+    // - Batch 1: All 69 patients (0 existsAfter calls)
+    // - Checkin batches: STRICTLY max 15 checkins per batch (guaranteed <= 15 existsAfter() calls, under Firestore's 20/batch hard limit!)
+    // - Final batch: All 28 dailyReports + appConfig/meta (0 existsAfter calls)
+    const allCheckins = checkinsByPatient.flat();
+    const batches = [{ label: "Data Pasien (69)", ops: patientOps }];
+    const CHECKIN_CHUNK = 50;
+    for (let i = 0; i < allCheckins.length; i += CHECKIN_CHUNK) {
+      batches.push({
+        label: `Riwayat CPPT (${Math.min(i + CHECKIN_CHUNK, allCheckins.length)}/${allCheckins.length})`,
+        ops: allCheckins.slice(i, i + CHECKIN_CHUNK)
+      });
+    }
+    batches.push({ label: "Rekap Harian (28 hari) & Config", ops: dailyOps });
+
+    const totalBatches = batches.length;
+    for (let b = 0; b < totalBatches; b++) {
+      const cur = batches[b];
+      if (progText) progText.textContent = `Mengunggah [${b + 1}/${totalBatches}] ${cur.label}...`;
+      try {
+        const batch = writeBatch(db);
+        cur.ops.forEach(item => batch.set(item.ref, item.data));
+        await batch.commit();
+      } catch (batchErr) {
+        // Pinpoint exact failing document in this batch for crystal-clear diagnostics
+        let badPath = cur.label;
+        for (const item of cur.ops.slice(0, 10)) {
+          try {
+            await setDoc(item.ref, item.data);
+          } catch (docErr) {
+            badPath = `${item.ref.path} (${docErr.code}: ${docErr.message})`;
+            break;
+          }
+        }
+        throw new Error(`Batch "${cur.label}" gagal di ${badPath} — user: ${state.user?.email} (verified: ${state.user?.emailVerified})`);
+      }
+      const pct = Math.round(((b + 1) / totalBatches) * 100);
+      if (progFill) progFill.style.width = `${pct}%`;
+      if (progText) progText.textContent = `Selesai [${b + 1}/${totalBatches}] ${cur.label} — ${pct}%`;
+    }
+
+    state.seedingLock = false;
+    document.getElementById("seedBanner").classList.add("hidden");
+    showToast("🎉 69 Pasien & 733 Data November berhasil masuk Cloud Firestore!");
+  } catch (err) {
+    console.error("Seed error:", err);
+    const fullMsg = err.message || err.code || String(err);
+    showToast("❌ Gagal impor — lihat detail error");
+    document.getElementById("seedBanner").classList.remove("hidden");
+    if (progWrap) progWrap.classList.remove("hidden");
+    if (progText) {
+      progText.style.color = "#DC2626";
+      progText.style.fontWeight = "700";
+      progText.textContent = "❌ " + fullMsg;
+    }
+    if (btn) btn.disabled = false;
+    alert("Detail Error Impor Cloud:\n\n" + fullMsg);
+  }
+}
+
+// ==================== RENDER DASHBOARD ====================
+function renderDashboard() {
+  const patients = state.patients;
+  const active = patients.filter(p => p.status === "aktif");
+  const merah = active.filter(p => p.triage === "merah");
+  const kuning = active.filter(p => p.triage === "kuning");
+  const hijau = active.filter(p => p.triage === "hijau");
+  const sembuh = patients.filter(p => p.status === "sembuh");
+
+  document.getElementById("shiftDateHeading").textContent = `${formatFullDayDateId(state.todayIso)} • Shift ${state.currentShift}`;
+  document.getElementById("shiftWindowMeta").textContent =
+    (state.currentShift === "Pagi" ? "Jam Cek: 06.00–09.00 WIB" : "Jam Cek: 18.00–21.00 WIB") +
+    (!canWriteClinical() ? " • 👔 Mode Pantau Pimpinan (Read-Only)" : " • ☁️ Sinkron Real-Time 5 HP");
+  document.getElementById("btnAddPatientTop").classList.toggle("hidden", !canWriteClinical());
+
+  // Shift Progress
+  const checkedShift = active.filter(isCheckedThisShift);
+  const ttvVerifiedCount = checkedShift.filter(p => p.lastShiftChecked?.ttvVerified).length;
+  const pct = active.length ? Math.round((checkedShift.length / active.length) * 100) : 0;
+
+  document.getElementById("progressTitle").textContent = `Progress Pengecekan Shift ${state.currentShift} (${formatDateId(state.todayIso)})`;
+  document.getElementById("progressPct").textContent = `${checkedShift.length}/${active.length} (${pct}%)`;
+  document.getElementById("progressFill").style.width = `${pct}%`;
+
+  const missingTtvCount = checkedShift.length - ttvVerifiedCount;
+  const notCheckedYet = active.length - checkedShift.length;
+  document.getElementById("progressFoot").innerHTML = `
+    <span>✅ <strong>${ttvVerifiedCount}</strong> TTV Lengkap</span>
+    ${missingTtvCount > 0 ? `<span style="color:#B45309">⚠️ <strong>${missingTtvCount}</strong> Dicek tanpa angka TTV</span>` : ""}
+    <span>⏳ <strong>${notCheckedYet}</strong> Belum dicek shift ${state.currentShift}</span>
+  `;
+
+  // Alert Cluster Banner
+  const clusterPatients = active.filter(p => p.isCluster);
+  const ttvRedPatients = active.filter(p => (p.flags || []).some(f => /Takikardia|Hipotensi|Demam Tinggi|SpO2/i.test(f)));
+  const alertEl = document.getElementById("alertClusterCard");
+  if (clusterPatients.length > 0 || ttvRedPatients.length > 0) {
+    alertEl.classList.remove("hidden");
+    alertEl.innerHTML = `
+      <div class="alert-banner-title">
+        <span>⚠️ PERINGATAN KLINIS &amp; KLASTER AKTIF</span>
+        <span class="mono" style="font-size:11px;">${clusterPatients.length} Klaster • ${ttvRedPatients.length} TTV Kritis</span>
+      </div>
+      <p>
+        ${clusterPatients.length ? `<strong>Klaster Nyamuk (Chikungunya/Waspada DBD):</strong> ${clusterPatients.map(p => esc(p.name)).join(", ")}.<br/>` : ""}
+        ${ttvRedPatients.length ? `<strong>TTV Abnormal Segera Cek Ulang:</strong> ${ttvRedPatients.map(p => `${esc(p.name)} (${esc(p.flags.find(f => /Takikardia|Hipotensi|Demam Tinggi|SpO2/i.test(f)))})`).join(" • ")}.` : ""}
+      </p>
+    `;
+  } else {
+    alertEl.classList.add("hidden");
+  }
+
+  document.getElementById("kpiMerah").textContent = merah.length;
+  document.getElementById("kpiKuning").textContent = kuning.length;
+  document.getElementById("kpiHijau").textContent = hijau.length;
+  document.getElementById("kpiSembuh").textContent = sembuh.length;
+
+  document.querySelectorAll("#filterChips .chip").forEach(ch => {
+    ch.classList.toggle("active", ch.dataset.filter === state.currentFilter);
+  });
+
+  const q = (document.getElementById("searchInput").value || "").trim().toLowerCase();
+  document.getElementById("btnClearSearch").classList.toggle("hidden", !q);
+
+  let list = patients.filter(p => {
+    if (state.currentFilter === "aktif") return p.status === "aktif";
+    if (state.currentFilter === "merah") return p.status === "aktif" && p.triage === "merah";
+    if (state.currentFilter === "kuning") return p.status === "aktif" && p.triage === "kuning";
+    if (state.currentFilter === "hijau") return p.status === "aktif" && p.triage === "hijau";
+    if (state.currentFilter === "klaster") return p.status === "aktif" && p.isCluster;
+    if (state.currentFilter === "sembuh") return p.status === "sembuh";
+    if (state.currentFilter === "belum_cek") return p.status === "aktif" && !isCheckedThisShift(p);
+    return true;
+  });
+
+  if (q) {
+    list = list.filter(p => {
+      const latest = p.latestCheckin || {};
+      const hay = `${p.name} ${p.divisi} ${p.group} ${latest.keluhan || ""} ${latest.hasilBerobat || ""} ${(p.flags || []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  const rank = { merah: 0, kuning: 1, hijau: 2, sembuh: 3 };
+  list.sort((a, b) => (rank[a.triage] ?? 9) - (rank[b.triage] ?? 9) || (b.lastSeen || "").localeCompare(a.lastSeen || ""));
+
+  const container = document.getElementById("patientList");
+  if (list.length === 0) {
+    container.innerHTML = `<div class="empty-state">${state.patients.length === 0 ? "Belum ada data di Cloud Firestore. Admin dapat menekan tombol Impor Data November di atas." : "Tidak ada pasien pada filter ini."}</div>`;
+    return;
+  }
+
+  container.innerHTML = list.map(renderPatientCard).join("");
+}
+
+function renderPatientCard(p) {
+  const latest = p.latestCheckin || {};
+  const checkedNow = isCheckedThisShift(p);
+  const hariKe = getEffectiveHariKe(p);
+  const triageLabel = { merah: "🔴 Merah", kuning: "🟡 Kuning", hijau: "🟢 Hijau", sembuh: "✅ Sembuh" }[p.triage] || "🟡";
+  const trendIcon = { membaik: "⬆️ Membaik", stabil: "➡️ Stabil", waspada: "⬇️ Waspada" }[p.trend] || "";
+
+  const vChips = [];
+  if (latest.suhu != null) {
+    const abn = latest.suhu >= 38.0 || latest.suhu < 35.5;
+    vChips.push(`<span class="vital-chip ${abn ? "abnormal" : ""}">S ${latest.suhu}°C</span>`);
+  }
+  if (latest.sistolik != null) {
+    const abn = latest.sistolik < 95 || latest.diastolik < 50 || latest.sistolik >= 140;
+    vChips.push(`<span class="vital-chip ${abn ? "abnormal" : ""}">TD ${latest.sistolik}/${latest.diastolik}</span>`);
+  }
+  if (latest.nadi != null) {
+    const abn = latest.nadi >= 110 || latest.nadi < 55;
+    vChips.push(`<span class="vital-chip ${abn ? "abnormal" : ""}">N ${latest.nadi}/m</span>`);
+  }
+  if (latest.rr != null) vChips.push(`<span class="vital-chip ${latest.rr >= 24 ? "abnormal" : ""}">RR ${latest.rr}/m</span>`);
+  if (latest.spo2 != null) vChips.push(`<span class="vital-chip ${latest.spo2 < 95 ? "abnormal" : ""}">SpO2 ${latest.spo2}%</span>`);
+  if (vChips.length === 0 && p.status === "aktif") {
+    vChips.push(`<span class="vital-chip missing">⚠️ TTV belum diukur</span>`);
+  }
+
+  let auditHtml = "";
+  if (p.status === "sembuh") {
+    auditHtml = `✅ Sembuh: <strong>${formatDateId(p.dischargedDate || p.lastSeen)}</strong> • ${p.checkinCount || 0}x cek`;
+  } else if (checkedNow && p.lastShiftChecked?.ttvVerified) {
+    auditHtml = `<span class="pill pill-verified">✅ Dicek ${esc(p.lastShiftChecked.time)} • ${esc(p.lastShiftChecked.petugas)}</span>`;
+  } else if (checkedNow) {
+    auditHtml = `<span class="pill pill-pending">⚠️ Dicek ${esc(p.lastShiftChecked.time)}, lengkapi TTV</span>`;
+  } else {
+    auditHtml = `<span class="pill pill-pending">⏳ Belum cek Shift ${state.currentShift} (terakhir ${formatDateId(p.lastSeen)})</span>`;
+  }
+
+  const flagsHtml = p.status === "aktif" && (p.flags || []).length
+    ? `<div class="p-flags">${p.flags.map(f => `<span class="flag-tag ${/Klaster/i.test(f) ? "flag-cluster" : ""}">${esc(f)}</span>`).join("")}</div>`
+    : "";
+
+  return `
+    <article class="p-card triage-${p.triage}">
+      <div class="p-head">
+        <div>
+          <div class="p-name">${esc(p.name)}</div>
+          <div class="p-sub">${esc(p.group)} • ${esc(p.divisi)}</div>
+        </div>
+        <div class="p-badges">
+          <span class="pill pill-${p.triage}">${triageLabel}</span>
+          <span class="pill pill-hari">${p.status === "sembuh" ? `${p.checkinCount || 0}x Cek` : `Hari ke-${hariKe}`}</span>
+        </div>
+      </div>
+      ${flagsHtml}
+      <div class="p-keluhan">
+        <strong>S:</strong> ${esc(latest.keluhan || "-")}
+        ${latest.perkembangan ? `<br/><span class="muted-sm"><strong>Perkembangan:</strong> ${esc(latest.perkembangan)}</span>` : ""}
+      </div>
+      <div class="vitals-strip">
+        ${vChips.join("")}
+        ${p.status === "aktif" && trendIcon ? `<span class="vital-chip">${trendIcon}</span>` : ""}
+      </div>
+      <div class="p-foot">
+        <div class="p-audit">${auditHtml}</div>
+        <div class="p-actions">
+          <button class="btn-sm" onclick="app.openCppt('${p.id}')">📋 CPPT (${p.checkinCount || 0})</button>
+          ${p.status === "aktif" && canWriteClinical()
+            ? `<button class="btn-sm btn-sm-primary" onclick="app.openCheckinModal('${p.id}')">+ Cek ${state.currentShift}</button>`
+            : ""}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+// ==================== RENDER CPPT (LONGITUDINAL PER PASIEN) ====================
+function populateCpptSelector() {
+  const sel = document.getElementById("cpptPatientSelect");
+  const sorted = [...state.patients].sort((a, b) => {
+    if (a.status !== b.status) return a.status === "aktif" ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+  if (!state.selectedCpptId && sorted.length) {
+    const preferred = sorted.find(p => p.triage === "merah") || sorted[0];
+    state.selectedCpptId = preferred.id;
+    subscribeCpptCheckins(preferred.id);
+  }
+  sel.innerHTML = sorted.map(p => {
+    const icon = { merah: "🔴", kuning: "🟡", hijau: "🟢", sembuh: "✅" }[p.triage] || "🟡";
+    return `<option value="${p.id}" ${p.id === state.selectedCpptId ? "selected" : ""}>
+      ${icon} ${esc(p.name)} — ${esc(p.divisi)} (${p.checkinCount || 0} cek • ${p.status === "aktif" ? "Hari ke-" + getEffectiveHariKe(p) : "Sembuh"})
+    </option>`;
+  }).join("");
+}
+
+function renderCppt() {
+  populateCpptSelector();
+  const p = state.patients.find(x => x.id === state.selectedCpptId);
+  const wrap = document.getElementById("cpptContainer");
+  if (!p) {
+    wrap.innerHTML = `<div class="empty-state">Pilih pasien di atas untuk melihat rekam CPPT harian.</div>`;
+    return;
+  }
+
+  const triageLabel = { merah: "🔴 Prioritas Merah", kuning: "🟡 Observasi Kuning", hijau: "🟢 Pemulihan Hijau", sembuh: "✅ Sembuh / Discharge" }[p.triage];
+  const flagsHtml = (p.flags || []).length
+    ? `<div class="p-flags" style="margin-top:8px;">${p.flags.map(f => `<span class="flag-tag ${/Klaster/i.test(f) ? "flag-cluster" : ""}">${esc(f)}</span>`).join("")}</div>`
+    : "";
+
+  const ctaHtml = p.status === "aktif" && canWriteClinical()
+    ? `<div class="cppt-cta-row">
+         <button class="btn-primary" onclick="app.openCheckinModal('${p.id}')">+ Cek Shift ${state.currentShift}</button>
+         <button class="btn-success" onclick="app.openDischargeModal('${p.id}')">✅ Nyatakan Sembuh</button>
+       </div>`
+    : (p.status === "sembuh"
+      ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">✅ Pasien dinyatakan <strong>SEMBUH (Discharge)</strong> per ${formatDateId(p.dischargedDate || p.lastSeen)}.</div>`
+      : "");
+
+  const checks = computeAutoHariTimeline(state.cpptCheckins);
+  const ttvPoints = checks.filter(c => c.suhu != null || c.nadi != null);
+  const chartHtml = state.cpptLoading
+    ? `<div class="muted-sm">Memuat grafik tanda vital dari Cloud...</div>`
+    : (ttvPoints.length >= 2
+      ? buildTtvSvgChart(ttvPoints)
+      : `<div class="muted-sm" style="padding:6px 0;">Data angka TTV (Suhu/Nadi) baru tercatat ${ttvPoints.length} kali. Lengkapi TTV saat cek berikutnya untuk grafik tren.</div>`);
+
+  const hasMultipleEpisodes = checks.some(c => c.episodeNum > 1);
+  const revChecks = [...checks].reverse();
+  const timelineHtml = state.cpptLoading
+    ? `<div class="empty-state">Memuat riwayat pengecekan harian dari Firebase...</div>`
+    : revChecks.map((c, idx) => {
+        const vList = [];
+        if (c.suhu != null) vList.push(`Suhu: <strong>${c.suhu}°C</strong>`);
+        if (c.sistolik != null) vList.push(`TD: <strong>${c.sistolik}/${c.diastolik}</strong>`);
+        if (c.nadi != null) vList.push(`Nadi: <strong style="${c.nadi >= 110 ? "color:#DC2626" : ""}">${c.nadi}x/mnt</strong>`);
+        if (c.rr != null) vList.push(`RR: <strong>${c.rr}x/mnt</strong>`);
+        if (c.spo2 != null) vList.push(`SpO2: <strong>${c.spo2}%</strong>`);
+        if (c.asamUrat != null) vList.push(`Asam Urat: <strong>${c.asamUrat}</strong>`);
+        const objStr = vList.length ? vList.join(" • ") : '<span style="color:#B45309">TTV tidak tercatat pada shift ini</span>';
+
+        const asesmenParts = [];
+        if (c.hasilBerobat) asesmenParts.push(`<strong>Hasil Dokter/Lab:</strong> ${esc(c.hasilBerobat)}`);
+        if (c.perkembangan) asesmenParts.push(esc(c.perkembangan));
+        const asesmenStr = asesmenParts.join(" — ") || "Observasi lanjutan";
+
+        const planParts = [];
+        if (c.penanganan && c.penanganan !== "-") planParts.push(esc(c.penanganan));
+        if (c.catatan) planParts.push(`<em>Catatan/Plan:</em> ${esc(c.catatan)}`);
+        const planStr = planParts.join(" • ") || "-";
+
+        const typoHint = c.hadWaTypo
+          ? `<span class="muted-sm" style="margin-left:5px;" title="Dikoreksi otomatis oleh sistem berdasarkan tanggal kalender (di WA tercatat ${c.hariKe} hari)">(auto ✓)</span>`
+          : "";
+
+        return `
+          <div class="soap-card ${idx === 0 ? "latest" : ""}">
+            <div class="soap-head">
+              <div class="soap-day">
+                ${formatDateId(c.date)} • Shift ${esc(c.shift)}
+                <span class="pill pill-hari" style="margin-left:5px;">Hari ke-${c.autoHariKe}</span>
+                ${hasMultipleEpisodes ? `<span class="pill pill-sembuh" style="margin-left:4px;">Ep. ${c.episodeNum}</span>` : ""}
+                ${typoHint}
+              </div>
+              <div class="soap-meta">🩺 ${esc(c.petugas)} • ${esc(c.time)} WIB</div>
+            </div>
+            <div class="soap-row"><span class="soap-letter sl-s">S</span><div>${esc(c.keluhan)}</div></div>
+            <div class="soap-row"><span class="soap-letter sl-o">O</span><div>${objStr}</div></div>
+            <div class="soap-row"><span class="soap-letter sl-a">A</span><div>${asesmenStr}</div></div>
+            <div class="soap-row"><span class="soap-letter sl-p">P</span><div>${planStr}</div></div>
+          </div>
+        `;
+      }).join("");
+
+  wrap.innerHTML = `
+    <div class="cppt-hero">
+      <div class="cppt-hero-top">
+        <div>
+          <div class="cppt-id">${esc(p.id)}</div>
+          <div class="cppt-name">${esc(p.name)}</div>
+          <div class="muted-sm">${esc(p.group)} • ${esc(p.divisi)} • Masuk: ${formatDateId(p.firstSeen)}</div>
+        </div>
+        <span class="pill pill-${p.triage}">${triageLabel}</span>
+      </div>
+      ${flagsHtml}
+      ${ctaHtml}
+    </div>
+
+    <div class="card-block">
+      <div class="card-block-head">
+        <div>
+          <h3>Grafik Tren Suhu (°C) &amp; Nadi</h3>
+          <p class="muted-sm">Pemantauan tanda vital lintas hari</p>
+        </div>
+        <span class="badge-soft">${checks.length} Riwayat Cek</span>
+      </div>
+      <div class="svg-chart-wrap">${chartHtml}</div>
+    </div>
+
+    <div class="section-head" style="margin-top:14px;">
+      <h3 style="font-size:15px;font-weight:800;">Catatan Perkembangan Pasien Terintegrasi (CPPT — SOAP)</h3>
+      <p class="muted-sm">Urutan terbaru di atas (Hari ke-N → Hari ke-1)</p>
+    </div>
+    <div class="soap-timeline">${timelineHtml}</div>
+  `;
+}
+
+function buildTtvSvgChart(points) {
+  const pts = points.slice(-14);
+  const w = Math.max(320, pts.length * 46);
+  const h = 130;
+  const padL = 44, padR = 18, padT = 18, padB = 26;
+  const innerW = w - padL - padR;
+  const innerH = h - padT - padB;
+
+  const suhuPts = pts.map((p, i) => ({ i, v: p.suhu })).filter(x => x.v != null);
+  const minS = 35.5, maxS = 40.0;
+  const xAt = i => padL + (pts.length === 1 ? innerW / 2 : (i / (pts.length - 1)) * innerW);
+  const yAt = v => padT + innerH - ((Math.max(minS, Math.min(maxS, v)) - minS) / (maxS - minS)) * innerH;
+  const yFever = yAt(37.5);
+
+  let pathD = "";
+  suhuPts.forEach((pt, idx) => {
+    pathD += `${idx === 0 ? "M" : "L"}${xAt(pt.i).toFixed(1)},${yAt(pt.v).toFixed(1)} `;
+  });
+
+  const dots = suhuPts.map(pt => {
+    const cx = xAt(pt.i).toFixed(1);
+    const cy = yAt(pt.v).toFixed(1);
+    const col = pt.v >= 37.5 ? "#DC2626" : "#0F766E";
+    return `
+      <circle cx="${cx}" cy="${cy}" r="4" fill="${col}" stroke="#fff" stroke-width="1.5"/>
+      <text x="${cx}" y="${(yAt(pt.v) - 7).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${col}" font-family="JetBrains Mono">${pt.v}</text>
+    `;
+  }).join("");
+
+  const xLabels = pts.map((p, i) => `
+    <text x="${xAt(i).toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="9.5" fill="#64748B">${p.date.slice(8)} ${p.shift[0]}</text>
+  `).join("");
+
+  return `
+    <svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      <line x1="${padL}" y1="${yFever.toFixed(1)}" x2="${w - padR}" y2="${yFever.toFixed(1)}" stroke="#FCA5A5" stroke-dasharray="4 3" stroke-width="1.2"/>
+      <text x="4" y="${(yFever + 3).toFixed(1)}" font-size="9" fill="#DC2626" font-weight="700">37.5°</text>
+      <line x1="${padL}" y1="${padT + innerH}" x2="${w - padR}" y2="${padT + innerH}" stroke="#E2E8F0"/>
+      ${pathD ? `<path d="${pathD}" fill="none" stroke="#0F766E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+      ${dots}
+      ${xLabels}
+    </svg>
+  `;
+}
+
+// ==================== RENDER DASHBOARD LAPORAN RAKER BULANAN ====================
+function getAvailableRakerMonths() {
+  const set = new Set([state.todayIso.slice(0, 7), "2026-11"]);
+  state.dailyReports.forEach(d => { if (d.date?.length >= 7) set.add(d.date.slice(0, 7)); });
+  state.patients.forEach(p => {
+    if (p.firstSeen?.length >= 7) set.add(p.firstSeen.slice(0, 7));
+    if (p.lastSeen?.length >= 7) set.add(p.lastSeen.slice(0, 7));
+  });
+  Object.keys(state.rakerDocs || {}).forEach(m => set.add(m));
+  return Array.from(set).sort().reverse();
+}
+
+function getEffectiveRakerDoc(monthId, analytics) {
+  const saved = state.rakerDocs[monthId];
+  const baseTeam = Array.isArray(saved?.kpiTeam) && saved.kpiTeam.length ? saved.kpiTeam : createDefaultKpiTeam();
+  return {
+    monthId,
+    kpiTeam: kpiCtrl.enrichKpiTeamWithLiveLogs(baseTeam, monthId),
+    jikaMetrics: Array.isArray(saved?.jikaMetrics) && saved.jikaMetrics.length
+      ? saved.jikaMetrics
+      : createDefaultJikaMetrics(analytics.autoJikaCounts, monthId),
+    notes: saved?.notes || ""
+  };
+}
+
+function renderRekap() {
+  const months = getAvailableRakerMonths();
+  if (!months.includes(state.selectedRakerMonth)) {
+    state.selectedRakerMonth = months[0] || "2026-11";
+  }
+  const monthSel = document.getElementById("rakerMonthSelect");
+  if (monthSel) {
+    monthSel.innerHTML = months.map(m => `<option value="${m}" ${m === state.selectedRakerMonth ? "selected" : ""}>📅 ${formatMonthId(m)}</option>`).join("");
+  }
+
+  const mId = state.selectedRakerMonth;
+  const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, mId);
+  const rakerDoc = getEffectiveRakerDoc(mId, a);
+
+  // Headings & Print Header
+  document.getElementById("rakerHeading").textContent = `Laporan Raker — ${a.monthLabel}`;
+  document.getElementById("printRakerTitle").textContent = `LAPORAN RAKER BULANAN — ${a.monthLabel.toUpperCase()}`;
+  document.getElementById("printRakerMeta").textContent = `Dicetak dari GSM Care Cloud • ${formatFullDayDateId(state.todayIso)} ${nowTimeStr()} WIB • Petugas: ${state.profile?.name || "-"}`;
+
+  // Admin Edit Buttons Visibility
+  document.getElementById("btnEditKpi").classList.toggle("hidden", !isAdmin());
+  document.getElementById("btnEditJika").classList.toggle("hidden", !isAdmin());
+  document.getElementById("btnOpenWaImportRaker")?.classList.toggle("hidden", !isAdmin());
+
+  // MODUL 1A: Executive Clinical KPI Strip
+  document.getElementById("monthlyStatsGrid").innerHTML = `
+    <div class="stat-box">
+      <div class="stat-box-label">Pasien Unik (${a.monthLabel.split(" ")[0]})</div>
+      <div class="stat-box-val">${a.totalPatients}</div>
+      <div class="muted-sm">${a.totalDailyCheckInstances} sesi cek harian</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-box-label">Tingkat Kesembuhan</div>
+      <div class="stat-box-val" style="color:#059669">${a.recoveryRate}%</div>
+      <div class="muted-sm">${a.sembuhCount} sembuh • ${a.aktifCount} aktif</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-box-label">Kepatuhan Cek TTV</div>
+      <div class="stat-box-val" style="color:#0284C7">${a.ttvCompliancePct}%</div>
+      <div class="muted-sm">Rata-rata rawat: ${a.avgDuration} hari</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-box-label">Kasus Klaster / Alert</div>
+      <div class="stat-box-val" style="color:${a.clusterCount > 0 ? "#DC2626" : "#0F766E"}">${a.clusterCount}</div>
+      <div class="muted-sm">${a.clusterCount > 0 ? "Perlu evaluasi preventif" : "Terkendali"}</div>
+    </div>
+  `;
+
+  // MODUL 1B: KPI Tim GSM (6 Anggota) & Zona Amal Sholeh
+  document.getElementById("btnKpiViewChecklist")?.classList.toggle("btn-sm-primary", state.kpiView === "checklist");
+  document.getElementById("btnKpiViewZona").classList.toggle("btn-sm-primary", state.kpiView === "zona");
+  document.getElementById("btnKpiViewDetail").classList.toggle("btn-sm-primary", state.kpiView === "detail");
+  renderRakerKpiSection(rakerDoc, a);
+
+  // MODUL 2: Unit Breakdown (4 Unit + Pengurus — Slide 12)
+  document.getElementById("rakerUnitTotalBadge").textContent = `${a.totalPatients} pasien`;
+  document.getElementById("rakerUnitChart").innerHTML = a.unitOrder.map(unitName => {
+    const u = a.unitCounts[unitName];
+    return `
+      <div class="unit-card" style="border-top-color:${u.color}">
+        <div class="unit-name">${esc(unitName)}</div>
+        <div class="unit-num" style="color:${u.color}">${u.total}</div>
+        <div class="unit-meta">✅ ${u.sembuh} sembuh • ⏳ ${u.aktif} aktif</div>
+      </div>
+    `;
+  }).join("");
+
+  // Daily Bar Chart for selected month
+  const daily = a.monthDays;
+  const maxVal = Math.max(...daily.map(d => d.totalSakit || Object.keys(d.entries || {}).length || 0), 1);
+  if (!state.selectedRekapDate || !state.selectedRekapDate.startsWith(mId)) {
+    state.selectedRekapDate = daily.length ? daily[daily.length - 1].date : `${mId}-01`;
+  }
+  document.getElementById("dailyBarChart").innerHTML = daily.length
+    ? daily.map(d => {
+        const cnt = d.totalSakit || Object.keys(d.entries || {}).length;
+        const hPct = Math.round((cnt / maxVal) * 100);
+        const isSel = d.date === state.selectedRekapDate;
+        return `
+          <div class="day-bar-col ${isSel ? "selected" : ""}" onclick="app.selectRekapDate('${d.date}')">
+            <div class="day-bar-num">${cnt || ""}</div>
+            <div class="day-bar-rect" style="height:${Math.max(4, hPct)}%"></div>
+            <div class="day-bar-lbl">${d.day}</div>
+          </div>
+        `;
+      }).join("")
+    : `<div class="muted-sm">Belum ada laporan harian pada ${a.monthLabel}.</div>`;
+
+  // Day Detail Table (interactive)
+  const selDoc = daily.find(d => d.date === state.selectedRekapDate);
+  const iso = selDoc?.date || state.selectedRekapDate;
+  document.getElementById("selectedDayBadge").textContent = formatDateId(iso);
+  document.getElementById("dayDetailTitle").textContent = `Pasien Terdata pada ${formatDateId(iso)}`;
+  const entriesArr = selDoc && selDoc.entries ? Object.values(selDoc.entries) : [];
+  document.getElementById("dayDetailCount").textContent = `${entriesArr.length} orang`;
+  const tableEl = document.getElementById("dayPatientTable");
+  tableEl.innerHTML = entriesArr.length
+    ? entriesArr.map(e => `
+        <div class="day-p-row" onclick="app.openCppt('${e.patientId}')">
+          <div>
+            <strong>${esc(e.name)}</strong> <span class="muted-sm">(${esc(e.divisi)})</span>
+            <div class="muted-sm">${esc(e.keluhan || "-")}</div>
+          </div>
+          <div style="text-align:right;white-space:nowrap;">
+            <span class="pill pill-hari">${(e.shifts || []).join(" + ")}</span>
+            <div class="muted-sm" style="margin-top:2px;">${e.suhu ? `S ${e.suhu}°C` : "Lihat CPPT →"}</div>
+          </div>
+        </div>
+      `).join("")
+    : `<div class="empty-state">Tidak ada pengecekan tercatat pada ${formatDateId(iso)}.</div>`;
+
+  // MODUL 3: Data Sakit Terlama (Slide 13)
+  document.getElementById("rakerLongestList").innerHTML = a.longestList.length
+    ? a.longestList.map((item, i) => `
+        <div class="raker-item" onclick="app.openCppt('${item.id}')">
+          <div>
+            <div class="raker-item-title">${i + 1}. ${esc(item.name)} <span class="muted-sm">(${esc(item.unit)})</span></div>
+            <div class="raker-item-sub">${esc(item.keluhan).slice(0, 70)}</div>
+          </div>
+          <div style="text-align:right;white-space:nowrap;">
+            <span class="pill ${item.hariKe >= 14 ? "pill-merah" : "pill-kuning"}">${item.hariKe} hari</span>
+            <div class="muted-sm" style="margin-top:2px;">${item.status === "sembuh" ? "✅ Sembuh" : "⏳ Aktif"}</div>
+          </div>
+        </div>
+      `).join("")
+    : `<div class="muted-sm">Belum ada data pada bulan ini.</div>`;
+
+  // MODUL 4: Data Sakit Terbanyak & Rekomendasi Preventif (Slide 14 & 16)
+  const nonZeroComp = a.topComplaints.filter(c => c.count > 0);
+  const maxC = nonZeroComp[0]?.count || 1;
+  document.getElementById("rakerComplaintsChart").innerHTML = nonZeroComp.length
+    ? nonZeroComp.map(c => `
+        <div class="div-bar-item">
+          <div class="div-bar-top"><span>${esc(c.key)}</span><span class="mono">${c.count} kasus</span></div>
+          <div class="div-bar-bg"><div class="div-bar-fill" style="width:${Math.round((c.count / maxC) * 100)}%"></div></div>
+        </div>
+      `).join("")
+    : `<div class="muted-sm">Belum ada keluhan tercatat pada bulan ini.</div>`;
+
+  const top1 = nonZeroComp[0]?.key || "-";
+  document.getElementById("rakerPreventiveBox").innerHTML = `
+    <strong>🛡️ Rekomendasi Intervensi Preventif (Slide 16):</strong><br/>
+    Keluhan terbanyak bulan ini adalah <strong>${esc(top1)}</strong>${a.clusterCount > 0 ? ` disertai <strong>${a.clusterCount} kasus klaster nyamuk (Chikungunya/Waspada DBD)</strong>` : ""}.
+    Prioritas bulan depan: PSN 3M Plus lingkungan asrama, proteksi anti-nyamuk, pemantauan hidrasi min. 2L/hari &amp; olahraga/berjemur rutin.
+  `;
+
+  // MODUL 5: Rekap 4 Pilar Penanganan + Rasio Herbal vs Obat Kimia (Slide 3, 6, 15)
+  const pt = a.pillarTotals;
+  document.getElementById("rakerAlamiBadge").textContent = `Pendekatan Alami ${pt.alamiRatioPct}%`;
+  document.getElementById("rakerAlamiBarWrap").innerHTML = `
+    <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
+      <span style="color:#047857">🌿 Herbal + 🤲 Terapi Alami (${pt.herbal + pt.terapi}x)</span>
+      <span style="color:#B91C1C">💊 Obat Medis (${pt.obat}x)</span>
+    </div>
+    <div class="alami-bar-track"><div class="alami-bar-fill" style="width:${pt.alamiRatioPct}%"></div></div>
+  `;
+
+  const renderPillarCard = (title, total, items) => `
+    <div class="pillar-card">
+      <div class="pillar-head"><span>${title}</span><span class="mono">${total}x</span></div>
+      ${items.map(it => `<div class="pillar-row"><span>${esc(it.name)}</span><strong class="mono">${it.count}x</strong></div>`).join("")}
+    </div>
+  `;
+  document.getElementById("rakerFourPillars").innerHTML = [
+    renderPillarCard("🌿 HERBAL", pt.herbal, a.pillars.herbal),
+    renderPillarCard("💊 OBAT MEDIS", pt.obat, a.pillars.obat),
+    renderPillarCard("🤲 TERAPI", pt.terapi, a.pillars.terapi),
+    renderPillarCard("🏥 MEDIS & RUJUKAN", pt.medis, a.pillars.medis)
+  ].join("");
+
+  // MODUL 6: Slide "Jika..." (Cost Avoidance — Slide 25) + Rincian Fisioterapi Lansia Terverifikasi
+  const verifiedFisio = VERIFIED_FISIO_BY_MONTH[mId];
+  const jikaList = rakerDoc.jikaMetrics || [];
+  let grandTotalJika = 0;
+  const jikaCards = jikaList.map(it => {
+    const sub = (Number(it.count) || 0) * (Number(it.unitPrice) || 0);
+    grandTotalJika += sub;
+    return `
+      <div class="jika-card">
+        <div>
+          <div style="font-weight:700;font-size:13px;">${esc(it.label)}</div>
+          <div class="muted-sm">${it.count} ${esc(it.unit || "sesi")} × ${formatRp(it.unitPrice)}</div>
+        </div>
+        <div class="mono" style="font-weight:800;color:var(--primary-dark);">${formatRp(sub)}</div>
+      </div>
+    `;
+  }).join("");
+
+  const savedFisioItem = jikaList.find(x => x.key === "fisioterapi");
+  const needsSyncBanner = isAdmin() && verifiedFisio && state.rakerDocs[mId] && savedFisioItem && savedFisioItem.count !== verifiedFisio.total;
+
+  const fisioBreakdownHtml = verifiedFisio ? `
+    <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--border);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:13px;">📋 Rincian Fisioterapi Lansia / Khusnul Khotimah (${verifiedFisio.total} Sesi Terverifikasi)</strong>
+          <div class="muted-sm">${esc(verifiedFisio.sourceNote)} • Bekam: ${verifiedFisio.bekamTotal} org, Gurah: ${verifiedFisio.gurahTotal} org</div>
+        </div>
+        ${needsSyncBanner ? `<button class="btn-sm btn-sm-primary no-print" onclick="app.applyVerifiedFisioToCloud()">📌 Terapkan 35 Fisio &amp; 17 Bekam ke Cloud</button>` : ""}
+      </div>
+      <div class="table-scroll">
+        <table class="raker-table" style="min-width:460px;">
+          <thead>
+            <tr><th>Pasien Fisioterapi</th><th>Jumlah Sesi</th><th>Rincian Tanggal / Keterangan</th></tr>
+          </thead>
+          <tbody>
+            ${verifiedFisio.patients.map(fp => `
+              <tr>
+                <td><strong>${esc(fp.name)}</strong></td>
+                <td class="mono"><strong>${fp.sessions} sesi</strong></td>
+                <td>${esc(fp.note)}</td>
+              </tr>
+            `).join("")}
+            <tr style="background:#F0FDFA;font-weight:800;">
+              <td>TOTAL TERVERIFIKASI</td>
+              <td class="mono">${verifiedFisio.total} sesi</td>
+              <td>Nilai layanan @ Rp 200.000 = ${formatRp(verifiedFisio.total * 200000)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  ` : "";
+
+  document.getElementById("rakerJikaContainer").innerHTML = `
+    <div class="jika-grid">${jikaCards}</div>
+    <div class="jika-total-bar">
+      <div>
+        <div style="font-size:11.5px;opacity:0.9;">TOTAL ESTIMASI NILAI LAYANAN INTERNAL GSM (${a.monthLabel.toUpperCase()})</div>
+        <div style="font-size:11px;opacity:0.8;">Jika seluruh layanan dilakukan di luar pesantren</div>
+      </div>
+      <div class="mono" style="font-size:21px;font-weight:800;">${formatRp(grandTotalJika)}</div>
+    </div>
+    ${fisioBreakdownHtml}
+  `;
+}
+
+function renderRakerKpiSection(rakerDoc, analytics) {
+  const team = rakerDoc.kpiTeam || [];
+  const wrap = document.getElementById("rakerKpiContainer");
+
+  if (state.kpiView === "checklist") {
+    kpiCtrl.renderChecklistPanel(wrap, rakerDoc, state.selectedRakerMonth);
+    document.getElementById("rakerStaffActivityStrip").innerHTML = `
+      <strong>🩺 Log Kontribusi Cek Data Sakit di GSM Care (${analytics.monthLabel}):</strong>
+      ${analytics.staffActivity.length
+        ? analytics.staffActivity.map(([name, cnt]) => `<span class="pill pill-hari">${esc(name)}: ${cnt}x cek</span>`).join("")
+        : "<span>Belum ada log cek bulan ini</span>"}
+    `;
+    return;
+  }
+
+  if (state.kpiView === "zona") {
+    wrap.innerHTML = `
+      <div class="table-scroll">
+        <table class="raker-table">
+          <thead>
+            <tr>
+              <th>Nama Tim GSM</th>
+              <th>Nilai KPI %</th>
+              <th>Denda Habbit</th>
+              <th>%</th>
+              <th>Mustator</th>
+              <th>Hafalan</th>
+              <th>Amal Sholeh</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${team.map(m => {
+              const { totalScore } = calcKpiScore(m);
+              const cls = totalScore >= 75 ? "score-hi" : totalScore >= 60 ? "score-mid" : "score-lo";
+              return `
+                <tr>
+                  <td>
+                    <strong>${esc(m.name)}</strong>
+                    <div class="muted-sm">${esc(m.bidang)}</div>
+                  </td>
+                  <td><span class="score-pill ${cls}">${totalScore.toFixed(1).replace(".", ",")}%</span></td>
+                  <td class="mono">${formatRp(m.dendaHabbit)}</td>
+                  <td class="mono">${esc(m.persenHabbit || "-")}</td>
+                  <td class="mono">${formatRp(m.mustator)}</td>
+                  <td>${esc(m.hafalan || "-")}</td>
+                  <td style="white-space:pre-line;font-size:11px;">${esc(m.amalSholeh || "-")}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    const member = team.find(m => m.id === state.selectedKpiMemberId) || team[0];
+    const { rows, totalScore } = calcKpiScore(member);
+    const cls = totalScore >= 75 ? "score-hi" : totalScore >= 60 ? "score-mid" : "score-lo";
+    wrap.innerHTML = `
+      <div class="kpi-member-tabs no-print">
+        ${team.map(m => `<button class="chip ${m.id === member.id ? "active" : ""}" onclick="app.selectKpiMember('${m.id}')">${esc(m.name.split(" ")[0])}</button>`).join("")}
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+        <div>
+          <strong style="font-size:15px;">${esc(member.name)}</strong>
+          <div class="muted-sm">${esc(member.bidang)} • ${member.hariKerja || 30} Hari Kerja • ${analytics.monthLabel}</div>
+        </div>
+        <div>SCORE: <span class="score-pill ${cls}" style="font-size:15px;">${totalScore.toFixed(1).replace(".", ",")}</span></div>
+      </div>
+      <div class="table-scroll">
+        <table class="raker-table">
+          <thead>
+            <tr>
+              <th>No</th>
+              <th>Bidang</th>
+              <th>Indikator KPI</th>
+              <th>Waktu</th>
+              <th>Bobot</th>
+              <th>Target</th>
+              <th>Realisasi</th>
+              <th>Pencapaian</th>
+              <th>Score</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td class="mono">${esc(r.no)}</td>
+                <td>${esc(r.bidang)}</td>
+                <td>${esc(r.kpi)}</td>
+                <td>${esc(r.waktu)}</td>
+                <td class="mono">${r.bobot}%</td>
+                <td class="mono">${r.target}</td>
+                <td class="mono"><strong>${r.realisasi}</strong></td>
+                <td class="mono">${r.pctDisplay}%</td>
+                <td class="mono"><strong>${r.score.toFixed(1).replace(".", ",")}</strong></td>
+              </tr>
+            `).join("")}
+            <tr style="background:#F0FDFA;font-weight:800;">
+              <td colspan="4">TOTAL SCORE KPI</td>
+              <td class="mono">100%</td>
+              <td colspan="3"></td>
+              <td class="mono">${totalScore.toFixed(1).replace(".", ",")}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // Automatic GSM Care Check-in Activity Contribution Strip
+  document.getElementById("rakerStaffActivityStrip").innerHTML = `
+    <strong>🩺 Log Kontribusi Cek Data Sakit di GSM Care (${analytics.monthLabel}):</strong>
+    ${analytics.staffActivity.length
+      ? analytics.staffActivity.map(([name, cnt]) => `<span class="pill pill-hari">${esc(name)}: ${cnt}x cek</span>`).join("")
+      : "<span>Belum ada log cek bulan ini</span>"}
+  `;
+}
+
+// ==================== ADMIN RAKER EDITORS (KPI & SLIDE "JIKA...") ====================
+let _kpiDraftTeam = null;
+
+function selectRakerMonth(ym) {
+  state.selectedRakerMonth = ym;
+  renderRekap();
+}
+
+function openMyKpiChecklist() {
+  state.selectedRakerMonth = state.todayIso.slice(0, 7);
+  state.kpiView = "checklist";
+  const own = kpiCtrl.getOwnLinkedMemberId();
+  if (own) state.selectedKpiMemberId = own;
+  switchTab("rekap");
+  setTimeout(() => {
+    document.getElementById("rakerKpiContainer")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 120);
+}
+
+function setKpiView(view) {
+  state.kpiView = view;
+  renderRekap();
+}
+
+function selectKpiMember(memberId) {
+  state.selectedKpiMemberId = memberId;
+  renderRekap();
+}
+
+function openKpiEditorModal() {
+  if (!isAdmin()) return;
+  const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
+  const rakerDoc = getEffectiveRakerDoc(state.selectedRakerMonth, a);
+  _kpiDraftTeam = JSON.parse(JSON.stringify(rakerDoc.kpiTeam));
+
+  document.getElementById("kpiEditorSub").textContent = `Periode ${a.monthLabel} • Otomatis menghitung Pencapaian & Score`;
+  const sel = document.getElementById("kpiMemberSelect");
+  sel.innerHTML = _kpiDraftTeam.map(m => `<option value="${m.id}" ${m.id === state.selectedKpiMemberId ? "selected" : ""}>${esc(m.name)} — ${esc(m.bidang)}</option>`).join("");
+  loadKpiMemberIntoForm(sel.value);
+  document.getElementById("modalKpiEditor").classList.remove("hidden");
+}
+
+function loadKpiMemberIntoForm(memberId) {
+  state.selectedKpiMemberId = memberId;
+  const m = _kpiDraftTeam.find(x => x.id === memberId) || _kpiDraftTeam[0];
+  if (!m) return;
+
+  const itemsHtml = m.items.map((it, idx) => `
+    <div class="kpi-edit-item">
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;">${esc(it.no)}. ${esc(it.kpi)} <span class="pill pill-hari">Bobot ${it.bobot}%</span></div>
+      <div class="two-col">
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Target Checklist</label>
+          <input type="number" min="1" id="keTgt_${idx}" value="${it.target}" />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Realisasi Bulan Ini</label>
+          <input type="number" min="0" id="keReal_${idx}" value="${it.realisasi}" />
+        </div>
+      </div>
+    </div>
+  `).join("");
+
+  document.getElementById("kpiEditorFormBody").innerHTML = `
+    <div class="form-section-title" style="margin-top:4px;">🛡️ Data Zona Amal Sholeh &amp; Denda Habbit (Khusus Admin)</div>
+    <div class="two-col">
+      <div class="form-group"><label>Denda Habbit (Rp) *</label><input type="number" id="keDenda" value="${m.dendaHabbit || 0}" /></div>
+      <div class="form-group"><label>Persentase (%)</label><input type="text" id="kePersen" value="${esc(m.persenHabbit || "10%")}" /></div>
+      <div class="form-group"><label>Mustator (Rp)</label><input type="number" id="keMustator" value="${m.mustator || 0}" /></div>
+      <div class="form-group"><label>Hafalan Bulan Ini</label><input type="text" id="keHafalan" value="${esc(m.hafalan || "")}" /></div>
+    </div>
+    <div class="form-group">
+      <label>Daftar Amal Sholeh</label>
+      <textarea id="keAmal" rows="3">${esc(m.amalSholeh || "")}</textarea>
+    </div>
+    <div class="form-section-title">Indikator &amp; Override Manual KPI (${esc(m.name)})</div>
+    ${m.hasChecklistLogs
+      ? `<div class="info-strip-soap" style="margin-bottom:8px;">✅ <strong>Otomatis dari Checklist Harian (${m.checklistDaysCount} hari terisi):</strong> Nilai realisasi di bawah sudah terhitung otomatis dari input harian di aplikasi.</div>`
+      : `<div class="muted-sm" style="margin-bottom:8px;">Belum ada Checklist Harian di bulan ini — Anda bisa isi manual di sini atau isi lewat tab <strong>✅ Checklist Harian</strong>.</div>`}
+    ${itemsHtml}
+  `;
+}
+
+async function saveKpiMemberToCloud() {
+  if (!isAdmin() || !_kpiDraftTeam) return;
+  const btn = document.getElementById("btnSaveKpiCloud");
+  btn.disabled = true;
+  try {
+    const memberId = document.getElementById("kpiMemberSelect").value;
+    const m = _kpiDraftTeam.find(x => x.id === memberId);
+    if (!m) return;
+
+    m.items.forEach((it, idx) => {
+      it.target = Math.max(1, parseInt(document.getElementById(`keTgt_${idx}`).value, 10) || it.target);
+      it.realisasi = Math.max(0, parseInt(document.getElementById(`keReal_${idx}`).value, 10) || 0);
+    });
+    m.dendaHabbit = Math.max(0, parseInt(document.getElementById("keDenda").value, 10) || 0);
+    m.persenHabbit = (document.getElementById("kePersen").value || "").trim().slice(0, 20);
+    m.mustator = Math.max(0, parseInt(document.getElementById("keMustator").value, 10) || 0);
+    m.hafalan = (document.getElementById("keHafalan").value || "").trim().slice(0, 120);
+    m.amalSholeh = (document.getElementById("keAmal").value || "").trim().slice(0, 500);
+
+    const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
+    const existing = getEffectiveRakerDoc(state.selectedRakerMonth, a);
+
+    await setDoc(doc(db, "monthlyRaker", state.selectedRakerMonth), {
+      monthId: state.selectedRakerMonth,
+      kpiTeam: _kpiDraftTeam,
+      jikaMetrics: existing.jikaMetrics,
+      notes: existing.notes || "",
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    });
+
+    const { totalScore } = calcKpiScore(m);
+    showToast(`☁️ KPI ${m.name} tersimpan (Score: ${totalScore.toFixed(1)})!`);
+  } catch (err) {
+    console.error("Save KPI error:", err);
+    showToast("❌ Gagal menyimpan KPI: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+let _jikaDraft = null;
+
+function openJikaEditorModal() {
+  if (!isAdmin()) return;
+  const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
+  const rakerDoc = getEffectiveRakerDoc(state.selectedRakerMonth, a);
+  _jikaDraft = JSON.parse(JSON.stringify(rakerDoc.jikaMetrics));
+
+  document.getElementById("jikaEditorRows").innerHTML = _jikaDraft.map((it, idx) => `
+    <div class="kpi-edit-item">
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;">${esc(it.label)}</div>
+      <div class="two-col">
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Jumlah (${esc(it.unit || "sesi")})</label>
+          <input type="number" min="0" id="jkCnt_${idx}" value="${it.count}" />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Tarif Estimasi (Rp)</label>
+          <input type="number" min="0" step="1000" id="jkPrc_${idx}" value="${it.unitPrice}" />
+        </div>
+      </div>
+    </div>
+  `).join("");
+  document.getElementById("modalJikaEditor").classList.remove("hidden");
+}
+
+async function saveJikaToCloud() {
+  if (!isAdmin() || !_jikaDraft) return;
+  const btn = document.getElementById("btnSaveJikaCloud");
+  btn.disabled = true;
+  try {
+    _jikaDraft.forEach((it, idx) => {
+      it.count = Math.max(0, parseInt(document.getElementById(`jkCnt_${idx}`).value, 10) || 0);
+      it.unitPrice = Math.max(0, parseInt(document.getElementById(`jkPrc_${idx}`).value, 10) || 0);
+    });
+    const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
+    const existing = getEffectiveRakerDoc(state.selectedRakerMonth, a);
+
+    await setDoc(doc(db, "monthlyRaker", state.selectedRakerMonth), {
+      monthId: state.selectedRakerMonth,
+      kpiTeam: existing.kpiTeam,
+      jikaMetrics: _jikaDraft,
+      notes: existing.notes || "",
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    });
+
+    closeModal("modalJikaEditor");
+    showToast('☁️ Slide "Jika..." berhasil diperbarui di Cloud!');
+  } catch (err) {
+    console.error("Save Jika error:", err);
+    showToast("❌ Gagal menyimpan: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function applyVerifiedFisioToCloud() {
+  if (!isAdmin()) return;
+  const mId = state.selectedRakerMonth;
+  const verified = VERIFIED_FISIO_BY_MONTH[mId];
+  if (!verified) return;
+  try {
+    const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, mId);
+    const existing = getEffectiveRakerDoc(mId, a);
+    const updatedJika = existing.jikaMetrics.map(it => {
+      if (it.key === "fisioterapi") return { ...it, count: verified.total };
+      if (it.key === "bekam") return { ...it, count: verified.bekamTotal };
+      return it;
+    });
+    await setDoc(doc(db, "monthlyRaker", mId), {
+      monthId: mId,
+      kpiTeam: existing.kpiTeam,
+      jikaMetrics: updatedJika,
+      notes: existing.notes || "",
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    });
+    showToast(`☁️ Data 35 sesi Fisioterapi & ${verified.bekamTotal} Bekam tersimpan ke Cloud!`);
+  } catch (err) {
+    showToast("❌ Gagal menyimpan: " + err.message);
+  }
+}
+
+function printRakerPdf() {
+  window.print();
+}
+
+function exportRakerCsv() {
+  const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
+  const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const headers = ["ID Kasus", "Nama", "Unit Raker", "Kategori", "Divisi", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
+  const rows = a.monthPatients.map(p => {
+    const c = p.latestCheckin || {};
+    return [
+      p.id, p.name, classifyRakerUnit(p), p.group, p.divisi, p.firstSeen, p.lastSeen,
+      p.currentHariKe, p.status, p.triage, c.keluhan || "", c.penanganan || "",
+      c.suhu ?? "", c.sistolik ? `${c.sistolik}/${c.diastolik}` : "", c.nadi ?? "", c.hasilBerobat || ""
+    ].map(csvEsc).join(",");
+  });
+  const csv = "\uFEFF" + [headers.map(csvEsc).join(","), ...rows].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `Laporan-Raker-GSM-${state.selectedRakerMonth}.csv`;
+  link.click();
+  showToast(`📊 Excel CSV Raker ${a.monthLabel} diunduh!`);
+}
+
+// ==================== IMPOR CHAT WHATSAPP (.TXT / PASTE) ====================
+let _waFileRawText = "";
+let _waMergePlan = null;
+
+function openWaImportModal() {
+  if (!isAdmin()) return;
+  closeModal("modalStaff");
+  _waFileRawText = "";
+  _waMergePlan = null;
+
+  // Smart default date range: from latest date in Cloud (e.g. 2026-11-28) to today
+  const latestCloudDate = state.dailyReports.length
+    ? state.dailyReports[state.dailyReports.length - 1].date
+    : "2026-11-28";
+  document.getElementById("wiFromDate").value = latestCloudDate;
+  document.getElementById("wiToDate").value = state.todayIso;
+  document.getElementById("wiFileInput").value = "";
+  document.getElementById("wiRawText").value = "";
+  document.getElementById("wiAutoDischarge").checked = false;
+  document.getElementById("wiFileMeta").textContent = "Tips: Ekspor chat WA → Tanpa media → ekstrak file .txt (misal chat.txt) lalu pilih di sini.";
+  document.getElementById("wiPreviewBox").classList.add("hidden");
+  document.getElementById("wiProgressWrap").classList.add("hidden");
+  document.getElementById("btnCommitWaImport").disabled = true;
+
+  document.getElementById("modalWaImport").classList.remove("hidden");
+}
+
+function handleWaFileSelect(e) {
+  const file = e.target.files?.[0];
+  if (!file) {
+    _waFileRawText = "";
+    previewWaImport();
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    _waFileRawText = String(ev.target?.result || "");
+    const kb = Math.round(file.size / 1024);
+    document.getElementById("wiFileMeta").textContent = `✅ File "${file.name}" terbaca (${kb} KB). Menyaring laporan sesuai rentang tanggal...`;
+    previewWaImport();
+  };
+  reader.onerror = () => {
+    showToast("❌ Gagal membaca file .txt");
+  };
+  reader.readAsText(file, "UTF-8");
+}
+
+function previewWaImport() {
+  const pasted = (document.getElementById("wiRawText").value || "").trim();
+  const sourceText = pasted.length > 50 ? pasted : _waFileRawText;
+  const box = document.getElementById("wiPreviewBox");
+  const btn = document.getElementById("btnCommitWaImport");
+
+  if (!sourceText || sourceText.trim().length < 50) {
+    _waMergePlan = null;
+    box.classList.add("hidden");
+    btn.disabled = true;
+    return;
+  }
+
+  const fromDate = document.getElementById("wiFromDate").value || "";
+  const toDate = document.getElementById("wiToDate").value || "";
+  const autoDischargeMissing = document.getElementById("wiAutoDischarge").checked;
+
+  const reports = parseWhatsAppText(sourceText, fromDate, toDate, state.profile?.name || "Tim GSM");
+  if (!reports.length) {
+    _waMergePlan = null;
+    box.classList.remove("hidden");
+    box.classList.add("empty");
+    box.innerHTML = `⚠️ Tidak ditemukan pesan laporan <strong>UPDATE DATA SAKIT</strong> pada rentang <strong>${formatDateId(fromDate)} – ${formatDateId(toDate)}</strong>. Coba perlebar rentang tanggal atau pastikan teks laporan berisi judul "UPDATE DATA SAKIT".`;
+    btn.disabled = true;
+    return;
+  }
+
+  _waMergePlan = buildMergePlan(reports, state.patients, state.dailyReports, {
+    adminEmail: state.profile.email,
+    autoDischargeMissing
+  });
+
+  box.classList.remove("hidden", "empty");
+  const shiftPills = _waMergePlan.reports
+    .map(r => `<span class="pill pill-verified">✅ ${formatDateId(r.isoDate)} ${r.shift} (${r.entries.length} org)</span>`)
+    .join("");
+
+  const newNames = _waMergePlan.patientWrites.filter(w => w.isNew).map(w => esc(w.name));
+  const dcNames = _waMergePlan.autoDischargedNames.map(esc);
+
+  box.innerHTML = `
+    <div style="font-weight:800;color:var(--primary-dark);">📋 Pratinjau Siap Impor (${_waMergePlan.reports.length} Laporan Shift)</div>
+    <div class="wi-shift-list">${shiftPills}</div>
+    <div>• <strong>${_waMergePlan.matchedPatients}</strong> pasien lama digabungkan ke CPPT &amp; <strong>${_waMergePlan.newPatients}</strong> pasien baru${newNames.length ? ` (${newNames.join(", ")})` : ""}</div>
+    <div>• Total <strong>${_waMergePlan.totalCheckins}</strong> catatan pengecekan harian (CPPT) &amp; <strong>${_waMergePlan.dailyWrites.length}</strong> hari rekap akan diperbarui.</div>
+    ${dcNames.length ? `<div style="margin-top:4px;color:#0369A1;">• Otomatis ditandai <strong>✅ SEMBUH (${dcNames.length})</strong>: ${dcNames.join(", ")}</div>` : ""}
+  `;
+  btn.disabled = false;
+}
+
+async function commitWaImportToCloud() {
+  if (!isAdmin() || !_waMergePlan || !_waMergePlan.reports.length) return;
+  const btn = document.getElementById("btnCommitWaImport");
+  const progWrap = document.getElementById("wiProgressWrap");
+  const progFill = document.getElementById("wiProgressFill");
+  const progText = document.getElementById("wiProgressText");
+
+  btn.disabled = true;
+  progWrap.classList.remove("hidden");
+  progText.style.color = "";
+  progText.textContent = "Menyiapkan batch unggahan ke Cloud Firestore...";
+
+  try {
+    const batches = [];
+    // 1. Patients first (chunks of 100)
+    for (let i = 0; i < _waMergePlan.patientWrites.length; i += 100) {
+      batches.push({
+        label: `Update Pasien (${Math.min(i + 100, _waMergePlan.patientWrites.length)}/${_waMergePlan.patientWrites.length})`,
+        ops: _waMergePlan.patientWrites.slice(i, i + 100).map(w => ({ ref: doc(db, "patients", w.patientId), data: w.data }))
+      });
+    }
+    // 2. Checkins subcollection (chunks of 50)
+    for (let i = 0; i < _waMergePlan.checkinWrites.length; i += 50) {
+      batches.push({
+        label: `Riwayat CPPT (${Math.min(i + 50, _waMergePlan.checkinWrites.length)}/${_waMergePlan.checkinWrites.length})`,
+        ops: _waMergePlan.checkinWrites.slice(i, i + 50).map(w => ({ ref: doc(db, "patients", w.patientId, "checkins", w.checkinId), data: w.data }))
+      });
+    }
+    // 3. Daily reports
+    if (_waMergePlan.dailyWrites.length) {
+      batches.push({
+        label: `Rekap Harian (${_waMergePlan.dailyWrites.length} hari)`,
+        ops: _waMergePlan.dailyWrites.map(w => ({ ref: doc(db, "dailyReports", w.isoDate), data: w.data }))
+      });
+    }
+
+    for (let b = 0; b < batches.length; b++) {
+      const cur = batches[b];
+      progText.textContent = `Mengunggah [${b + 1}/${batches.length}] ${cur.label}...`;
+      const batch = writeBatch(db);
+      cur.ops.forEach(item => batch.set(item.ref, item.data));
+      await batch.commit();
+      const pct = Math.round(((b + 1) / batches.length) * 100);
+      progFill.style.width = `${pct}%`;
+    }
+
+    const totalShifts = _waMergePlan.reports.length;
+    const totalChecks = _waMergePlan.totalCheckins;
+    closeModal("modalWaImport");
+    showToast(`🎉 Berhasil impor ${totalShifts} laporan shift (${totalChecks} cek CPPT) ke Cloud!`);
+  } catch (err) {
+    console.error("WA import commit error:", err);
+    progText.style.color = "#DC2626";
+    progText.textContent = "❌ Gagal menyimpan: " + (err.message || err.code);
+    showToast("❌ Gagal impor WA: " + (err.code || err.message));
+    btn.disabled = false;
+  }
+}
+
+// ==================== GENERATOR LAPORAN WA ====================
+function buildWaText() {
+  const onlyChecked = document.getElementById("optOnlyChecked")?.checked ?? true;
+  const includeCluster = document.getElementById("optIncludeCluster")?.checked ?? true;
+
+  const active = state.patients.filter(p => p.status === "aktif");
+  const dischargedToday = state.patients.filter(p => p.status === "sembuh" && p.dischargedDate === state.todayIso);
+
+  const verifiedActive = active.filter(isCheckedThisShift);
+  const pendingActive = active.filter(p => !isCheckedThisShift(p));
+
+  const sourceList = onlyChecked ? verifiedActive : active;
+  const merah = sourceList.filter(p => p.triage === "merah");
+  const kuning = sourceList.filter(p => p.triage === "kuning");
+  const hijau = sourceList.filter(p => p.triage === "hijau");
+
+  const lines = [];
+  lines.push(`🏥 *LAPORAN HARIAN KESEHATAN (SHIFT ${state.currentShift.toUpperCase()})*`);
+  lines.push(`*Ashqaf & Maryam College — Tim GSM*`);
+  lines.push(`📅 ${formatFullDayDateId(state.todayIso)} | ⏰ Sesi: ${state.currentShift === "Pagi" ? "06.00–09.00" : "18.00–21.00"} WIB`);
+  lines.push("");
+  lines.push(`📊 *RINGKASAN EKSEKUTIF*`);
+  lines.push(`• Total Pasien Aktif : *${active.length} orang* (🔴 ${active.filter(p => p.triage === "merah").length} Merah | 🟡 ${active.filter(p => p.triage === "kuning").length} Kuning | 🟢 ${active.filter(p => p.triage === "hijau").length} Hijau)`);
+  lines.push(`• Sudah Dicek Shift ${state.currentShift} : *${verifiedActive.length}/${active.length} orang*`);
+  lines.push(`• Sembuh / Keluar Hari Ini : *${dischargedToday.length} orang*`);
+
+  if (includeCluster) {
+    const cl = active.filter(p => p.isCluster);
+    if (cl.length) {
+      lines.push(`⚠️ *ALERT KLASTER:* ${cl.map(p => p.name).join(", ")} (Waspada Chikungunya/DBD — rekomendasi proteksi nyamuk & PSN 3M).`);
+    }
+  }
+
+  let num = 1;
+  function formatGroup(title, arr) {
+    if (!arr.length) return;
+    lines.push("");
+    lines.push("━━━━━━━━━━━━━━━━━━━━");
+    lines.push(title);
+    lines.push("━━━━━━━━━━━━━━━━━━━━");
+    arr.forEach(p => {
+      const c = p.latestCheckin || {};
+      const checkedNow = isCheckedThisShift(p);
+      const vParts = [];
+      if (c.suhu != null) vParts.push(`S ${c.suhu}°C`);
+      if (c.sistolik != null) vParts.push(`TD ${c.sistolik}/${c.diastolik}`);
+      if (c.nadi != null) vParts.push(`N ${c.nadi}/m`);
+      if (c.rr != null) vParts.push(`RR ${c.rr}/m`);
+      if (c.spo2 != null) vParts.push(`SpO2 ${c.spo2}%`);
+      const ttvText = vParts.length ? vParts.join(" | ") : "_[TTV belum diukur]_";
+      const statusTag = checkedNow ? `✅ ${p.lastShiftChecked.time} (${p.lastShiftChecked.petugas})` : `⏳ Belum cek ${state.currentShift}`;
+
+      lines.push(`\n*${num++}. ${p.name}* [${p.divisi}] — *Hari ke-${getEffectiveHariKe(p)}*`);
+      lines.push(`• *S:* ${c.keluhan || "-"}`);
+      lines.push(`• *O:* ${ttvText}${c.hasilBerobat ? ` | ${c.hasilBerobat}` : ""}`);
+      if (c.perkembangan || (p.flags || []).length) {
+        lines.push(`• *A:* ${(p.flags || []).length ? `⚠️ ${p.flags.join(", ")}. ` : ""}${c.perkembangan || ""}`);
+      }
+      lines.push(`• *P:* ${c.penanganan || "-"}${c.catatan ? ` (${c.catatan})` : ""}`);
+      lines.push(`• _Verifikasi:_ ${statusTag}`);
+    });
+  }
+
+  formatGroup(`🔴 *PRIORITAS MERAH — PANTAU KETAT (${merah.length})*`, merah);
+  formatGroup(`🟡 *PRIORITAS KUNING — OBSERVASI AKTIF (${kuning.length})*`, kuning);
+  formatGroup(`🟢 *PRIORITAS HIJAU — PEMULIHAN (${hijau.length})*`, hijau);
+
+  if (onlyChecked && pendingActive.length > 0) {
+    lines.push("");
+    lines.push(`⏳ *BELUM DICEK SHIFT ${state.currentShift.toUpperCase()} (${pendingActive.length} orang — belum dimasukkan data terverifikasi):*`);
+    lines.push(pendingActive.map((p, i) => `${i + 1}. ${p.name} (${p.divisi})`).join("\n"));
+  }
+
+  if (dischargedToday.length > 0) {
+    lines.push("");
+    lines.push(`✅ *PASIEN SEMBUH / KELUAR HARI INI (${dischargedToday.length})*`);
+    dischargedToday.forEach((p, idx) => {
+      lines.push(`${idx + 1}. *${p.name}* [${p.divisi}] — Status: *SEMBUH*`);
+    });
+  }
+
+  lines.push("");
+  lines.push(`📌 *SOP TIM GSM:* Jadwal cek Pagi 06.00–09.00 & Malam 18.00–21.00. Boleh beraktivitas kembali setelah cek ulang & dinyatakan SEMBUH.`);
+  return lines.join("\n");
+}
+
+function renderWaReport() {
+  document.getElementById("waPreviewText").textContent = buildWaText();
+}
+
+// ==================== WRITE OPERATIONS (ATOMIC CLOUD SYNC) ====================
+function openCheckinModal(patientId) {
+  if (!canWriteClinical()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) return;
+  const prev = p.latestCheckin || {};
+  const hariKe = getEffectiveHariKe(p);
+
+  document.getElementById("ciPatientId").value = p.id;
+  document.getElementById("ciModalTitle").textContent = `Cek Shift ${state.currentShift} — ${p.name}`;
+  document.getElementById("ciModalSub").textContent = `${p.id} • ${p.divisi} • Hari ke-${hariKe} • Petugas: ${state.profile.name}`;
+
+  ["ciSuhu", "ciNadi", "ciSistolik", "ciDiastolik", "ciRr", "ciSpo2", "ciKeluhan", "ciPerkembangan", "ciPenanganan", "ciCatatan"].forEach(id => {
+    document.getElementById(id).value = "";
+  });
+
+  document.getElementById("refSuhu").textContent = prev.suhu != null ? `Sblm: ${prev.suhu}°C` : "Sblm: kosong";
+  document.getElementById("refNadi").textContent = prev.nadi != null ? `Sblm: ${prev.nadi}x/m` : "Sblm: kosong";
+  document.getElementById("refTensi").textContent = prev.sistolik != null ? `Sblm: ${prev.sistolik}/${prev.diastolik}` : "Sblm: kosong";
+  document.getElementById("refKeluhan").textContent = `Keluhan sebelumnya: ${prev.keluhan || "-"}`;
+  document.getElementById("refPenanganan").textContent = `Obat sebelumnya: ${prev.penanganan || "-"}`;
+
+  document.getElementById("ciTrend").value = p.trend || "stabil";
+  document.getElementById("ciTriage").value = p.triage === "sembuh" ? "hijau" : p.triage;
+  document.getElementById("ciLiveAlert").classList.add("hidden");
+  document.getElementById("modalCheckin").classList.remove("hidden");
+}
+
+function evaluateLiveFormFlags() {
+  const suhu = parseFloat(document.getElementById("ciSuhu").value) || null;
+  const nadi = parseInt(document.getElementById("ciNadi").value, 10) || null;
+  const sistolik = parseInt(document.getElementById("ciSistolik").value, 10) || null;
+  const diastolik = parseInt(document.getElementById("ciDiastolik").value, 10) || null;
+  const rr = parseInt(document.getElementById("ciRr").value, 10) || null;
+  const spo2 = parseInt(document.getElementById("ciSpo2").value, 10) || null;
+  const keluhan = document.getElementById("ciKeluhan").value || "";
+
+  const flags = computeFlagsFromCheckin({ suhu, nadi, sistolik, diastolik, rr, spo2 }, keluhan, 1);
+  const alertBox = document.getElementById("ciLiveAlert");
+  if (flags.length > 0) {
+    alertBox.classList.remove("hidden");
+    alertBox.innerHTML = `🚨 <strong>Deteksi Red Flag Otomatis:</strong> ${flags.join(" • ")} → Triase disarankan <strong>🔴 Merah</strong>.`;
+    document.getElementById("ciTriage").value = "merah";
+  } else {
+    alertBox.classList.add("hidden");
+  }
+}
+
+async function submitCheckin(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSubmitCheckin");
+  btn.disabled = true;
+
+  try {
+    const pid = document.getElementById("ciPatientId").value;
+    const p = state.patients.find(x => x.id === pid);
+    if (!p) return;
+
+    const suhu = parseFloat(document.getElementById("ciSuhu").value) || null;
+    const nadi = parseInt(document.getElementById("ciNadi").value, 10) || null;
+    const sistolik = parseInt(document.getElementById("ciSistolik").value, 10) || null;
+    const diastolik = parseInt(document.getElementById("ciDiastolik").value, 10) || null;
+    const rr = parseInt(document.getElementById("ciRr").value, 10) || null;
+    const spo2 = parseInt(document.getElementById("ciSpo2").value, 10) || null;
+    const keluhan = document.getElementById("ciKeluhan").value.trim().slice(0, 500);
+    const perkembangan = document.getElementById("ciPerkembangan").value.trim().slice(0, 400);
+    const penanganan = document.getElementById("ciPenanganan").value.trim().slice(0, 500);
+    const catatan = document.getElementById("ciCatatan").value.trim().slice(0, 400);
+    const trend = document.getElementById("ciTrend").value;
+    const triage = document.getElementById("ciTriage").value;
+
+    const hariKe = getEffectiveHariKe(p);
+    const cid = `${state.todayIso}_${state.currentShift}`;
+    const timeStr = nowTimeStr();
+    const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null || rr != null || spo2 != null);
+
+    const preservedCreator = (p.latestCheckin?.id === cid && p.latestCheckin?.createdBy)
+      ? p.latestCheckin.createdBy
+      : state.profile.email;
+
+    const checkinDoc = {
+      id: cid,
+      date: state.todayIso,
+      shift: state.currentShift,
+      time: timeStr,
+      petugas: state.profile.name.slice(0, 100),
+      hariKe,
+      keluhan,
+      penanganan,
+      keterangan: `${hariKe} hari`,
+      hasilBerobat: p.latestCheckin?.hasilBerobat || "",
+      perkembangan,
+      catatan,
+      locationNote: "",
+      suhu, sistolik, diastolik, nadi, rr, spo2, asamUrat: null,
+      ttvVerified,
+      createdBy: preservedCreator,
+      updatedAt: new Date().toISOString()
+    };
+
+    const flags = computeFlagsFromCheckin(checkinDoc, keluhan, hariKe);
+    const alreadyCheckedThisShift = isCheckedThisShift(p);
+    const newCount = (p.checkinCount || 0) + (alreadyCheckedThisShift ? 0 : 1);
+
+    const patientUpdate = {
+      id: p.id,
+      key: p.key || "",
+      name: p.name,
+      group: p.group,
+      divisi: p.divisi,
+      firstSeen: p.firstSeen,
+      lastSeen: state.todayIso,
+      triage,
+      status: "aktif",
+      trend,
+      flags: flags.slice(0, 20),
+      currentHariKe: hariKe,
+      dischargedDate: null,
+      isCluster: flags.some(f => /Klaster|Mimisan/i.test(f)),
+      checkinCount: newCount,
+      latestCheckin: checkinDoc,
+      lastShiftChecked: {
+        date: state.todayIso,
+        shift: state.currentShift,
+        time: timeStr,
+        petugas: state.profile.name,
+        ttvVerified
+      },
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    };
+
+    // Update dailyReports atomically using merge on entries map (5-phone concurrent safe!)
+    const existingDay = state.dailyReports.find(d => d.date === state.todayIso);
+    const mergedEntries = { ...(existingDay?.entries || {}) };
+    const prevEntryShifts = mergedEntries[p.id]?.shifts || [];
+    mergedEntries[p.id] = {
+      patientId: p.id,
+      name: p.name,
+      divisi: p.divisi,
+      keluhan: keluhan.slice(0, 120),
+      suhu: suhu ?? mergedEntries[p.id]?.suhu ?? null,
+      shifts: Array.from(new Set([...prevEntryShifts, state.currentShift]))
+    };
+    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), state.currentShift]));
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "patients", p.id, "checkins", cid), checkinDoc);
+    batch.set(doc(db, "patients", p.id), patientUpdate);
+    batch.set(doc(db, "dailyReports", state.todayIso), {
+      date: state.todayIso,
+      day: parseInt(state.todayIso.slice(8, 10), 10),
+      totalSakit: Object.keys(mergedEntries).length,
+      shifts: mergedShifts,
+      entries: mergedEntries,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    await batch.commit();
+
+    closeModal("modalCheckin");
+    showToast(`☁️ Cek Shift ${state.currentShift} ${p.name} tersinkron ke semua HP!`);
+  } catch (err) {
+    console.error("Submit checkin error:", err);
+    showToast("❌ Gagal menyimpan: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openNewPatientModal() {
+  if (!canWriteClinical()) return;
+  document.getElementById("newPatientForm").reset();
+  const sdEl = document.getElementById("npStartDate");
+  if (sdEl) sdEl.value = state.todayIso;
+  document.getElementById("modalNewPatient").classList.remove("hidden");
+}
+
+async function submitNewPatient(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSubmitNewPatient");
+  btn.disabled = true;
+
+  try {
+    const name = document.getElementById("npName").value.trim().slice(0, 100);
+    const group = document.getElementById("npGroup").value;
+    const divisi = document.getElementById("npDivisi").value.trim().slice(0, 80);
+    const startDateRaw = document.getElementById("npStartDate")?.value || state.todayIso;
+    const onsetIso = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) && startDateRaw <= state.todayIso ? startDateRaw : state.todayIso;
+    const autoHariKe = Math.max(1, Math.min(3650, daysBetween(onsetIso, state.todayIso) + 1));
+    const keluhan = document.getElementById("npKeluhan").value.trim().slice(0, 500);
+    const suhu = parseFloat(document.getElementById("npSuhu").value) || null;
+    const nadi = parseInt(document.getElementById("npNadi").value, 10) || null;
+    const sistolik = parseInt(document.getElementById("npSistolik").value, 10) || null;
+    const diastolik = parseInt(document.getElementById("npDiastolik").value, 10) || null;
+    const penanganan = document.getElementById("npPenanganan").value.trim().slice(0, 500);
+
+    const ym = state.todayIso.slice(2, 4) + state.todayIso.slice(5, 7);
+    const randSuffix = String(Date.now()).slice(-4);
+    const id = `GSM-${ym}-${randSuffix}`;
+    const cid = `${state.todayIso}_${state.currentShift}`;
+    const timeStr = nowTimeStr();
+    const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null);
+
+    const check = {
+      id: cid,
+      date: state.todayIso,
+      shift: state.currentShift,
+      time: timeStr,
+      petugas: state.profile.name.slice(0, 100),
+      hariKe: autoHariKe,
+      keluhan,
+      penanganan,
+      keterangan: `${autoHariKe} hari (otomatis sejak ${formatDateId(onsetIso)})`,
+      hasilBerobat: "",
+      perkembangan: autoHariKe === 1 ? "Admisi baru (Hari ke-1)" : `Admisi baru (mulai sakit ${formatDateId(onsetIso)}, Hari ke-${autoHariKe})`,
+      catatan: "",
+      locationNote: "",
+      suhu, sistolik, diastolik, nadi, rr: null, spo2: null, asamUrat: null,
+      ttvVerified,
+      createdBy: state.profile.email,
+      updatedAt: new Date().toISOString()
+    };
+
+    const flags = computeFlagsFromCheckin(check, keluhan, autoHariKe);
+    const triage = flags.some(f => /Takikardia|Hipotensi|Demam Tinggi|Mimisan|Napas Berat/i.test(f)) ? "merah" : "kuning";
+
+    const patientDoc = {
+      id,
+      key: name.toLowerCase().replace(/[^a-z0-9]/g, "_"),
+      name,
+      group,
+      divisi,
+      firstSeen: onsetIso,
+      lastSeen: state.todayIso,
+      triage,
+      status: "aktif",
+      trend: "stabil",
+      flags: flags.slice(0, 20),
+      currentHariKe: autoHariKe,
+      dischargedDate: null,
+      isCluster: flags.some(f => /Klaster|Mimisan/i.test(f)),
+      checkinCount: 1,
+      latestCheckin: check,
+      lastShiftChecked: {
+        date: state.todayIso,
+        shift: state.currentShift,
+        time: timeStr,
+        petugas: state.profile.name,
+        ttvVerified
+      },
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    };
+
+    const existingDay = state.dailyReports.find(d => d.date === state.todayIso);
+    const mergedEntries = { ...(existingDay?.entries || {}) };
+    mergedEntries[id] = {
+      patientId: id,
+      name,
+      divisi,
+      keluhan: keluhan.slice(0, 120),
+      suhu,
+      shifts: [state.currentShift]
+    };
+    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), state.currentShift]));
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "patients", id), patientDoc);
+    batch.set(doc(db, "patients", id, "checkins", cid), check);
+    batch.set(doc(db, "dailyReports", state.todayIso), {
+      date: state.todayIso,
+      day: parseInt(state.todayIso.slice(8, 10), 10),
+      totalSakit: Object.keys(mergedEntries).length,
+      shifts: mergedShifts,
+      entries: mergedEntries,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    await batch.commit();
+
+    closeModal("modalNewPatient");
+    showToast(`➕ ${name} (${id}) terdaftar di Cloud!`);
+  } catch (err) {
+    console.error("New patient error:", err);
+    showToast("❌ Gagal mendaftarkan pasien: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openDischargeModal(patientId) {
+  if (!canWriteClinical()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) return;
+  document.getElementById("dcPatientId").value = p.id;
+  document.getElementById("dcPatientName").textContent = `${p.name} • ${p.divisi} (Hari ke-${getEffectiveHariKe(p)})`;
+  document.getElementById("dcNote").value = "";
+  document.querySelectorAll('#modalDischarge input[type="checkbox"]').forEach(cb => (cb.checked = false));
+  document.getElementById("modalDischarge").classList.remove("hidden");
+}
+
+async function submitDischarge(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSubmitDischarge");
+  btn.disabled = true;
+
+  try {
+    const pid = document.getElementById("dcPatientId").value;
+    const p = state.patients.find(x => x.id === pid);
+    if (!p) return;
+
+    const note = (document.getElementById("dcNote").value.trim() || "Memenuhi 3 kriteria sembuh RS, boleh beraktivitas kembali.").slice(0, 350);
+    const hariKe = getEffectiveHariKe(p);
+    const cid = `${state.todayIso}_${state.currentShift}_DISCHARGE`;
+    const timeStr = nowTimeStr();
+
+    const dcCheck = {
+      id: cid,
+      date: state.todayIso,
+      shift: state.currentShift,
+      time: timeStr,
+      petugas: state.profile.name.slice(0, 100),
+      hariKe,
+      keluhan: "Tidak ada keluhan (Sembuh)",
+      penanganan: "Discharge / Selesai Pantauan",
+      keterangan: "Sembuh",
+      hasilBerobat: p.latestCheckin?.hasilBerobat || "",
+      perkembangan: `✅ SEMBUH (DISCHARGE): ${note}`,
+      catatan: "",
+      locationNote: "",
+      suhu: null, sistolik: null, diastolik: null, nadi: null, rr: null, spo2: null, asamUrat: null,
+      ttvVerified: true,
+      createdBy: state.profile.email,
+      updatedAt: new Date().toISOString()
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "patients", p.id, "checkins", cid), dcCheck);
+    batch.set(doc(db, "patients", p.id), {
+      id: p.id,
+      key: p.key || "",
+      name: p.name,
+      group: p.group,
+      divisi: p.divisi,
+      firstSeen: p.firstSeen,
+      lastSeen: state.todayIso,
+      triage: "sembuh",
+      status: "sembuh",
+      trend: "membaik",
+      flags: [],
+      currentHariKe: hariKe,
+      dischargedDate: state.todayIso,
+      isCluster: false,
+      checkinCount: (p.checkinCount || 0) + 1,
+      latestCheckin: dcCheck,
+      lastShiftChecked: {
+        date: state.todayIso,
+        shift: state.currentShift,
+        time: timeStr,
+        petugas: state.profile.name,
+        ttvVerified: true
+      },
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    });
+    await batch.commit();
+
+    closeModal("modalDischarge");
+    showToast(`🎉 Alhamdulillah! ${p.name} dinyatakan SEMBUH.`);
+  } catch (err) {
+    console.error("Discharge error:", err);
+    showToast("❌ Gagal memproses sembuh: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ==================== ADMIN: MANAGE ALLOWED GOOGLE USERS ====================
+function openStaffModal() {
+  document.getElementById("profileNameText").textContent = state.profile?.name || "-";
+  document.getElementById("profileEmailMeta").textContent = state.profile?.email || "-";
+  const roleDesc = {
+    admin: "🛡️ Admin GSM (Akses Penuh + Kelola Petugas)",
+    petugas: "🩺 Petugas GSM (Input Cek Harian & Pasien)",
+    pimpinan: "👔 Pimpinan / Atasan (Mode Pantau Saja)"
+  }[state.profile?.role] || "";
+  document.getElementById("profileRoleText").textContent = roleDesc;
+  document.getElementById("adminStaffSection").classList.toggle("hidden", !isAdmin());
+  if (isAdmin()) renderAllowedUsersList();
+  document.getElementById("modalStaff").classList.remove("hidden");
+}
+
+function renderAllowedUsersList() {
+  const el = document.getElementById("allowedUsersList");
+  if (!el) return;
+  if (!state.allowedUsers.length) {
+    el.innerHTML = `<div class="muted-sm">Belum ada akun terdaftar selain Admin utama.</div>`;
+    return;
+  }
+  el.innerHTML = state.allowedUsers.map(u => {
+    const badge = { admin: "🛡️ Admin", petugas: "🩺 Petugas", pimpinan: "👔 Pimpinan" }[u.role] || u.role;
+    const isSelf = u.email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+    return `
+      <div class="au-row">
+        <div>
+          <strong>${esc(u.name)}</strong> <span class="pill pill-hari">${badge}</span>
+          <div class="muted-sm mono" style="font-size:11px;">${esc(u.email)}</div>
+        </div>
+        ${isSelf ? `<span class="muted-sm">Utama</span>` : `<button class="au-del" onclick="app.removeAllowedUser('${esc(u.email)}')">Hapus</button>`}
+      </div>
+    `;
+  }).join("");
+}
+
+async function addAllowedUser(e) {
+  e.preventDefault();
+  if (!isAdmin()) return;
+  const email = document.getElementById("auEmail").value.trim().toLowerCase();
+  const name = document.getElementById("auName").value.trim().slice(0, 100);
+  const role = document.getElementById("auRole").value;
+  if (!email || !name) return;
+
+  try {
+    await setDoc(doc(db, "allowedUsers", email), {
+      email,
+      name,
+      role,
+      active: true,
+      addedAt: new Date().toISOString(),
+      addedBy: state.profile.email
+    });
+    document.getElementById("auEmail").value = "";
+    document.getElementById("auName").value = "";
+    showToast(`✅ Akses ${name} (${email}) ditambahkan!`);
+  } catch (err) {
+    showToast("❌ Gagal menambah akses: " + err.message);
+  }
+}
+
+async function removeAllowedUser(email) {
+  if (!isAdmin() || email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) return;
+  if (!confirm(`Hapus akses untuk ${email}?`)) return;
+  try {
+    await deleteDoc(doc(db, "allowedUsers", email));
+    showToast(`🗑️ Akses ${email} dicabut`);
+  } catch (err) {
+    showToast("❌ Gagal menghapus akses: " + err.message);
+  }
+}
+
+// ==================== NAVIGATION & UTILITIES ====================
+function switchTab(tab) {
+  state.currentTab = tab;
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.getElementById(`view-${tab}`).classList.add("active");
+  document.querySelectorAll(".bottom-nav .nav-item").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  });
+  if (tab === "dashboard") renderDashboard();
+  if (tab === "cppt") renderCppt();
+  if (tab === "rekap") renderRekap();
+  if (tab === "finance") financeCtrl.render();
+  if (tab === "wa") renderWaReport();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function openCppt(patientId) {
+  state.selectedCpptId = patientId;
+  subscribeCpptCheckins(patientId);
+  switchTab("cppt");
+}
+
+function selectCpptPatient(patientId) {
+  state.selectedCpptId = patientId;
+  subscribeCpptCheckins(patientId);
+}
+
+function setShift(shift) {
+  state.currentShift = shift;
+  document.getElementById("btnShiftPagi").classList.toggle("active", shift === "Pagi");
+  document.getElementById("btnShiftMalam").classList.toggle("active", shift === "Malam");
+  refreshAll();
+  showToast(`Beralih ke Shift ${shift}`);
+}
+
+function setFilter(f) {
+  state.currentFilter = f;
+  renderDashboard();
+}
+
+function clearSearch() {
+  document.getElementById("searchInput").value = "";
+  renderDashboard();
+}
+
+function selectRekapDate(iso) {
+  state.selectedRekapDate = iso;
+  renderRekap();
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.add("hidden");
+}
+
+function closeModalOnBackdrop(e, id) {
+  if (e.target.id === id) closeModal(id);
+}
+
+function copyWaReport() {
+  const txt = buildWaText();
+  navigator.clipboard.writeText(txt)
+    .then(() => showToast("📋 Laporan WA berhasil disalin!"))
+    .catch(() => {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("📋 Laporan WA berhasil disalin!");
+    });
+}
+
+function openWhatsApp() {
+  window.open(`https://wa.me/?text=${encodeURIComponent(buildWaText())}`, "_blank");
+}
+
+function exportBackupJson() {
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    exportedBy: state.profile?.email,
+    patients: state.patients,
+    dailyReports: state.dailyReports
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `gsm-cloud-backup-${state.todayIso}.json`;
+  a.click();
+  showToast("⬇️ Backup JSON Cloud diunduh");
+}
+
+function refreshAll() {
+  renderDashboard();
+  if (state.currentTab === "cppt") renderCppt();
+  if (state.currentTab === "rekap") renderRekap();
+  if (state.currentTab === "finance") financeCtrl.render();
+  if (state.currentTab === "wa") renderWaReport();
+}
+
+// Expose global API for HTML event handlers
+window.app = {
+  loginWithGoogle, logout, copyPendingEmail,
+  switchTab, setShift, setFilter, clearSearch,
+  openCppt, selectCpptPatient, selectRekapDate,
+  selectRakerMonth, setKpiView, selectKpiMember,
+  openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
+  openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
+  openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,
+  printRakerPdf, exportRakerCsv,
+  openCheckinModal, evaluateLiveFormFlags, submitCheckin,
+  openNewPatientModal, submitNewPatient,
+  openDischargeModal, submitDischarge,
+  openStaffModal, addAllowedUser, removeAllowedUser,
+  closeModal, closeModalOnBackdrop,
+  copyWaReport, openWhatsApp, exportBackupJson,
+  seedNovemberToCloud, renderDashboard, renderWaReport,
+  // Finance GSM API
+  selectFinanceMonth: (m) => financeCtrl.selectMonth(m),
+  setFinanceSubTab: (t) => financeCtrl.setSubTab(t),
+  setFinanceFilterDate: (d) => financeCtrl.setFilterDate(d),
+  setFinanceSearch: (q) => financeCtrl.setSearchQuery(q),
+  openFinanceSaleModal: (id) => financeCtrl.openSaleModal(id),
+  onFinanceSaleItemPicked: () => financeCtrl.onSaleItemPicked(),
+  onFinanceSaleQtyChanged: () => financeCtrl.onSaleQtyChanged(),
+  onFinanceSaleOmzetTyped: () => financeCtrl.onSaleOmzetTyped(),
+  updateFinanceSalePreview: () => financeCtrl.updateSaleLivePreview(),
+  submitFinanceSale: (e) => financeCtrl.submitSale(e),
+  deleteFinanceSale: (id) => financeCtrl.deleteSale(id),
+  openFinanceExpenseModal: (t, id) => financeCtrl.openExpenseModal(t, id),
+  pickFinanceExpensePreset: (t, idx) => financeCtrl.pickExpensePreset(t, idx),
+  submitFinanceExpense: (e) => financeCtrl.submitExpense(e),
+  toggleFinanceExpenseNota: (id) => financeCtrl.toggleExpenseNota(id),
+  deleteFinanceExpense: (id) => financeCtrl.deleteExpense(id),
+  openTelegramImportModal: () => financeCtrl.openTelegramImportModal(),
+  handleTelegramFileSelect: (e) => financeCtrl.handleTelegramFileSelect(e),
+  previewTelegramImport: () => financeCtrl.previewTelegramImport(),
+  editTgPreviewRow: (i, f, v) => financeCtrl.editTgPreviewRow(i, f, v),
+  commitTelegramImport: () => financeCtrl.commitTelegramImport(),
+  openTelegramCopyModal: () => financeCtrl.openTelegramCopyModal(),
+  renderTelegramCopyPreview: () => financeCtrl.renderTelegramCopyPreview(),
+  copyTelegramReport: () => financeCtrl.copyTelegramReport(),
+  openFinanceCatalogModal: () => financeCtrl.openCatalogModal(),
+  setFinanceCatalogSearch: (v) => financeCtrl.setCatalogSearch(v),
+  setFinanceCatalogFilter: (f) => financeCtrl.setCatalogFilter(f),
+  openCatalogEditForm: (id) => financeCtrl.openCatalogEditForm(id),
+  saveFinanceCatalogItem: (e) => financeCtrl.saveCatalogItem(e),
+  exportFinanceCsv: (s) => financeCtrl.exportCsv(s),
+  printFinancePdf: (s) => financeCtrl.printPdf(s),
+  // Daily KPI Trello Board API (Opsi A Mandiri + WA Koordinasi + Foto Bukti)
+  openMyKpiChecklist,
+  selectKpiChecklistMember: (id) => kpiCtrl.selectMember(id),
+  setKpiChecklistDate: (d) => kpiCtrl.setDate(d),
+  shiftKpiChecklistDate: (delta) => kpiCtrl.shiftDate(delta),
+  toggleTrelloCardExpand: (cid) => kpiCtrl.toggleCardExpand(cid),
+  toggleKpiTask: (tid) => kpiCtrl.toggleTask(tid),
+  stepKpiTask: (tid, delta) => kpiCtrl.stepTask(tid, delta),
+  setKpiTaskValue: (tid, v) => kpiCtrl.setTaskValue(tid, v),
+  fillTrelloCardToday: (mid, cid, full) => kpiCtrl.fillCardToday(mid, cid, full),
+  saveKpiChecklistToCloud: () => kpiCtrl.saveChecklistToCloud(),
+  openKpiWaImportModal: () => kpiCtrl.openWaImportModal(),
+  handleKpiWaFileSelect: (e) => kpiCtrl.handleWaFileSelect(e),
+  previewKpiWaImport: () => kpiCtrl.previewWaImport(),
+  commitKpiWaImport: () => kpiCtrl.commitWaImportToCloud(),
+  openKpiPhotoModal: (mid, tid, title) => kpiCtrl.openPhotoModal(mid, tid, title),
+  handleKpiPhotoFileSelect: (e) => kpiCtrl.handlePhotoFileSelect(e),
+  submitKpiPhotoEvidence: (e) => kpiCtrl.submitPhotoEvidence(e),
+  previewKpiEvidencePhoto: (evId) => kpiCtrl.previewEvidencePhoto(evId),
+  openKpiMemberLinkModal: () => kpiCtrl.openMemberLinkModal(),
+  saveKpiMemberLinks: (e) => kpiCtrl.saveMemberLinksToCloud(e)
+};
+
+// Bootstrap Auth Listener
+getRedirectResult(auth).catch(err => console.warn("Redirect result:", err));
+onAuthStateChanged(auth, (user) => {
+  if (user) {
+    handleSignedInUser(user);
+  } else {
+    cleanupListeners();
+    state.user = null;
+    state.profile = null;
+    showAuthScreen("login");
+  }
+});

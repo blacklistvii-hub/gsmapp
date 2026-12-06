@@ -1,0 +1,1148 @@
+// ===============================================================
+// GSM Care — Finance GSM UI Controller & Cloud Firestore Sync
+// ===============================================================
+
+import {
+  TELEGRAM_POSITIONS,
+  DEFAULT_DAILY_TARGET,
+  BHP_EXPENSE_PRESETS,
+  OPR_EXPENSE_PRESETS
+} from "./finance-catalog.js?v=12";
+import {
+  formatRpFinance,
+  formatDateLongId,
+  formatDateShortTable,
+  mergeCatalogWithOverrides,
+  computeMonthlyFinanceSummary,
+  buildTelegramDailyReport,
+  parseTelegramFinanceText,
+  buildFinanceCsv
+} from "./finance.js?v=12";
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function slugId(prefix) {
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
+function formatMonthLabel(monthId) {
+  if (!monthId || monthId.length !== 7) return monthId || "-";
+  const months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  const [y, m] = monthId.split("-").map(Number);
+  return `${months[m - 1] || m} ${y}`;
+}
+
+export function createFinanceController(deps) {
+  const {
+    db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
+    getState, isAdmin, canWriteClinical, showToast, closeModal
+  } = deps;
+
+  const fin = {
+    catalogDocs: [],   // Raw overrides from /financeCatalog
+    catalog: mergeCatalogWithOverrides([]),
+    sales: [],         // Live from /financeSales
+    expenses: [],      // Live from /financeExpenses
+    selectedMonth: getState().todayIso.slice(0, 7),
+    subTab: "sales",   // 'sales' | 'jasa_bhp' | 'operasional'
+    filterDate: "",
+    searchQuery: "",
+    telegramPreviewRows: [],
+    telegramReportsMeta: [],
+    catalogFilter: "all",
+    catalogSearch: "",
+    editingSaleId: null,
+    editingExpenseId: null,
+    editingCatalogId: null,
+    omzetManuallyEdited: false,
+    unsubCatalog: null,
+    unsubSales: null,
+    unsubExpenses: null
+  };
+
+  function isFinanceViewer() {
+    const role = getState().profile?.role;
+    return role === "admin" || role === "pimpinan";
+  }
+
+  function getDefaultDateForSelectedMonth() {
+    const today = getState().todayIso;
+    if (!fin.selectedMonth || fin.selectedMonth === today.slice(0, 7)) return today;
+    const [y, m] = fin.selectedMonth.split("-").map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    return `${fin.selectedMonth}-${String(lastDay).padStart(2, "0")}`;
+  }
+
+  function cleanup() {
+    [fin.unsubCatalog, fin.unsubSales, fin.unsubExpenses].forEach(fn => {
+      if (typeof fn === "function") fn();
+    });
+    fin.unsubCatalog = fin.unsubSales = fin.unsubExpenses = null;
+  }
+
+  function startListeners() {
+    cleanup();
+
+    // 1. Master Legenda Catalog Overrides (all authorized users can read)
+    fin.unsubCatalog = onSnapshot(
+      collection(db, "financeCatalog"),
+      (snap) => {
+        fin.catalogDocs = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+        fin.catalog = mergeCatalogWithOverrides(fin.catalogDocs);
+        if (getState().currentTab === "finance") render();
+        const catModal = document.getElementById("modalFinanceCatalog");
+        if (catModal && !catModal.classList.contains("hidden")) renderCatalogModalList();
+      },
+      (err) => console.error("Finance catalog listener error:", err)
+    );
+
+    // 2. Sales / Pemasukan Harian (all authorized users can read; UI hides modal/profit for petugas)
+    fin.unsubSales = onSnapshot(
+      collection(db, "financeSales"),
+      (snap) => {
+        fin.sales = snap.docs
+          .map(d => ({ ...d.data(), id: d.id }))
+          .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.id || "").localeCompare(a.id || ""));
+        if (getState().currentTab === "finance") render();
+      },
+      (err) => console.error("Finance sales listener error:", err)
+    );
+
+    // 3. Expenses (Admin & Pimpinan ONLY — Firestore rules enforce this!)
+    if (isFinanceViewer()) {
+      fin.unsubExpenses = onSnapshot(
+        collection(db, "financeExpenses"),
+        (snap) => {
+          fin.expenses = snap.docs
+            .map(d => ({ ...d.data(), id: d.id }))
+            .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.id || "").localeCompare(a.id || ""));
+          if (getState().currentTab === "finance") render();
+        },
+        (err) => console.error("Finance expenses listener error:", err)
+      );
+    } else {
+      fin.expenses = [];
+    }
+  }
+
+  function getAvailableMonths() {
+    const set = new Set([getState().todayIso.slice(0, 7), "2026-12", "2026-11", "2026-10"]);
+    fin.sales.forEach(s => { if (s.monthId) set.add(s.monthId); else if (s.date) set.add(s.date.slice(0, 7)); });
+    fin.expenses.forEach(e => { if (e.monthId) set.add(e.monthId); else if (e.date) set.add(e.date.slice(0, 7)); });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }
+
+  function selectMonth(monthId) {
+    fin.selectedMonth = monthId;
+    fin.filterDate = "";
+    render();
+  }
+
+  function setSubTab(tab) {
+    if (!isFinanceViewer() && tab !== "sales") return;
+    fin.subTab = tab;
+    render();
+  }
+
+  function setFilterDate(val) {
+    fin.filterDate = val || "";
+    render();
+  }
+
+  function setSearchQuery(val) {
+    fin.searchQuery = (val || "").trim();
+    render();
+  }
+
+  // ==================== MAIN FINANCE VIEW RENDER ====================
+  function render() {
+    const view = document.getElementById("view-finance");
+    if (!view) return;
+
+    const viewer = isFinanceViewer();
+    const admin = isAdmin();
+    const writer = canWriteClinical();
+
+    // Update Month Picker
+    const monthSel = document.getElementById("finMonthSelect");
+    const months = getAvailableMonths();
+    if (!months.includes(fin.selectedMonth)) fin.selectedMonth = months[0];
+    if (monthSel) {
+      monthSel.innerHTML = months.map(m =>
+        `<option value="${m}" ${m === fin.selectedMonth ? "selected" : ""}>${formatMonthLabel(m)}</option>`
+      ).join("");
+    }
+
+    // Update Print Header
+    const printTitle = document.getElementById("printFinanceTitle");
+    const printMeta = document.getElementById("printFinanceMeta");
+    if (printTitle) printTitle.textContent = `LAPORAN KEUANGAN GRIYA SEHAT MARYAM — ${formatMonthLabel(fin.selectedMonth).toUpperCase()}`;
+    if (printMeta) printMeta.textContent = `Dicetak dari GSM Care Cloud • ${formatDateLongId(getState().todayIso)} • Oleh ${getState().profile?.name || "-"}`;
+
+    // Role visibility for action buttons
+    const show = (id, cond) => { const el = document.getElementById(id); if (el) el.classList.toggle("hidden", !cond); };
+    show("btnFinAddSale", writer);
+    show("btnFinPasteTg", writer);
+    show("btnFinCopyTg", writer);
+    show("btnFinCatalog", admin);
+    show("btnFinPrintDash", viewer);
+    show("btnFinCsvDash", viewer);
+    show("btnFinPrint", viewer);
+    show("btnFinCsv", viewer);
+    show("finSalesExportBtns", viewer);
+    show("finJasaExportBtns", viewer);
+    show("finOprExportBtns", viewer);
+    show("finExecutiveSection", viewer);
+    show("finPetugasNotice", !viewer);
+    show("finTabJasaBtn", viewer);
+    show("finTabOprBtn", viewer);
+
+    const monthSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === fin.selectedMonth);
+    const monthExpenses = fin.expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === fin.selectedMonth);
+    const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
+
+    // Render Executive Summary & Bagi Hasil 1/3 (Admin & Pimpinan only)
+    if (viewer) {
+      renderExecutiveSummary(summary);
+    }
+
+    // Sub-tab active state
+    document.querySelectorAll(".fin-subtab-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.fintab === fin.subTab);
+    });
+    document.getElementById("finPanelSales")?.classList.toggle("hidden", fin.subTab !== "sales");
+    document.getElementById("finPanelJasa")?.classList.toggle("hidden", !viewer || fin.subTab !== "jasa_bhp");
+    document.getElementById("finPanelOpr")?.classList.toggle("hidden", !viewer || fin.subTab !== "operasional");
+
+    renderSalesPanel(monthSales, summary, viewer, admin);
+    if (viewer) {
+      renderJasaPanel(summary, admin);
+      renderOprPanel(summary, admin);
+    }
+  }
+
+  function renderExecutiveSummary(s) {
+    const kpiEl = document.getElementById("finSummaryCards");
+    if (kpiEl) {
+      kpiEl.innerHTML = `
+        <div class="fin-stat-card fin-stat-omzet">
+          <div class="fin-stat-label">Total Omzet</div>
+          <div class="fin-stat-val mono">${formatRpFinance(s.totalOmzet)}</div>
+          <div class="fin-stat-sub">${s.salesCount} transaksi • ${s.totalQtyJasa} jasa, ${s.totalQtyProduk} produk</div>
+        </div>
+        <div class="fin-stat-card fin-stat-jasa">
+          <div class="fin-stat-label">Total Modal Jasa</div>
+          <div class="fin-stat-val mono">${formatRpFinance(s.totalModalJasa)}</div>
+          <div class="fin-stat-sub">Terpakai BHP: ${formatRpFinance(s.pengeluaranJasa)} • Sisa: <strong>${formatRpFinance(s.sisaModalJasa)}</strong></div>
+        </div>
+        <div class="fin-stat-card fin-stat-produk">
+          <div class="fin-stat-label">Total Modal Produk</div>
+          <div class="fin-stat-val mono">${formatRpFinance(s.totalModalProduk)}</div>
+          <div class="fin-stat-sub">Termasuk strip/paket GCU</div>
+        </div>
+      `;
+    }
+
+    const splitEl = document.getElementById("finProfitSplitCard");
+    if (splitEl) {
+      const netColor = s.profitBersih >= 0 ? "#ECFDF5" : "#FEF2F2";
+      splitEl.innerHTML = `
+        <div class="fin-split-head">
+          <div>
+            <div class="fin-split-eyebrow">PROFIT BERSIH &amp; PEMBAGIAN 3 PIHAK (${formatMonthLabel(fin.selectedMonth).toUpperCase()})</div>
+            <div class="fin-split-net mono">${formatRpFinance(s.profitBersih)}</div>
+            <div class="fin-split-formula">
+              Profit Kotor (${formatRpFinance(s.profitKotor)}) − Pengeluaran Operasional (${formatRpFinance(s.pengeluaranOperasional)})
+            </div>
+          </div>
+          <div class="fin-split-pill" style="background:${netColor};color:${s.profitBersih >= 0 ? "#065F46" : "#991B1B"};">
+            ${s.profitBersih >= 0 ? "✅ Siap Bagi 3" : "⚠️ Defisit Operasional"}
+          </div>
+        </div>
+        <div class="fin-split-grid">
+          <div class="fin-split-box">
+            <div class="fin-split-role">🏥 1/3 Pengelola</div>
+            <div class="fin-split-amt mono">${formatRpFinance(s.bagiPengelola)}</div>
+          </div>
+          <div class="fin-split-box">
+            <div class="fin-split-role">🏪 1/3 Koperasi</div>
+            <div class="fin-split-amt mono">${formatRpFinance(s.bagiKoperasi)}</div>
+          </div>
+          <div class="fin-split-box">
+            <div class="fin-split-role">🕌 1/3 Pondok</div>
+            <div class="fin-split-amt mono">${formatRpFinance(s.bagiPondok)}</div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  function renderSalesPanel(monthSales, summary, viewer, admin) {
+    // 8-Pos Telegram Summary Strip
+    const posStrip = document.getElementById("finPosBreakdown");
+    if (posStrip) {
+      const nonZero = summary.byPos.filter(p => p.omzet > 0);
+      if (nonZero.length === 0) {
+        posStrip.innerHTML = `<div class="muted-sm">Belum ada transaksi di bulan ${formatMonthLabel(fin.selectedMonth)}. Klik <strong>+ Input Harian</strong> atau <strong>📥 Paste Telegram</strong> untuk mulai mencatat.</div>`;
+      } else {
+        posStrip.innerHTML = nonZero.map(p => `
+          <div class="fin-pos-chip">
+            <span class="fin-pos-name">${p.pos}. ${esc(p.label)}</span>
+            <span class="fin-pos-val mono">${formatRpFinance(p.omzet)}</span>
+          </div>
+        `).join("");
+      }
+    }
+
+    // Filter rows
+    let rows = [...monthSales];
+    if (fin.filterDate) {
+      rows = rows.filter(r => r.date === fin.filterDate);
+    }
+    if (fin.searchQuery) {
+      const q = fin.searchQuery.toLowerCase();
+      rows = rows.filter(r =>
+        (r.itemName || "").toLowerCase().includes(q) ||
+        (r.category || "").toLowerCase().includes(q) ||
+        (r.note || "").toLowerCase().includes(q) ||
+        (r.date || "").includes(q)
+      );
+    }
+
+    // Sort ascending by date for formal spreadsheet clarity (latest first on mobile? User's sheet is chronological!)
+    rows.sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.id || "").localeCompare(b.id || ""));
+
+    const countBadge = document.getElementById("finSalesCountBadge");
+    if (countBadge) {
+      const fOmzet = rows.reduce((acc, r) => acc + (Number(r.omzet) || 0), 0);
+      countBadge.textContent = `${rows.length} baris • ${formatRpFinance(fOmzet)}`;
+    }
+
+    const wrap = document.getElementById("finSalesTableWrap");
+    if (!wrap) return;
+
+    if (rows.length === 0) {
+      wrap.innerHTML = `<div class="empty-state" style="padding:24px;">Belum ada data penjualan yang cocok pada periode ini.</div>`;
+      return;
+    }
+
+    const totOmzet = rows.reduce((a, r) => a + (Number(r.omzet) || 0), 0);
+    const totQty = rows.reduce((a, r) => a + (Number(r.qty) || 0), 0);
+    const totModal = rows.reduce((a, r) => a + (Number(r.totalModal) || 0), 0);
+    const totGross = rows.reduce((a, r) => a + (Number(r.profitKotor) || 0), 0);
+
+    wrap.innerHTML = `
+      <div class="table-scroll">
+        <table class="raker-table fin-table">
+          <thead>
+            <tr>
+              <th>No</th>
+              <th>Tanggal</th>
+              <th>Kategori</th>
+              <th>Produk / Jasa</th>
+              <th class="num-col">Omzet</th>
+              <th class="num-col">Jml</th>
+              ${viewer ? `<th class="num-col">Modal</th><th class="num-col">Total Modal</th><th class="num-col">Profit Kotor</th>` : ""}
+              ${admin ? `<th class="no-print" style="text-align:center;">Aksi</th>` : ""}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map((r, i) => `
+              <tr>
+                <td class="mono">${i + 1}</td>
+                <td style="white-space:nowrap;">${formatDateShortTable(r.date)}</td>
+                <td><span class="fin-cat-pill ${r.category === "Jasa" ? "cat-jasa" : "cat-produk"}">${esc(r.category)}</span></td>
+                <td>
+                  <strong>${esc(r.itemName)}</strong>
+                  ${r.note ? `<div class="muted-sm">${esc(r.note)}</div>` : ""}
+                </td>
+                <td class="num-col mono">${formatRpFinance(r.omzet)}</td>
+                <td class="num-col mono">${r.qty}</td>
+                ${viewer ? `
+                  <td class="num-col mono fin-modal-col">${formatRpFinance(r.modalUnit)}</td>
+                  <td class="num-col mono fin-modal-col">${formatRpFinance(r.totalModal)}</td>
+                  <td class="num-col mono fin-profit-col" style="color:${(r.profitKotor || 0) < 0 ? "#DC2626" : "#065F46"};font-weight:700;">${formatRpFinance(r.profitKotor)}</td>
+                ` : ""}
+                ${admin ? `
+                  <td class="no-print" style="white-space:nowrap;text-align:center;">
+                    <button class="btn-icon-sm" title="Edit" onclick="app.openFinanceSaleModal('${esc(r.id)}')">✏️</button>
+                    <button class="btn-icon-sm" title="Hapus" onclick="app.deleteFinanceSale('${esc(r.id)}')">🗑️</button>
+                  </td>
+                ` : ""}
+              </tr>
+            `).join("")}
+            <tr class="fin-total-row">
+              <td colspan="4"><strong>TOTAL (${rows.length} transaksi)</strong></td>
+              <td class="num-col mono"><strong>${formatRpFinance(totOmzet)}</strong></td>
+              <td class="num-col mono"><strong>${totQty}</strong></td>
+              ${viewer ? `
+                <td></td>
+                <td class="num-col mono"><strong>${formatRpFinance(totModal)}</strong></td>
+                <td class="num-col mono"><strong>${formatRpFinance(totGross)}</strong></td>
+              ` : ""}
+              ${admin ? `<td class="no-print"></td>` : ""}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderJasaPanel(summary, admin) {
+    const sumEl = document.getElementById("finJasaSummaryBox");
+    if (sumEl) {
+      sumEl.innerHTML = `
+        <div class="fin-ledger-row"><span>Modal Jasa (dari Penjualan Terapi)</span><strong class="mono">${formatRpFinance(summary.totalModalJasa)}</strong></div>
+        <div class="fin-ledger-row"><span>Pengeluaran Modal Jasa &amp; BHP (${summary.jasaExpenses.length} item)</span><strong class="mono" style="color:#DC2626;">− ${formatRpFinance(summary.pengeluaranJasa)}</strong></div>
+        <div class="fin-ledger-row fin-ledger-total jasa-tint">
+          <span>Sisa Saldo Modal Jasa</span>
+          <strong class="mono">${formatRpFinance(summary.sisaModalJasa)}</strong>
+        </div>
+      `;
+    }
+
+    const addBtn = document.getElementById("btnAddExpJasa");
+    if (addBtn) addBtn.classList.toggle("hidden", !admin);
+
+    renderExpenseTable("finJasaTableWrap", summary.jasaExpenses, summary.pengeluaranJasa, admin, "jasa_bhp");
+  }
+
+  function renderOprPanel(summary, admin) {
+    const sumEl = document.getElementById("finOprSummaryBox");
+    if (sumEl) {
+      sumEl.innerHTML = `
+        <div class="fin-ledger-row"><span>Profit Kotor Penjualan</span><strong class="mono">${formatRpFinance(summary.profitKotor)}</strong></div>
+        <div class="fin-ledger-row"><span>Pengeluaran Operasional (${summary.oprExpenses.length} item)</span><strong class="mono" style="color:#DC2626;">− ${formatRpFinance(summary.pengeluaranOperasional)}</strong></div>
+        <div class="fin-ledger-row fin-ledger-total opr-tint">
+          <span>Profit Bersih (→ Bagi 3 = ${formatRpFinance(summary.bagiPengelola)} / pihak)</span>
+          <strong class="mono">${formatRpFinance(summary.profitBersih)}</strong>
+        </div>
+      `;
+    }
+
+    const addBtn = document.getElementById("btnAddExpOpr");
+    if (addBtn) addBtn.classList.toggle("hidden", !admin);
+
+    renderExpenseTable("finOprTableWrap", summary.oprExpenses, summary.pengeluaranOperasional, admin, "operasional");
+  }
+
+  function renderExpenseTable(containerId, items, totalAmount, admin, type) {
+    const wrap = document.getElementById(containerId);
+    if (!wrap) return;
+    if (items.length === 0) {
+      wrap.innerHTML = `<div class="empty-state" style="padding:20px;">Belum ada pengeluaran ${type === "jasa_bhp" ? "Modal Jasa & BHP" : "Operasional"} di bulan ini.</div>`;
+      return;
+    }
+
+    wrap.innerHTML = `
+      <div class="table-scroll">
+        <table class="raker-table fin-table">
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Kategori / Keterangan</th>
+              <th style="text-align:center;">Nota</th>
+              <th class="num-col">Nominal</th>
+              ${admin ? `<th class="no-print" style="text-align:center;">Aksi</th>` : ""}
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map(e => `
+              <tr>
+                <td style="white-space:nowrap;">${formatDateShortTable(e.date)}</td>
+                <td>
+                  <strong>${esc(e.description)}</strong>
+                  ${e.note ? `<div class="muted-sm">${esc(e.note)}</div>` : ""}
+                </td>
+                <td style="text-align:center;">
+                  ${admin
+                    ? `<button class="nota-toggle-btn ${e.hasNota ? "checked" : ""}" onclick="app.toggleFinanceExpenseNota('${esc(e.id)}')" title="Klik untuk ubah status Nota">${e.hasNota ? "☑️ Ada" : "⬜ Belum"}</button>`
+                    : `<span>${e.hasNota ? "☑️" : "⬜"}</span>`}
+                </td>
+                <td class="num-col mono">${formatRpFinance(e.amount)}</td>
+                ${admin ? `
+                  <td class="no-print" style="white-space:nowrap;text-align:center;">
+                    <button class="btn-icon-sm" title="Edit" onclick="app.openFinanceExpenseModal('${type}', '${esc(e.id)}')">✏️</button>
+                    <button class="btn-icon-sm" title="Hapus" onclick="app.deleteFinanceExpense('${esc(e.id)}')">🗑️</button>
+                  </td>
+                ` : ""}
+              </tr>
+            `).join("")}
+            <tr class="fin-total-row">
+              <td colspan="3"><strong>TOTAL (${items.filter(x => x.hasNota).length}/${items.length} nota lengkap)</strong></td>
+              <td class="num-col mono"><strong>${formatRpFinance(totalAmount)}</strong></td>
+              ${admin ? `<td class="no-print"></td>` : ""}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // ==================== MODAL 1: INPUT / EDIT PENJUALAN HARIAN ====================
+  function populateSaleItemDatalist() {
+    const dl = document.getElementById("finItemDatalist");
+    if (!dl) return;
+    dl.innerHTML = fin.catalog
+      .filter(c => c.active !== false)
+      .map(c => `<option value="${esc(c.name)}">${esc(c.name)}${c.modal > 0 ? ` (Modal Rp${c.modal.toLocaleString("id-ID")})` : ""}</option>`)
+      .join("");
+  }
+
+  function openSaleModal(editId = null) {
+    if (!canWriteClinical()) return;
+    if (editId && !isAdmin()) {
+      showToast("⚠️ Hanya Admin yang dapat mengedit transaksi tersimpan");
+      return;
+    }
+    populateSaleItemDatalist();
+    fin.editingSaleId = editId || null;
+    fin.omzetManuallyEdited = Boolean(editId);
+
+    const existing = editId ? fin.sales.find(s => s.id === editId) : null;
+    document.getElementById("fsModalTitle").textContent = existing ? "✏️ Edit Transaksi Penjualan" : "➕ Daily Input Finance GSM";
+    document.getElementById("fsDate").value = existing ? existing.date : getDefaultDateForSelectedMonth();
+    document.getElementById("fsItemName").value = existing ? existing.itemName : "";
+    document.getElementById("fsCategory").value = existing ? existing.category : "Produk";
+    document.getElementById("fsModalBucket").value = existing ? existing.modalBucket : "produk";
+    document.getElementById("fsTelegramPos").value = existing ? String(existing.telegramPos || 3) : "3";
+    document.getElementById("fsQty").value = existing ? String(existing.qty) : "1";
+    document.getElementById("fsOmzet").value = existing ? String(existing.omzet) : "";
+    document.getElementById("fsModalUnit").value = existing ? String(existing.modalUnit) : "0";
+    document.getElementById("fsNote").value = existing ? (existing.note || "") : "";
+
+    // Hide modal/profit fields for non-admin petugas (they still auto-fill from Legenda in background!)
+    const adminFields = document.getElementById("fsAdminFields");
+    if (adminFields) adminFields.classList.toggle("hidden", !isAdmin());
+
+    updateSaleLivePreview();
+    document.getElementById("modalFinanceSale").classList.remove("hidden");
+  }
+
+  function onSaleItemPicked() {
+    const val = (document.getElementById("fsItemName").value || "").trim();
+    const matched = fin.catalog.find(c => c.name.toLowerCase() === val.toLowerCase());
+    if (matched) {
+      document.getElementById("fsCategory").value = matched.category;
+      document.getElementById("fsModalBucket").value = matched.modalBucket;
+      document.getElementById("fsTelegramPos").value = String(matched.telegramPos || 3);
+      document.getElementById("fsModalUnit").value = String(matched.modal || 0);
+      const qty = Math.max(1, Number(document.getElementById("fsQty").value) || 1);
+      if (!fin.omzetManuallyEdited && matched.sellPrice > 0) {
+        document.getElementById("fsOmzet").value = String(matched.sellPrice * qty);
+      }
+    }
+    updateSaleLivePreview();
+  }
+
+  function onSaleQtyChanged() {
+    const val = (document.getElementById("fsItemName").value || "").trim();
+    const matched = fin.catalog.find(c => c.name.toLowerCase() === val.toLowerCase());
+    const qty = Math.max(1, Number(document.getElementById("fsQty").value) || 1);
+    if (matched && matched.sellPrice > 0 && !fin.omzetManuallyEdited) {
+      document.getElementById("fsOmzet").value = String(matched.sellPrice * qty);
+    }
+    updateSaleLivePreview();
+  }
+
+  function onSaleOmzetTyped() {
+    fin.omzetManuallyEdited = true;
+    updateSaleLivePreview();
+  }
+
+  function updateSaleLivePreview() {
+    const box = document.getElementById("fsLiveCalc");
+    if (!box) return;
+    if (!isAdmin()) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    const qty = Number(document.getElementById("fsQty").value) || 0;
+    const omzet = Number(document.getElementById("fsOmzet").value) || 0;
+    const modalUnit = Number(document.getElementById("fsModalUnit").value) || 0;
+    const totalModal = qty * modalUnit;
+    const profit = omzet - totalModal;
+    const bucket = document.getElementById("fsModalBucket").value === "jasa" ? "Modal Jasa" : "Modal Produk";
+    box.innerHTML = `
+      <div><span>Total Modal (${bucket}):</span> <strong class="mono">${formatRpFinance(totalModal)}</strong></div>
+      <div><span>Profit Kotor:</span> <strong class="mono" style="color:${profit < 0 ? "#DC2626" : "#059669"};">${formatRpFinance(profit)}</strong></div>
+    `;
+  }
+
+  async function submitSale(e) {
+    e.preventDefault();
+    if (!canWriteClinical()) return;
+    const btn = document.getElementById("btnSaveFinanceSale");
+    btn.disabled = true;
+
+    try {
+      const date = document.getElementById("fsDate").value;
+      const itemName = document.getElementById("fsItemName").value.trim().slice(0, 140);
+      const category = document.getElementById("fsCategory").value;
+      const modalBucket = document.getElementById("fsModalBucket").value;
+      const telegramPos = parseInt(document.getElementById("fsTelegramPos").value, 10) || 3;
+      const qty = Number(document.getElementById("fsQty").value) || 1;
+      const omzet = Number(document.getElementById("fsOmzet").value) || 0;
+      const modalUnit = Number(document.getElementById("fsModalUnit").value) || 0;
+      const note = document.getElementById("fsNote").value.trim().slice(0, 300);
+
+      if (!date || date.length !== 10 || !itemName || qty <= 0) {
+        showToast("⚠️ Lengkapi tanggal, nama item, dan jumlah!");
+        btn.disabled = false;
+        return;
+      }
+
+      const existing = fin.editingSaleId ? fin.sales.find(s => s.id === fin.editingSaleId) : null;
+      const saleId = existing ? existing.id : slugId("sal");
+      const totalModal = Math.round(qty * modalUnit);
+      const profitKotor = Math.round(omzet - totalModal);
+      const userEmail = getState().profile.email;
+
+      const payload = {
+        id: saleId,
+        date,
+        monthId: date.slice(0, 7),
+        category,
+        modalBucket,
+        telegramPos,
+        itemName,
+        qty,
+        omzet,
+        modalUnit,
+        totalModal,
+        profitKotor,
+        note,
+        source: existing?.source || "manual",
+        createdBy: existing?.createdBy || userEmail,
+        updatedAt: new Date().toISOString(),
+        updatedBy: userEmail
+      };
+
+      await setDoc(doc(db, "financeSales", saleId), payload);
+      fin.selectedMonth = payload.monthId;
+      closeModal("modalFinanceSale");
+      showToast(existing ? "✅ Transaksi berhasil diperbarui!" : "✅ Pemasukan harian tersimpan ke Cloud!");
+    } catch (err) {
+      console.error("Save sale error:", err);
+      showToast("❌ Gagal menyimpan: " + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteSale(saleId) {
+    if (!isAdmin()) return;
+    if (!confirm("Hapus baris transaksi penjualan ini dari Cloud?")) return;
+    try {
+      await deleteDoc(doc(db, "financeSales", saleId));
+      showToast("🗑️ Transaksi dihapus");
+    } catch (err) {
+      showToast("❌ Gagal menghapus: " + err.message);
+    }
+  }
+
+  // ==================== MODAL 2: INPUT / EDIT PENGELUARAN (JASA BHP / OPERASIONAL) ====================
+  function openExpenseModal(type, editId = null) {
+    if (!isAdmin()) return;
+    fin.editingExpenseId = editId || null;
+    const existing = editId ? fin.expenses.find(e => e.id === editId) : null;
+    const actualType = existing ? existing.type : type;
+
+    document.getElementById("feType").value = actualType;
+    document.getElementById("feModalTitle").textContent =
+      (existing ? "✏️ Edit " : "➕ Catat ") +
+      (actualType === "jasa_bhp" ? "Pengeluaran Modal Jasa & BHP" : "Pengeluaran Operasional");
+    document.getElementById("feDate").value = existing ? existing.date : getDefaultDateForSelectedMonth();
+    document.getElementById("feDesc").value = existing ? existing.description : "";
+    document.getElementById("feAmount").value = existing ? String(existing.amount) : "";
+    document.getElementById("feHasNota").checked = existing ? Boolean(existing.hasNota) : true;
+    document.getElementById("feNote").value = existing ? (existing.note || "") : "";
+
+    // Render quick preset chips
+    const presets = actualType === "jasa_bhp" ? BHP_EXPENSE_PRESETS : OPR_EXPENSE_PRESETS;
+    const chipWrap = document.getElementById("fePresetChips");
+    if (chipWrap) {
+      chipWrap.innerHTML = presets.slice(0, 12).map((p, idx) =>
+        `<button type="button" class="chip" onclick="app.pickFinanceExpensePreset('${actualType}', ${idx})">${esc(p.label)}</button>`
+      ).join("");
+    }
+
+    document.getElementById("modalFinanceExpense").classList.remove("hidden");
+  }
+
+  function pickExpensePreset(type, idx) {
+    const presets = type === "jasa_bhp" ? BHP_EXPENSE_PRESETS : OPR_EXPENSE_PRESETS;
+    const p = presets[idx];
+    if (!p) return;
+    document.getElementById("feDesc").value = p.label;
+    if (p.defaultAmount > 0 && !document.getElementById("feAmount").value) {
+      document.getElementById("feAmount").value = String(p.defaultAmount);
+    }
+  }
+
+  async function submitExpense(e) {
+    e.preventDefault();
+    if (!isAdmin()) return;
+    const btn = document.getElementById("btnSaveFinanceExpense");
+    btn.disabled = true;
+
+    try {
+      const type = document.getElementById("feType").value;
+      const date = document.getElementById("feDate").value;
+      const description = document.getElementById("feDesc").value.trim().slice(0, 200);
+      const amount = Number(document.getElementById("feAmount").value) || 0;
+      const hasNota = Boolean(document.getElementById("feHasNota").checked);
+      const note = document.getElementById("feNote").value.trim().slice(0, 300);
+
+      if (!date || date.length !== 10 || !description || amount < 0) {
+        showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal!");
+        btn.disabled = false;
+        return;
+      }
+
+      const existing = fin.editingExpenseId ? fin.expenses.find(x => x.id === fin.editingExpenseId) : null;
+      const expId = existing ? existing.id : slugId("exp");
+      const userEmail = getState().profile.email;
+
+      const payload = {
+        id: expId,
+        date,
+        monthId: date.slice(0, 7),
+        type,
+        description,
+        hasNota,
+        amount,
+        note,
+        createdBy: existing?.createdBy || userEmail,
+        updatedAt: new Date().toISOString(),
+        updatedBy: userEmail
+      };
+
+      await setDoc(doc(db, "financeExpenses", expId), payload);
+      fin.selectedMonth = payload.monthId;
+      closeModal("modalFinanceExpense");
+      showToast("✅ Pengeluaran tersimpan ke Cloud!");
+    } catch (err) {
+      console.error("Save expense error:", err);
+      showToast("❌ Gagal menyimpan pengeluaran: " + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function toggleExpenseNota(expId) {
+    if (!isAdmin()) return;
+    const existing = fin.expenses.find(x => x.id === expId);
+    if (!existing) return;
+    try {
+      const userEmail = getState().profile.email;
+      await setDoc(doc(db, "financeExpenses", expId), {
+        id: existing.id,
+        date: existing.date,
+        monthId: existing.monthId || existing.date.slice(0, 7),
+        type: existing.type,
+        description: existing.description,
+        hasNota: !existing.hasNota,
+        amount: Number(existing.amount) || 0,
+        note: existing.note || "",
+        createdBy: existing.createdBy || userEmail,
+        updatedAt: new Date().toISOString(),
+        updatedBy: userEmail
+      });
+      showToast(!existing.hasNota ? "☑️ Nota ditandai ADA" : "⬜ Nota ditandai BELUM ADA");
+    } catch (err) {
+      showToast("❌ Gagal ubah status nota: " + err.message);
+    }
+  }
+
+  async function deleteExpense(expId) {
+    if (!isAdmin()) return;
+    if (!confirm("Hapus catatan pengeluaran ini dari Cloud?")) return;
+    try {
+      await deleteDoc(doc(db, "financeExpenses", expId));
+      showToast("🗑️ Pengeluaran dihapus");
+    } catch (err) {
+      showToast("❌ Gagal menghapus: " + err.message);
+    }
+  }
+
+  // ==================== MODAL 3: PASTE / UPLOAD TELEGRAM IMPORT ====================
+  function openTelegramImportModal() {
+    if (!canWriteClinical()) return;
+    document.getElementById("tgRawText").value = "";
+    document.getElementById("tgFileInput").value = "";
+    document.getElementById("tgFallbackDate").value = getDefaultDateForSelectedMonth();
+    fin.telegramPreviewRows = [];
+    fin.telegramReportsMeta = [];
+    renderTelegramImportPreview();
+    document.getElementById("modalTelegramImport").classList.remove("hidden");
+  }
+
+  function handleTelegramFileSelect(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      document.getElementById("tgRawText").value = String(reader.result || "");
+      previewTelegramImport();
+    };
+    reader.readAsText(file);
+  }
+
+  function previewTelegramImport() {
+    const raw = document.getElementById("tgRawText").value || "";
+    const fallbackDate = document.getElementById("tgFallbackDate").value || getState().todayIso;
+    const parsed = parseTelegramFinanceText(raw, fin.catalog, fallbackDate);
+    fin.telegramPreviewRows = parsed.rows;
+    fin.telegramReportsMeta = parsed.reports;
+    renderTelegramImportPreview();
+  }
+
+  function renderTelegramImportPreview() {
+    const box = document.getElementById("tgPreviewBox");
+    const btn = document.getElementById("btnCommitTgImport");
+    if (!box || !btn) return;
+
+    if (fin.telegramPreviewRows.length === 0) {
+      box.className = "wi-preview-box empty";
+      box.innerHTML = "Paste pesan <strong>*Laporan Pemasukan Harian Griya Sehat*</strong> dari Telegram (atau upload <code>result.json</code>) untuk melihat rincian otomatis.";
+      btn.disabled = true;
+      return;
+    }
+
+    const totalOmzet = fin.telegramPreviewRows.reduce((a, r) => a + r.omzet, 0);
+    const totalModal = fin.telegramPreviewRows.reduce((a, r) => a + r.totalModal, 0);
+    const admin = isAdmin();
+
+    box.className = "wi-preview-box";
+    box.innerHTML = `
+      <div style="font-weight:700;margin-bottom:6px;">
+        ✅ Terbaca ${fin.telegramReportsMeta.length} hari laporan (${fin.telegramPreviewRows.length} baris transaksi • Total Omzet ${formatRpFinance(totalOmzet)})
+      </div>
+      <div class="table-scroll" style="max-height:240px;overflow-y:auto;">
+        <table class="raker-table" style="min-width:440px;font-size:11.5px;">
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Item (Legenda)</th>
+              <th>Jml</th>
+              <th>Omzet (Rp)</th>
+              ${admin ? `<th>Modal/unit</th>` : ""}
+            </tr>
+          </thead>
+          <tbody>
+            ${fin.telegramPreviewRows.map((r, idx) => `
+              <tr>
+                <td style="white-space:nowrap;">${formatDateShortTable(r.date)}</td>
+                <td>
+                  <strong>${esc(r.itemName)}</strong>
+                  ${r.matchedCatalog ? `<span class="badge-soft" style="font-size:10px;padding:1px 5px;margin-left:4px;">Legenda</span>` : `<span class="badge-soft" style="font-size:10px;padding:1px 5px;background:#FEF3C7;color:#92400E;">Manual</span>`}
+                </td>
+                <td><input type="number" min="1" value="${r.qty}" style="width:54px;padding:3px 5px;font-size:11.5px;" onchange="app.editTgPreviewRow(${idx}, 'qty', this.value)" /></td>
+                <td><input type="number" min="0" step="1000" value="${r.omzet}" style="width:92px;padding:3px 5px;font-size:11.5px;" onchange="app.editTgPreviewRow(${idx}, 'omzet', this.value)" /></td>
+                ${admin ? `<td><input type="number" min="0" step="500" value="${r.modalUnit}" style="width:82px;padding:3px 5px;font-size:11.5px;" onchange="app.editTgPreviewRow(${idx}, 'modalUnit', this.value)" /></td>` : ""}
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+      ${admin ? `<div class="muted-sm" style="margin-top:6px;">Estimasi Total Modal: <strong>${formatRpFinance(totalModal)}</strong> • Estimasi Profit Kotor: <strong>${formatRpFinance(totalOmzet - totalModal)}</strong></div>` : ""}
+    `;
+    btn.disabled = false;
+  }
+
+  function editTgPreviewRow(idx, field, val) {
+    const r = fin.telegramPreviewRows[idx];
+    if (!r) return;
+    r[field] = Math.max(0, Number(val) || 0);
+    if (field === "qty" && r.qty < 1) r.qty = 1;
+    r.totalModal = Math.round(r.qty * r.modalUnit);
+    r.profitKotor = Math.round(r.omzet - r.totalModal);
+    renderTelegramImportPreview();
+  }
+
+  async function commitTelegramImport() {
+    if (!canWriteClinical() || fin.telegramPreviewRows.length === 0) return;
+    const btn = document.getElementById("btnCommitTgImport");
+    btn.disabled = true;
+    const userEmail = getState().profile.email;
+    const nowIso = new Date().toISOString();
+
+    try {
+      // Commit in batches of 400 (well under Firestore's 500 batch limit)
+      const rows = fin.telegramPreviewRows;
+      for (let i = 0; i < rows.length; i += 400) {
+        const chunk = rows.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const r of chunk) {
+          const saleId = slugId("tg");
+          const totalModal = Math.round(r.qty * r.modalUnit);
+          const profitKotor = Math.round(r.omzet - totalModal);
+          batch.set(doc(db, "financeSales", saleId), {
+            id: saleId,
+            date: r.date,
+            monthId: r.date.slice(0, 7),
+            category: r.category,
+            modalBucket: r.modalBucket,
+            telegramPos: r.telegramPos,
+            itemName: r.itemName.slice(0, 140),
+            qty: r.qty,
+            omzet: r.omzet,
+            modalUnit: r.modalUnit,
+            totalModal,
+            profitKotor,
+            note: (r.note || "").slice(0, 300),
+            source: "telegram",
+            createdBy: userEmail,
+            updatedAt: nowIso,
+            updatedBy: userEmail
+          });
+        }
+        await batch.commit();
+      }
+      fin.selectedMonth = rows[0].date.slice(0, 7);
+      closeModal("modalTelegramImport");
+      showToast(`✅ ${rows.length} baris dari Telegram berhasil disimpan ke Cloud!`);
+    } catch (err) {
+      console.error("Commit Telegram import error:", err);
+      showToast("❌ Gagal mengimpor Telegram: " + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ==================== MODAL 4: GENERATOR SALIN LAPORAN TELEGRAM ====================
+  function openTelegramCopyModal() {
+    document.getElementById("tgCopyDate").value = fin.filterDate || getState().todayIso;
+    document.getElementById("tgCopyTarget").value = String(DEFAULT_DAILY_TARGET);
+    renderTelegramCopyPreview();
+    document.getElementById("modalTelegramCopy").classList.remove("hidden");
+  }
+
+  function renderTelegramCopyPreview() {
+    const iso = document.getElementById("tgCopyDate").value || getState().todayIso;
+    const target = Number(document.getElementById("tgCopyTarget").value) || DEFAULT_DAILY_TARGET;
+    const txt = buildTelegramDailyReport(fin.sales, iso, target);
+    const pre = document.getElementById("tgCopyPreviewText");
+    if (pre) pre.textContent = txt;
+  }
+
+  function copyTelegramReport() {
+    const txt = document.getElementById("tgCopyPreviewText")?.textContent || "";
+    if (!txt) return;
+    navigator.clipboard?.writeText(txt)
+      .then(() => showToast("📋 Laporan Telegram berhasil disalin! Tinggal paste ke grup Telegram."))
+      .catch(() => {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showToast("📋 Laporan Telegram berhasil disalin!");
+      });
+  }
+
+  // ==================== MODAL 5: MASTER HARGA (LEGENDA) ====================
+  function openCatalogModal() {
+    if (!isAdmin()) return;
+    fin.editingCatalogId = null;
+    document.getElementById("fcFormWrap").classList.add("hidden");
+    renderCatalogModalList();
+    document.getElementById("modalFinanceCatalog").classList.remove("hidden");
+  }
+
+  function setCatalogSearch(val) {
+    fin.catalogSearch = (val || "").trim().toLowerCase();
+    renderCatalogModalList();
+  }
+
+  function setCatalogFilter(f) {
+    fin.catalogFilter = f;
+    renderCatalogModalList();
+  }
+
+  function renderCatalogModalList() {
+    const wrap = document.getElementById("fcCatalogList");
+    if (!wrap) return;
+
+    document.querySelectorAll(".fc-filter-chip").forEach(ch => {
+      ch.classList.toggle("active", ch.dataset.fcfilter === fin.catalogFilter);
+    });
+
+    let items = fin.catalog.filter(c => c.active !== false);
+    if (fin.catalogFilter === "priced") items = items.filter(c => c.modal > 0 || c.sellPrice > 0);
+    else if (fin.catalogFilter === "jasa") items = items.filter(c => c.category === "Jasa");
+    else if (fin.catalogFilter === "pondok") items = items.filter(c => c.telegramPos === 3);
+    else if (fin.catalogFilter === "hni") items = items.filter(c => c.telegramPos === 5);
+    else if (fin.catalogFilter === "sr12") items = items.filter(c => c.telegramPos === 4);
+
+    if (fin.catalogSearch) {
+      items = items.filter(c => c.name.toLowerCase().includes(fin.catalogSearch));
+    }
+
+    const meta = document.getElementById("fcCountMeta");
+    if (meta) meta.textContent = `Menampilkan ${items.length} dari ${fin.catalog.length} item Legenda`;
+
+    wrap.innerHTML = items.slice(0, 120).map(c => `
+      <div class="fc-item-row">
+        <div>
+          <div style="font-weight:700;font-size:13px;">${esc(c.name)}</div>
+          <div class="muted-sm">
+            ${esc(c.category)} • Bucket: <strong>${c.modalBucket === "jasa" ? "Modal Jasa" : "Modal Produk"}</strong>
+            • Modal: <strong class="mono">${formatRpFinance(c.modal)}</strong>
+            ${c.sellPrice > 0 ? `• Jual: <strong class="mono">${formatRpFinance(c.sellPrice)}</strong>` : ""}
+          </div>
+        </div>
+        <button type="button" class="btn-sm" onclick="app.openCatalogEditForm('${esc(c.id)}')">✏️ Edit</button>
+      </div>
+    `).join("") || `<div class="empty-state" style="padding:18px;">Tidak ada item yang cocok.</div>`;
+  }
+
+  function openCatalogEditForm(itemId = null) {
+    if (!isAdmin()) return;
+    fin.editingCatalogId = itemId || null;
+    const item = itemId ? fin.catalog.find(c => c.id === itemId) : null;
+    document.getElementById("fcFormTitle").textContent = item ? `Edit Harga: ${item.name}` : "➕ Tambah Item Baru ke Legenda";
+    document.getElementById("fcName").value = item ? item.name : "";
+    document.getElementById("fcCategory").value = item ? item.category : "Produk";
+    document.getElementById("fcModalBucket").value = item ? item.modalBucket : "produk";
+    document.getElementById("fcTelegramPos").value = item ? String(item.telegramPos || 3) : "3";
+    document.getElementById("fcModal").value = item ? String(item.modal || 0) : "0";
+    document.getElementById("fcSellPrice").value = item ? String(item.sellPrice || 0) : "0";
+    document.getElementById("fcFormWrap").classList.remove("hidden");
+    document.getElementById("fcFormWrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function saveCatalogItem(e) {
+    e.preventDefault();
+    if (!isAdmin()) return;
+    const name = document.getElementById("fcName").value.trim().slice(0, 120);
+    if (!name) return;
+
+    const itemId = fin.editingCatalogId || slugId("item");
+    const userEmail = getState().profile.email;
+
+    try {
+      await setDoc(doc(db, "financeCatalog", itemId), {
+        id: itemId,
+        name,
+        category: document.getElementById("fcCategory").value,
+        modalBucket: document.getElementById("fcModalBucket").value,
+        telegramPos: parseInt(document.getElementById("fcTelegramPos").value, 10) || 3,
+        modal: Math.max(0, Number(document.getElementById("fcModal").value) || 0),
+        sellPrice: Math.max(0, Number(document.getElementById("fcSellPrice").value) || 0),
+        unitLabel: "pcs",
+        active: true,
+        updatedAt: new Date().toISOString(),
+        updatedBy: userEmail
+      });
+      document.getElementById("fcFormWrap").classList.add("hidden");
+      showToast(`✅ Master Harga "${name}" disimpan ke Cloud!`);
+    } catch (err) {
+      showToast("❌ Gagal menyimpan Master Harga: " + err.message);
+    }
+  }
+
+  // ==================== EXPORT CSV & PRINT PDF (PER BAGIAN / SEMUA) ====================
+  function exportCsv(scope = "all") {
+    if (!isFinanceViewer()) return;
+    const monthSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === fin.selectedMonth);
+    const monthExpenses = fin.expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === fin.selectedMonth);
+    const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
+    const csv = buildFinanceCsv(fin.selectedMonth, monthSales, monthExpenses, summary, scope);
+
+    const fileMap = {
+      dashboard: `Dashboard-Keuangan-GSM-${fin.selectedMonth}.csv`,
+      sales: `Laporan-Penjualan-GSM-${fin.selectedMonth}.csv`,
+      jasa_bhp: `Laporan-Jasa-BHP-GSM-${fin.selectedMonth}.csv`,
+      operasional: `Laporan-Operasional-Bagi3-GSM-${fin.selectedMonth}.csv`,
+      all: `Laporan-Keuangan-Lengkap-GSM-${fin.selectedMonth}.csv`
+    };
+    const labelMap = {
+      dashboard: "Dashboard Keuangan",
+      sales: "Penjualan Harian",
+      jasa_bhp: "Modal Jasa & BHP",
+      operasional: "Operasional & Bagi 3",
+      all: "Keuangan Lengkap"
+    };
+
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fileMap[scope] || fileMap.all;
+    a.click();
+    showToast(`📊 Excel ${labelMap[scope] || "Keuangan"} (${formatMonthLabel(fin.selectedMonth)}) diunduh!`);
+  }
+
+  function printPdf(scope = "all") {
+    if (!isFinanceViewer()) return;
+    const monthUpper = formatMonthLabel(fin.selectedMonth).toUpperCase();
+    const titleMap = {
+      dashboard: `RINGKASAN DASHBOARD KEUANGAN GSM — ${monthUpper}`,
+      sales: `LAPORAN PENJUALAN PRODUK & JASA — ${monthUpper}`,
+      jasa_bhp: `LAPORAN PENGELUARAN JASA & BHP — ${monthUpper}`,
+      operasional: `LAPORAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 — ${monthUpper}`,
+      all: `LAPORAN KEUANGAN GRIYA SEHAT MARYAM — ${monthUpper}`
+    };
+    const printTitle = document.getElementById("printFinanceTitle");
+    if (printTitle) printTitle.textContent = titleMap[scope] || titleMap.all;
+
+    const allScopeClasses = ["print-scope-all", "print-scope-dashboard", "print-scope-sales", "print-scope-jasa_bhp", "print-scope-operasional"];
+    document.body.classList.remove(...allScopeClasses);
+    document.body.classList.add("printing-finance", `print-scope-${scope}`);
+
+    const cleanupPrint = () => {
+      document.body.classList.remove("printing-finance", ...allScopeClasses);
+    };
+    window.addEventListener("afterprint", cleanupPrint, { once: true });
+    window.print();
+    // Fallback for browsers where afterprint doesn't fire
+    setTimeout(cleanupPrint, 2500);
+  }
+
+  return {
+    startListeners,
+    cleanup,
+    render,
+    selectMonth,
+    setSubTab,
+    setFilterDate,
+    setSearchQuery,
+    openSaleModal,
+    onSaleItemPicked,
+    onSaleQtyChanged,
+    onSaleOmzetTyped,
+    updateSaleLivePreview,
+    submitSale,
+    deleteSale,
+    openExpenseModal,
+    pickExpensePreset,
+    submitExpense,
+    toggleExpenseNota,
+    deleteExpense,
+    openTelegramImportModal,
+    handleTelegramFileSelect,
+    previewTelegramImport,
+    editTgPreviewRow,
+    commitTelegramImport,
+    openTelegramCopyModal,
+    renderTelegramCopyPreview,
+    copyTelegramReport,
+    openCatalogModal,
+    setCatalogSearch,
+    setCatalogFilter,
+    openCatalogEditForm,
+    saveCatalogItem,
+    exportCsv,
+    printPdf
+  };
+}

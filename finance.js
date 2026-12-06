@@ -1,0 +1,670 @@
+// ===============================================================
+// GSM Care — Finance GSM Engine (Accounting, Telegram Parser & Generator)
+// Rumus terverifikasi 100% sesuai audit Laporan Keuangan GSM Oktober 2026
+// ===============================================================
+
+import {
+  TELEGRAM_POSITIONS,
+  DEFAULT_LEGENDA_CATALOG,
+  DEFAULT_DAILY_TARGET
+} from "./finance-catalog.js?v=12";
+
+const ID_MONTH_MAP = {
+  januari: 1, jan: 1,
+  februari: 2, feb: 2, pebruari: 2,
+  maret: 3, mar: 3,
+  april: 4, apr: 4,
+  mei: 5,
+  juni: 6, jun: 6,
+  juli: 7, jul: 7,
+  agustus: 8, agu: 8, agt: 8,
+  september: 9, sep: 9, sept: 9,
+  oktober: 10, okt: 10,
+  november: 11, nov: 11, nopember: 11,
+  desember: 12, des: 12
+};
+
+const ID_MONTH_NAMES = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+];
+
+const ID_DAY_NAMES = ["Ahad", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+
+export function formatRpFinance(num) {
+  const n = Math.round(Number(num) || 0);
+  const sign = n < 0 ? "-" : "";
+  return `${sign}Rp${Math.abs(n).toLocaleString("id-ID")}`;
+}
+
+export function formatRpTelegram(num) {
+  const n = Math.round(Number(num) || 0);
+  if (n === 0) return "Rp. -";
+  return `Rp. ${n.toLocaleString("id-ID")}`;
+}
+
+export function formatDateLongId(iso) {
+  if (!iso || iso.length !== 10) return iso || "-";
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  const dayName = ID_DAY_NAMES[dt.getDay()];
+  const dd = String(d).padStart(2, "0");
+  return `${dayName}, ${dd} ${ID_MONTH_NAMES[m - 1]} ${y}`;
+}
+
+export function formatDateShortTable(iso) {
+  if (!iso || iso.length !== 10) return iso || "-";
+  const shortMonths = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d}-${shortMonths[m - 1]}-${y}`;
+}
+
+/**
+ * Merge built-in `legenda.pdf` catalog with Cloud Firestore overrides/additions (`/financeCatalog`).
+ */
+export function mergeCatalogWithOverrides(cloudCatalogDocs = []) {
+  const map = new Map();
+  for (const item of DEFAULT_LEGENDA_CATALOG) {
+    map.set(item.id, { ...item, isCustom: false });
+  }
+  for (const docItem of cloudCatalogDocs) {
+    if (!docItem || !docItem.id) continue;
+    const base = map.get(docItem.id);
+    map.set(docItem.id, {
+      ...(base || {}),
+      ...docItem,
+      aliases: base?.aliases || [],
+      isCustom: !base
+    });
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if ((a.telegramPos || 9) !== (b.telegramPos || 9)) return (a.telegramPos || 9) - (b.telegramPos || 9);
+    // Items with known modal price first for quick access
+    const aHasPrice = (a.modal > 0 || a.sellPrice > 0) ? 0 : 1;
+    const bHasPrice = (b.modal > 0 || b.sellPrice > 0) ? 0 : 1;
+    if (aHasPrice !== bHasPrice) return aHasPrice - bHasPrice;
+    return a.name.localeCompare(b.name, "id");
+  });
+}
+
+/**
+ * Compute exact monthly Finance GSM summary matching October 2026 audit:
+ * - Total Omzet = sum(sale.omzet)
+ * - Total Modal Jasa = sum(sale.totalModal where modalBucket === 'jasa')
+ * - Total Modal Produk = sum(sale.totalModal where modalBucket === 'produk')  [includes Paket GCU!]
+ * - Profit Kotor = Total Omzet - (Total Modal Jasa + Total Modal Produk)
+ * - Sisa Modal Jasa = Total Modal Jasa - sum(expenses where type === 'jasa_bhp')
+ * - Profit Bersih = Profit Kotor - sum(expenses where type === 'operasional')
+ * - Bagi Hasil 3 Bagian = Math.round(Profit Bersih / 3) each (Pengelola, Koperasi, Pondok)
+ */
+export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId = "") {
+  const mSales = monthId ? sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === monthId) : sales;
+  const mExpenses = monthId ? expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === monthId) : expenses;
+
+  let totalOmzet = 0;
+  let totalModalJasa = 0;
+  let totalModalProduk = 0;
+  let totalQtyJasa = 0;
+  let totalQtyProduk = 0;
+
+  const byPos = {};
+  for (const p of TELEGRAM_POSITIONS) {
+    byPos[p.pos] = { ...p, omzet: 0, modal: 0, profitKotor: 0, count: 0 };
+  }
+
+  for (const s of mSales) {
+    const omzet = Number(s.omzet) || 0;
+    const totalModal = s.totalModal != null ? Number(s.totalModal) : (Number(s.qty) || 1) * (Number(s.modalUnit) || 0);
+    const bucket = s.modalBucket || (s.category === "Jasa" && !/gcu/i.test(s.itemName || "") ? "jasa" : "produk");
+    const qty = Number(s.qty) || 0;
+
+    totalOmzet += omzet;
+    if (bucket === "jasa") {
+      totalModalJasa += totalModal;
+    } else {
+      totalModalProduk += totalModal;
+    }
+    if (s.category === "Jasa") totalQtyJasa += qty;
+    else totalQtyProduk += qty;
+
+    const pos = Number(s.telegramPos) || (s.category === "Jasa" ? 2 : 3);
+    if (byPos[pos]) {
+      byPos[pos].omzet += omzet;
+      byPos[pos].modal += totalModal;
+      byPos[pos].profitKotor += (omzet - totalModal);
+      byPos[pos].count += 1;
+    }
+  }
+
+  const totalModalAll = totalModalJasa + totalModalProduk;
+  const profitKotor = totalOmzet - totalModalAll;
+
+  const jasaExpenses = mExpenses.filter(e => e.type === "jasa_bhp").sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const oprExpenses = mExpenses.filter(e => e.type === "operasional").sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+
+  const pengeluaranJasa = jasaExpenses.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+  const sisaModalJasa = totalModalJasa - pengeluaranJasa;
+
+  const pengeluaranOperasional = oprExpenses.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+  const profitBersih = profitKotor - pengeluaranOperasional;
+
+  const bagiTiga = Math.round(profitBersih / 3);
+  const notaJasaComplete = jasaExpenses.filter(e => e.hasNota).length;
+  const notaOprComplete = oprExpenses.filter(e => e.hasNota).length;
+
+  return {
+    monthId,
+    salesCount: mSales.length,
+    totalQtyJasa,
+    totalQtyProduk,
+    totalOmzet,
+    totalModalJasa,
+    totalModalProduk,
+    totalModalAll,
+    profitKotor,
+    jasaExpenses,
+    oprExpenses,
+    pengeluaranJasa,
+    sisaModalJasa,
+    pengeluaranOperasional,
+    profitBersih,
+    bagiPengelola: bagiTiga,
+    bagiKoperasi: bagiTiga,
+    bagiPondok: bagiTiga,
+    notaJasaComplete,
+    notaOprComplete,
+    byPos: Object.values(byPos)
+  };
+}
+
+/**
+ * Generate the exact Telegram Daily Income Report text for a given date (`YYYY-MM-DD`).
+ */
+export function buildTelegramDailyReport(allSales = [], isoDate, dailyTarget = DEFAULT_DAILY_TARGET) {
+  const daySales = allSales.filter(s => s.date === isoDate);
+  const grouped = {};
+  for (const p of TELEGRAM_POSITIONS) {
+    grouped[p.pos] = { omzet: 0, items: [] };
+  }
+
+  let totalRealized = 0;
+  for (const s of daySales) {
+    const pos = Number(s.telegramPos) || (s.category === "Jasa" ? 2 : 3);
+    const omzet = Number(s.omzet) || 0;
+    totalRealized += omzet;
+    if (!grouped[pos]) grouped[pos] = { omzet: 0, items: [] };
+    grouped[pos].omzet += omzet;
+    grouped[pos].items.push(s);
+  }
+
+  const lines = [
+    "Bismillah, Afwan, izin melaporkan🙏",
+    "",
+    "*Laporan Pemasukan Harian Griya Sehat*",
+    formatDateLongId(isoDate),
+    ""
+  ];
+
+  for (const p of TELEGRAM_POSITIONS) {
+    const g = grouped[p.pos];
+    let detailStr = "";
+    if (g.items.length > 0) {
+      // Compact detail summary inside parentheses
+      const parts = g.items.map(it => {
+        const cleanName = (it.itemName || "")
+          .replace(/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F\u200D]+\s*/gu, "")
+          .replace(/^Jahe Santri-/i, "jahe ")
+          .replace(/^Madu Manis(-Botol)?\s*/i, "madu ")
+          .trim();
+        if (it.note && p.pos === 2 && /\bsantri\b|\borg\b|\bpasien\b/i.test(it.note)) {
+          return it.note.trim();
+        }
+        if (p.pos === 2 && /terapi internal/i.test(cleanName)) {
+          return `${it.qty} santri`;
+        }
+        return `${it.qty} ${cleanName}`;
+      });
+      detailStr = ` (${parts.join(", ")})`;
+    }
+    lines.push(`${p.pos}. ${p.label} : ${formatRpTelegram(g.omzet)}${detailStr}`);
+  }
+
+  lines.push(`Target omzet perhari : ${formatRpTelegram(dailyTarget)}`);
+  lines.push(`Omzet terealisasi : ${formatRpTelegram(totalRealized)}`);
+
+  return lines.join("\n");
+}
+
+// ==================== TELEGRAM PARSER (PASTE & RESULT.JSON) ====================
+
+function parseRupiahValue(raw) {
+  if (!raw) return 0;
+  const cleaned = String(raw).replace(/rp\.?/gi, "").trim();
+  if (!cleaned || cleaned === "-" || cleaned === "—") return 0;
+  // Extract first monetary number sequence (dots/commas as thousand separators)
+  const m = cleaned.match(/(\d[\d.,]*)/);
+  if (!m) return 0;
+  const digits = m[1].replace(/[.,]/g, "");
+  return parseInt(digits, 10) || 0;
+}
+
+function parseIndoDateLine(text) {
+  // Matches e.g. "Ahad, 01 November 2026" or "15 Okt 2026"
+  const m = text.match(/\b(\d{1,2})\s+([A-Za-z]+)\s+(20\d{2})\b/);
+  if (!m) return null;
+  const day = parseInt(m[1], 10);
+  const mon = ID_MONTH_MAP[m[2].toLowerCase()];
+  const year = parseInt(m[3], 10);
+  if (!mon || day < 1 || day > 31) return null;
+  return `${year}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function normalizeStr(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F\u200D]/gu, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function matchCatalogItem(queryText, catalog, preferredPos = null) {
+  const q = normalizeStr(queryText);
+  if (!q) return null;
+
+  let best = null;
+  let bestScore = 0;
+
+  for (const item of catalog) {
+    if (item.active === false) continue;
+    const candidates = [item.name, ...(item.aliases || [])].map(normalizeStr).filter(Boolean);
+    for (const cand of candidates) {
+      let score = 0;
+      if (q === cand) score = 100;
+      else if (q.includes(cand) && cand.length >= 4) score = 70 + Math.min(20, cand.length);
+      else if (cand.includes(q) && q.length >= 4) score = 60 + Math.min(20, q.length);
+      else {
+        // Token overlap
+        const qToks = q.split(" ").filter(t => t.length >= 2);
+        const cToks = new Set(cand.split(" ").filter(t => t.length >= 2));
+        if (qToks.length > 0) {
+          let hits = 0;
+          for (const t of qToks) {
+            if (cToks.has(t)) hits += 1;
+          }
+          if (hits > 0) {
+            score = (hits / Math.max(qToks.length, cToks.size)) * 65;
+          }
+        }
+      }
+      if (preferredPos && item.telegramPos === preferredPos && score > 0) {
+        score += 12;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+  }
+  return bestScore >= 40 ? best : null;
+}
+
+function splitTelegramParenthetical(detailText, lineOmzet, posNum, catalog) {
+  const segments = detailText
+    .split(/[,;+&]+|\bdan\b/i)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  if (segments.length === 0) return [];
+
+  const parsedParts = segments.map(seg => {
+    // Match leading qty: "4 jahe 100gr" or "2 santri" or "jahe 100gr x3"
+    let qty = 1;
+    let label = seg;
+    const leadMatch = seg.match(/^(\d+)\s*(?:x\s*)?(.+)$/i);
+    const trailMatch = seg.match(/^(.+?)\s*(?:x\s*(\d+)|(\d+)\s*(?:pcs|btl|botol|org|orang|santri|sesi|scht|box|pck))$/i);
+    if (leadMatch) {
+      qty = Math.max(1, parseInt(leadMatch[1], 10));
+      label = leadMatch[2].trim();
+    } else if (trailMatch) {
+      qty = Math.max(1, parseInt(trailMatch[2] || trailMatch[3], 10));
+      label = trailMatch[1].trim();
+    }
+
+    // Special case for Pos 2 (Infaq Terapi): "2 santri" -> Terapi Internal, "1 external" -> Terapi External
+    let matched = null;
+    if (posNum === 2) {
+      if (/ekst|ext|luar/i.test(label)) {
+        matched = catalog.find(c => c.id === "terapi-external") || matchCatalogItem("terapi external", catalog, 2);
+      } else if (/bekam/i.test(label)) {
+        matched = catalog.find(c => c.id === "terapi-bekam") || matchCatalogItem("terapi bekam", catalog, 2);
+      } else if (/akupuntur/i.test(label)) {
+        matched = catalog.find(c => c.id === "terapi-akupuntur") || matchCatalogItem("terapi akupuntur", catalog, 2);
+      } else if (/topung|totok/i.test(label)) {
+        matched = catalog.find(c => c.id === "terapi-topung") || matchCatalogItem("terapi topung", catalog, 2);
+      } else if (/yomeho|yumeiho/i.test(label)) {
+        matched = catalog.find(c => c.id === "terapi-yomeho") || matchCatalogItem("terapi yomeho", catalog, 2);
+      } else if (/akupresur/i.test(label)) {
+        matched = catalog.find(c => c.id === "terapi-akupresur") || matchCatalogItem("terapi akupresur", catalog, 2);
+      } else {
+        matched = catalog.find(c => c.id === "terapi-internal") || matchCatalogItem("terapi internal", catalog, 2);
+      }
+    } else {
+      matched = matchCatalogItem(label, catalog, posNum);
+    }
+
+    const posMeta = TELEGRAM_POSITIONS.find(p => p.pos === posNum) || TELEGRAM_POSITIONS[2];
+    const modalUnit = matched ? (Number(matched.modal) || 0) : 0;
+    const estSell = matched && matched.sellPrice > 0 ? matched.sellPrice : (modalUnit > 0 ? modalUnit : 10000);
+
+    return {
+      itemName: matched ? matched.name : label,
+      category: matched ? matched.category : posMeta.defaultCat,
+      modalBucket: matched ? matched.modalBucket : posMeta.defaultBucket,
+      telegramPos: posNum,
+      qty,
+      modalUnit,
+      estValue: qty * estSell,
+      note: seg,
+      matchedCatalog: Boolean(matched)
+    };
+  });
+
+  // Allocate exact lineOmzet proportionally across sub-items so sum === lineOmzet with zero drift!
+  if (parsedParts.length === 1) {
+    parsedParts[0].omzet = lineOmzet;
+  } else {
+    const totalEst = parsedParts.reduce((a, p) => a + p.estValue, 0);
+    let allocated = 0;
+    parsedParts.forEach((p, idx) => {
+      if (idx === parsedParts.length - 1) {
+        p.omzet = Math.max(0, lineOmzet - allocated);
+      } else {
+        // Round to nearest 1000 if clean, else exact integer
+        const rawShare = totalEst > 0 ? (lineOmzet * p.estValue) / totalEst : lineOmzet / parsedParts.length;
+        const share = lineOmzet % 1000 === 0 ? Math.round(rawShare / 1000) * 1000 : Math.round(rawShare);
+        p.omzet = Math.max(0, Math.min(lineOmzet - allocated, share));
+        allocated += p.omzet;
+      }
+    });
+  }
+
+  return parsedParts.map(p => {
+    const totalModal = p.qty * p.modalUnit;
+    return {
+      itemName: p.itemName,
+      category: p.category,
+      modalBucket: p.modalBucket,
+      telegramPos: p.telegramPos,
+      qty: p.qty,
+      omzet: p.omzet,
+      modalUnit: p.modalUnit,
+      totalModal,
+      profitKotor: p.omzet - totalModal,
+      note: p.note,
+      matchedCatalog: p.matchedCatalog
+    };
+  });
+}
+
+/**
+ * Extract plain text blocks from either raw pasted Telegram messages OR Telegram Desktop `result.json`.
+ */
+export function extractTelegramBlocks(rawInput) {
+  const trimmed = String(rawInput || "").trim();
+  if (!trimmed) return [];
+
+  // Check if JSON (Telegram Desktop export `result.json`)
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const msgs = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.messages) ? parsed.messages : []);
+      const blocks = [];
+      for (const m of msgs) {
+        let txt = "";
+        if (typeof m.text === "string") txt = m.text;
+        else if (Array.isArray(m.text)) {
+          txt = m.text.map(part => (typeof part === "string" ? part : (part?.text || ""))).join("");
+        }
+        if (/Laporan Pemasukan Harian Griya Sehat/i.test(txt)) {
+          blocks.push(txt);
+        }
+      }
+      if (blocks.length > 0) return blocks;
+    } catch (_) {
+      // Fall through to plain text parsing
+    }
+  }
+
+  // Split plain text by header occurrences
+  const chunks = trimmed.split(/(?=\*?Laporan Pemasukan Harian Griya Sehat\*?)/i).filter(c => /Laporan Pemasukan Harian/i.test(c));
+  return chunks.length > 0 ? chunks : [trimmed];
+}
+
+/**
+ * Parse 1 or multiple Telegram daily income messages into ready-to-save FinanceSale rows.
+ */
+export function parseTelegramFinanceText(rawInput, catalog = DEFAULT_LEGENDA_CATALOG, fallbackDateIso = "") {
+  const blocks = extractTelegramBlocks(rawInput);
+  const reports = [];
+  const allRows = [];
+
+  for (const block of blocks) {
+    const cleanBlock = block.replace(/\u2060|\u200B/g, ""); // Strip invisible word-joiners from Telegram copy!
+    const lines = cleanBlock.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    let reportDate = fallbackDateIso || "";
+    let reportedTotal = 0;
+
+    for (const line of lines) {
+      const maybeDate = parseIndoDateLine(line);
+      if (maybeDate && !reportDate) reportDate = maybeDate;
+      if (/^Omzet terealisasi/i.test(line)) {
+        reportedTotal = parseRupiahValue(line.split(":")[1] || "");
+      }
+    }
+
+    if (!reportDate) continue;
+
+    const blockRows = [];
+    for (const line of lines) {
+      const m = line.match(/^([1-8])\.\s*([^:]+?)\s*:\s*(.*)$/);
+      if (!m) continue;
+
+      const posNum = parseInt(m[1], 10);
+      const posLabel = m[2].trim();
+      const valPart = m[3].trim();
+
+      // Separate parenthetical breakdown if present
+      const parenMatch = valPart.match(/^(.*?)\(([^)]+)\)\s*$/);
+      const moneyStr = parenMatch ? parenMatch[1].trim() : valPart;
+      const detailStr = parenMatch ? parenMatch[2].trim() : "";
+
+      const lineOmzet = parseRupiahValue(moneyStr);
+      if (lineOmzet <= 0 && !detailStr) continue;
+
+      if (detailStr) {
+        const splitRows = splitTelegramParenthetical(detailStr, lineOmzet, posNum, catalog);
+        for (const r of splitRows) {
+          blockRows.push({
+            ...r,
+            date: reportDate,
+            monthId: reportDate.slice(0, 7),
+            source: "telegram"
+          });
+        }
+      } else if (lineOmzet > 0) {
+        const posMeta = TELEGRAM_POSITIONS.find(p => p.pos === posNum) || TELEGRAM_POSITIONS[0];
+        let matched = null;
+        if (posNum === 1) matched = catalog.find(c => c.id === "infaq-umum");
+        else if (posNum === 2) matched = catalog.find(c => c.id === "terapi-internal");
+        else if (posNum === 8) matched = catalog.find(c => c.id === "paket-gcu");
+        else matched = matchCatalogItem(posLabel, catalog, posNum);
+
+        const modalUnit = matched ? (Number(matched.modal) || 0) : 0;
+        const qty = 1;
+        const totalModal = qty * modalUnit;
+
+        blockRows.push({
+          date: reportDate,
+          monthId: reportDate.slice(0, 7),
+          itemName: matched ? matched.name : posLabel,
+          category: matched ? matched.category : posMeta.defaultCat,
+          modalBucket: matched ? matched.modalBucket : posMeta.defaultBucket,
+          telegramPos: posNum,
+          qty,
+          omzet: lineOmzet,
+          modalUnit,
+          totalModal,
+          profitKotor: lineOmzet - totalModal,
+          note: "",
+          source: "telegram",
+          matchedCatalog: Boolean(matched)
+        });
+      }
+    }
+
+    const parsedTotal = blockRows.reduce((a, r) => a + r.omzet, 0);
+    reports.push({
+      date: reportDate,
+      reportedTotal,
+      parsedTotal,
+      rowsCount: blockRows.length,
+      mismatch: reportedTotal > 0 && reportedTotal !== parsedTotal
+    });
+    allRows.push(...blockRows);
+  }
+
+  return { reports, rows: allRows };
+}
+
+/**
+ * Export Finance GSM report to Excel-compatible UTF-8 BOM CSV.
+ * @param {string} scope - 'all' | 'sales' | 'jasa_bhp' | 'operasional'
+ */
+export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all") {
+  const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [];
+
+  if (scope === "dashboard") {
+    lines.push([`RINGKASAN DASHBOARD KEUANGAN GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["KOMPONEN RINGKASAN", "NOMINAL (Rp)"].map(csvEsc).join(","));
+    lines.push(["Total Omzet", summary.totalOmzet].map(csvEsc).join(","));
+    lines.push(["Total Modal Jasa", summary.totalModalJasa].map(csvEsc).join(","));
+    lines.push(["Total Modal Produk", summary.totalModalProduk].map(csvEsc).join(","));
+    lines.push(["Profit Kotor", summary.profitKotor].map(csvEsc).join(","));
+    lines.push(["Pengeluaran Modal Jasa & BHP", summary.pengeluaranJasa].map(csvEsc).join(","));
+    lines.push(["Sisa Saldo Modal Jasa", summary.sisaModalJasa].map(csvEsc).join(","));
+    lines.push(["Pengeluaran Operasional", summary.pengeluaranOperasional].map(csvEsc).join(","));
+    lines.push(["Profit Bersih", summary.profitBersih].map(csvEsc).join(","));
+    lines.push(["1/3 Pengelola", summary.bagiPengelola].map(csvEsc).join(","));
+    lines.push(["1/3 Koperasi", summary.bagiKoperasi].map(csvEsc).join(","));
+    lines.push(["1/3 Pondok", summary.bagiPondok].map(csvEsc).join(","));
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  if (scope === "sales") {
+    lines.push([`LAPORAN PENJUALAN PRODUK DAN JASA GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["RINGKASAN PENJUALAN", "NOMINAL (Rp)"].map(csvEsc).join(","));
+    lines.push(["Total Omzet", summary.totalOmzet].map(csvEsc).join(","));
+    lines.push(["Total Modal Jasa", summary.totalModalJasa].map(csvEsc).join(","));
+    lines.push(["Total Modal Produk", summary.totalModalProduk].map(csvEsc).join(","));
+    lines.push(["Profit Kotor", summary.profitKotor].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["No", "Tanggal", "Kategori", "Bucket Modal", "Produk/Jasa", "Omzet", "Jml", "Modal", "Total Modal", "Profit Kotor", "Catatan"].map(csvEsc).join(","));
+    const sortedSales = [...sales].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    sortedSales.forEach((s, i) => {
+      lines.push([
+        i + 1, s.date, s.category, s.modalBucket, s.itemName,
+        s.omzet, s.qty, s.modalUnit, s.totalModal, s.profitKotor, s.note || ""
+      ].map(csvEsc).join(","));
+    });
+    lines.push(["", "", "", "", "TOTAL", summary.totalOmzet, summary.totalQtyJasa + summary.totalQtyProduk, "", summary.totalModalAll, summary.profitKotor, ""].map(csvEsc).join(","));
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  if (scope === "jasa_bhp") {
+    lines.push([`LAPORAN PENGELUARAN JASA & BHP GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["RINGKASAN MODAL JASA & BHP", "NOMINAL (Rp)"].map(csvEsc).join(","));
+    lines.push(["Modal Jasa (dari Penjualan Terapi)", summary.totalModalJasa].map(csvEsc).join(","));
+    lines.push(["Pengeluaran Modal Jasa & BHP", summary.pengeluaranJasa].map(csvEsc).join(","));
+    lines.push(["Sisa Saldo Modal Jasa", summary.sisaModalJasa].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["No", "Tanggal", "Kategori/Keterangan", "Nota", "Nominal", "Catatan"].map(csvEsc).join(","));
+    summary.jasaExpenses.forEach((e, i) => {
+      lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount, e.note || ""].map(csvEsc).join(","));
+    });
+    lines.push(["", "", "TOTAL PENGELUARAN JASA & BHP", "", summary.pengeluaranJasa, ""].map(csvEsc).join(","));
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  if (scope === "operasional") {
+    lines.push([`LAPORAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["RINGKASAN OPERASIONAL & BAGI HASIL 1/3", "NOMINAL (Rp)"].map(csvEsc).join(","));
+    lines.push(["Profit Kotor", summary.profitKotor].map(csvEsc).join(","));
+    lines.push(["Pengeluaran Operasional", summary.pengeluaranOperasional].map(csvEsc).join(","));
+    lines.push(["Profit Bersih", summary.profitBersih].map(csvEsc).join(","));
+    lines.push(["1/3 Pengelola", summary.bagiPengelola].map(csvEsc).join(","));
+    lines.push(["1/3 Koperasi", summary.bagiKoperasi].map(csvEsc).join(","));
+    lines.push(["1/3 Pondok", summary.bagiPondok].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["No", "Tanggal", "Kategori/Keterangan", "Nota", "Nominal", "Catatan"].map(csvEsc).join(","));
+    summary.oprExpenses.forEach((e, i) => {
+      lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount, e.note || ""].map(csvEsc).join(","));
+    });
+    lines.push(["", "", "TOTAL PENGELUARAN OPERASIONAL", "", summary.pengeluaranOperasional, ""].map(csvEsc).join(","));
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  lines.push([`LAPORAN KEUANGAN GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
+  lines.push("");
+
+  // Section 1: Ringkasan Eksekutif & Bagi Hasil 1/3
+  lines.push(["RINGKASAN KEUANGAN & BAGI HASIL 1/3", "NOMINAL (Rp)"].map(csvEsc).join(","));
+  lines.push(["Total Omzet", summary.totalOmzet].map(csvEsc).join(","));
+  lines.push(["Total Modal Jasa", summary.totalModalJasa].map(csvEsc).join(","));
+  lines.push(["Total Modal Produk", summary.totalModalProduk].map(csvEsc).join(","));
+  lines.push(["Profit Kotor", summary.profitKotor].map(csvEsc).join(","));
+  lines.push(["Pengeluaran Modal Jasa & BHP", summary.pengeluaranJasa].map(csvEsc).join(","));
+  lines.push(["Sisa Saldo Modal Jasa", summary.sisaModalJasa].map(csvEsc).join(","));
+  lines.push(["Pengeluaran Operasional", summary.pengeluaranOperasional].map(csvEsc).join(","));
+  lines.push(["Profit Bersih", summary.profitBersih].map(csvEsc).join(","));
+  lines.push(["1/3 Pengelola", summary.bagiPengelola].map(csvEsc).join(","));
+  lines.push(["1/3 Koperasi", summary.bagiKoperasi].map(csvEsc).join(","));
+  lines.push(["1/3 Pondok", summary.bagiPondok].map(csvEsc).join(","));
+  lines.push("");
+
+  // Section 2: Penjualan Produk & Jasa
+  lines.push(["1. LAPORAN PENJUALAN PRODUK DAN JASA"].map(csvEsc).join(","));
+  lines.push(["No", "Tanggal", "Kategori", "Bucket Modal", "Produk/Jasa", "Omzet", "Jml", "Modal", "Total Modal", "Profit Kotor", "Catatan"].map(csvEsc).join(","));
+  const sortedSales = [...sales].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  sortedSales.forEach((s, i) => {
+    lines.push([
+      i + 1, s.date, s.category, s.modalBucket, s.itemName,
+      s.omzet, s.qty, s.modalUnit, s.totalModal, s.profitKotor, s.note || ""
+    ].map(csvEsc).join(","));
+  });
+  lines.push("");
+
+  // Section 3: Pengeluaran Jasa & BHP
+  lines.push(["2. LAPORAN PENGELUARAN JASA & BHP"].map(csvEsc).join(","));
+  lines.push(["No", "Tanggal", "Kategori/Keterangan", "Nota", "Nominal"].map(csvEsc).join(","));
+  summary.jasaExpenses.forEach((e, i) => {
+    lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount].map(csvEsc).join(","));
+  });
+  lines.push(["", "", "TOTAL PENGELUARAN JASA & BHP", "", summary.pengeluaranJasa].map(csvEsc).join(","));
+  lines.push("");
+
+  // Section 4: Pengeluaran Operasional
+  lines.push(["3. LAPORAN PENGELUARAN OPERASIONAL"].map(csvEsc).join(","));
+  lines.push(["No", "Tanggal", "Kategori/Keterangan", "Nota", "Nominal"].map(csvEsc).join(","));
+  summary.oprExpenses.forEach((e, i) => {
+    lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount].map(csvEsc).join(","));
+  });
+  lines.push(["", "", "TOTAL PENGELUARAN OPERASIONAL", "", summary.pengeluaranOperasional].map(csvEsc).join(","));
+
+  return "\uFEFF" + lines.join("\r\n");
+}
