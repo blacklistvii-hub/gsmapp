@@ -184,7 +184,7 @@ export function createFinanceController(deps) {
     const printTitle = document.getElementById("printFinanceTitle");
     const printMeta = document.getElementById("printFinanceMeta");
     if (printTitle) printTitle.textContent = `LAPORAN KEUANGAN GRIYA SEHAT MARYAM — ${formatMonthLabel(fin.selectedMonth).toUpperCase()}`;
-    if (printMeta) printMeta.textContent = `Dicetak dari GSM Care Cloud • ${formatDateLongId(getState().todayIso)} • Oleh ${getState().profile?.name || "-"}`;
+    if (printMeta) printMeta.textContent = `Dicetak dari GSM Workspace Cloud • ${formatDateLongId(getState().todayIso)} • Oleh ${getState().profile?.name || "-"}`;
 
     // Role visibility for action buttons
     const show = (id, cond) => { const el = document.getElementById(id); if (el) el.classList.toggle("hidden", !cond); };

@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0F766E" />
+  <meta name="theme-color" content="#059669" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="manifest.json" />
-  <title>GSM Care — Rekam Medis &amp; Pantauan Harian Ashqaf &amp; Maryam College</title>
+  <title>GSM Workspace — Naik level bersama Al-Qur'an, Sholat, Infaq</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=14" />
+  <link rel="stylesheet" href="styles.css?v=15" />
 </head>
 <body>
 
@@ -19,26 +19,27 @@
   <div id="authGate" class="auth-gate">
     <div class="auth-card">
       <div class="auth-logo">
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 5v14M5 12h14"/>
-          <rect x="3" y="3" width="18" height="18" rx="5" stroke-width="1.8"/>
+          <rect x="3" y="3" width="18" height="18" rx="6" stroke-width="1.8"/>
         </svg>
       </div>
-      <h1 class="auth-title">GSM Care</h1>
-      <p class="auth-sub">Sistem Rekam Medis &amp; Pantauan Harian<br/><strong>Ashqaf &amp; Maryam College</strong></p>
+      <h1 class="auth-title">GSM Workspace</h1>
+      <div class="auth-tagline">✨ Naik level bersama Al-Qur'an, Sholat, Infaq</div>
+      <p class="auth-sub">Griya Sehat Maryam • <strong>Ashqaf &amp; Maryam College</strong></p>
 
       <!-- Loading state -->
       <div id="authLoading" class="auth-state">
         <div class="spinner"></div>
-        <p class="muted-sm" style="margin-top:10px;">Menghubungkan ke Firebase Cloud...</p>
+        <p class="muted-sm" style="margin-top:10px;">Menghubungkan ke GSM Workspace Cloud...</p>
       </div>
 
       <!-- Sign-in prompt -->
       <div id="authLoginBox" class="auth-state hidden">
         <div class="auth-feature-list">
-          <div>🏥 <strong>Standar RS (SOAP &amp; Triase 🔴🟡🟢)</strong></div>
-          <div>📱 <strong>Sinkron Real-Time 5 HP Sekaligus</strong></div>
-          <div>🔒 <strong>Privat — Khusus Tim GSM &amp; Pimpinan</strong></div>
+          <div class="auth-feat-item"><span class="auth-feat-ico">🩺</span><span><strong>Rekam Medis &amp; Pantauan Harian</strong> (SOAP &amp; Triase)</span></div>
+          <div class="auth-feat-item"><span class="auth-feat-ico">📊</span><span><strong>Board KPI, Raker &amp; Finance GSM</strong> terintegrasi</span></div>
+          <div class="auth-feat-item"><span class="auth-feat-ico">☁️</span><span><strong>Sinkron Cloud Real-Time</strong> Multi-HP Tim &amp; Pimpinan</span></div>
         </div>
         <button id="btnGoogleLogin" class="btn-google" onclick="app.loginWithGoogle()">
           <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
@@ -78,10 +79,10 @@
           </div>
           <div>
             <div class="brand-title">
-              GSM Care
+              GSM Workspace
               <span class="live-pill" id="cloudSyncPill"><span class="dot-online"></span> LIVE CLOUD</span>
             </div>
-            <div class="brand-sub">Ashqaf &amp; Maryam College • Multi-HP</div>
+            <div class="brand-sub">Naik level bersama Al-Qur'an, Sholat, Infaq</div>
           </div>
         </div>
 
@@ -119,8 +120,8 @@
             <div class="context-date" id="shiftDateHeading">Hari Ini</div>
             <div class="context-meta" id="shiftWindowMeta">Jam Cek: 06.00–09.00 WIB • Sinkron Cloud Real-Time</div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn-add-mini" style="background:#EEF2FF;color:#3730A3;border-color:#C7D2FE;" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
+          <div class="context-actions">
+            <button class="btn-add-mini btn-soft-emerald" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
             <button class="btn-add-mini" id="btnAddPatientTop" onclick="app.openNewPatientModal()">+ Pasien Baru</button>
           </div>
         </div>
@@ -210,9 +211,9 @@
 
         <!-- Print-Only Formal Raker Header -->
         <div class="print-only-header">
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#0F766E;">GRIYA SEHAT MARYAM • ASHQAF &amp; MARYAM COLLEGE</div>
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#059669;">GSM WORKSPACE • GRIYA SEHAT MARYAM • NAIK LEVEL BERSAMA AL-QUR'AN, SHOLAT, INFAQ</div>
           <h1 id="printRakerTitle" style="font-size:20px;margin:4px 0;">LAPORAN RAKER BULANAN — NOVEMBER 2026</h1>
-          <div id="printRakerMeta" style="font-size:11px;color:#475569;">Dicetak dari GSM Care Cloud</div>
+          <div id="printRakerMeta" style="font-size:11px;color:#475569;">Dicetak dari GSM Workspace Cloud</div>
         </div>
 
         <!-- MODUL 1A: RINGKASAN EKSEKUTIF KLINIS -->
@@ -223,7 +224,7 @@
           <div class="card-block-head">
             <div>
               <h3>1. KPI Tim GSM &amp; Zona Amal Sholeh</h3>
-              <p class="muted-sm">Rekap bulanan 6 anggota tim + kontribusi pengecekan data sakit dari GSM Care</p>
+              <p class="muted-sm">Rekap bulanan 6 anggota tim + kontribusi pengecekan data sakit dari GSM Workspace</p>
             </div>
             <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;">
               <button class="btn-sm" id="btnKpiViewChecklist" onclick="app.setKpiView('checklist')">🗂️ Trello Board</button>
@@ -372,9 +373,9 @@
 
         <!-- Print-Only Formal Finance Audit Header -->
         <div class="print-only-header">
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#0F766E;">GRIYA SEHAT MARYAM • DIVISI KEUANGAN &amp; USAHA</div>
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#059669;">GSM WORKSPACE • DIVISI KEUANGAN &amp; USAHA • NAIK LEVEL BERSAMA AL-QUR'AN, SHOLAT, INFAQ</div>
           <h1 id="printFinanceTitle" style="font-size:20px;margin:4px 0;">LAPORAN KEUANGAN GRIYA SEHAT MARYAM</h1>
-          <div id="printFinanceMeta" style="font-size:11px;color:#475569;">Dicetak dari GSM Care Cloud</div>
+          <div id="printFinanceMeta" style="font-size:11px;color:#475569;">Dicetak dari GSM Workspace Cloud</div>
         </div>
 
         <!-- Petugas Notice (Modal/Profit hidden for petugas) -->
@@ -1246,7 +1247,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- Preloaded November 2026 Seed Dataset (used only by Admin for 1-click Cloud Import) -->
-  <script src="data.js?v=14"></script>
-  <script type="module" src="app.js?v=14"></script>
+  <script src="data.js?v=15"></script>
+  <script type="module" src="app.js?v=15"></script>
 </body>
 </html>

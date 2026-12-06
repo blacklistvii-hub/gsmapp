@@ -33,7 +33,7 @@ import {
   computeMonthlyRakerAnalytics
 } from "./raker.js?v=14";
 import { parseWhatsAppText, buildMergePlan } from "./wa-import.js?v=14";
-import { createFinanceController } from "./finance-ui.js?v=14";
+import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
@@ -1085,7 +1085,7 @@ function renderRekap() {
   // Headings & Print Header
   document.getElementById("rakerHeading").textContent = `Laporan Raker — ${a.monthLabel}`;
   document.getElementById("printRakerTitle").textContent = `LAPORAN RAKER BULANAN — ${a.monthLabel.toUpperCase()}`;
-  document.getElementById("printRakerMeta").textContent = `Dicetak dari GSM Care Cloud • ${formatFullDayDateId(state.todayIso)} ${nowTimeStr()} WIB • Petugas: ${state.profile?.name || "-"}`;
+  document.getElementById("printRakerMeta").textContent = `Dicetak dari GSM Workspace Cloud • ${formatFullDayDateId(state.todayIso)} ${nowTimeStr()} WIB • Petugas: ${state.profile?.name || "-"}`;
 
   // Admin Edit Buttons Visibility
   document.getElementById("btnEditKpi").classList.toggle("hidden", !isAdmin());
@@ -1312,7 +1312,7 @@ function renderRakerKpiSection(rakerDoc, analytics) {
   if (state.kpiView === "checklist") {
     kpiCtrl.renderChecklistPanel(wrap, rakerDoc, state.selectedRakerMonth);
     document.getElementById("rakerStaffActivityStrip").innerHTML = `
-      <strong>🩺 Log Kontribusi Cek Data Sakit di GSM Care (${analytics.monthLabel}):</strong>
+      <strong>🩺 Log Kontribusi Cek Data Sakit di GSM Workspace (${analytics.monthLabel}):</strong>
       ${analytics.staffActivity.length
         ? analytics.staffActivity.map(([name, cnt]) => `<span class="pill pill-hari">${esc(name)}: ${cnt}x cek</span>`).join("")
         : "<span>Belum ada log cek bulan ini</span>"}
