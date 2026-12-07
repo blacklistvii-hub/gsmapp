@@ -31,7 +31,7 @@ import {
   formatMonthId,
   classifyRakerUnit,
   computeMonthlyRakerAnalytics
-} from "./raker.js?v=14";
+} from "./raker.js?v=16";
 import { parseWhatsAppText, buildMergePlan } from "./wa-import.js?v=14";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
@@ -118,6 +118,8 @@ const state = {
   currentFilter: "aktif",
   selectedCpptId: null,
   selectedRekapDate: null,
+  selectedRakerUnit: null,
+  rakerUnitStatusFilter: "semua",
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -1122,18 +1124,22 @@ function renderRekap() {
   document.getElementById("btnKpiViewDetail").classList.toggle("btn-sm-primary", state.kpiView === "detail");
   renderRakerKpiSection(rakerDoc, a);
 
-  // MODUL 2: Unit Breakdown (4 Unit + Pengurus — Slide 12)
+  // MODUL 2: Unit Breakdown (4 Unit + Pengurus — Slide 12, interaktif klik)
   document.getElementById("rakerUnitTotalBadge").textContent = `${a.totalPatients} pasien`;
   document.getElementById("rakerUnitChart").innerHTML = a.unitOrder.map(unitName => {
     const u = a.unitCounts[unitName];
+    const isSel = state.selectedRakerUnit === unitName;
+    const safeArg = esc(unitName.replace(/'/g, "\\'"));
     return `
-      <div class="unit-card" style="border-top-color:${u.color}">
+      <button type="button" class="unit-card ${isSel ? "selected" : ""}" style="--u-color:${u.color};border-top-color:${u.color}" onclick="app.selectRakerUnit('${safeArg}')">
         <div class="unit-name">${esc(unitName)}</div>
         <div class="unit-num" style="color:${u.color}">${u.total}</div>
         <div class="unit-meta">✅ ${u.sembuh} sembuh • ⏳ ${u.aktif} aktif</div>
-      </div>
+        <div class="unit-tap-hint">${isSel ? "▴ Tutup daftar" : "▾ Lihat data"}</div>
+      </button>
     `;
   }).join("");
+  renderRakerUnitDetail(a);
 
   // Daily Bar Chart for selected month
   const daily = a.monthDays;
@@ -1426,8 +1432,103 @@ function renderRakerKpiSection(rakerDoc, analytics) {
 // ==================== ADMIN RAKER EDITORS (KPI & SLIDE "JIKA...") ====================
 let _kpiDraftTeam = null;
 
+function renderRakerUnitDetail(analytics) {
+  const panel = document.getElementById("rakerUnitDetailPanel");
+  if (!panel) return;
+  const unitName = state.selectedRakerUnit;
+  if (!unitName || !analytics?.unitCounts?.[unitName]) {
+    panel.classList.add("hidden");
+    panel.innerHTML = "";
+    return;
+  }
+
+  const u = analytics.unitCounts[unitName];
+  const allPts = u.patients || [];
+  const flt = state.rakerUnitStatusFilter || "semua";
+  const list = flt === "semua" ? allPts : allPts.filter(p => p.status === flt);
+
+  const triageBadge = (p) => {
+    if (p.status === "sembuh") return `<span class="pill pill-sembuh">✅ Sembuh</span>`;
+    if (p.triage === "merah") return `<span class="pill pill-merah">🔴 Merah</span>`;
+    if (p.triage === "kuning") return `<span class="pill pill-kuning">🟡 Kuning</span>`;
+    return `<span class="pill pill-hijau">🟢 Hijau</span>`;
+  };
+
+  panel.classList.remove("hidden");
+  panel.style.setProperty("--u-color", u.color);
+  panel.innerHTML = `
+    <div class="unit-detail-head">
+      <div>
+        <div class="unit-detail-title">
+          <span class="unit-color-dot" style="background:${u.color}"></span>
+          <span>Data Pasien — ${esc(unitName)}</span>
+        </div>
+        <div class="muted-sm">${analytics.monthLabel} • ${u.total} pasien (${u.aktif} aktif, ${u.sembuh} sembuh) • Ketuk nama untuk buka CPPT</div>
+      </div>
+      <button type="button" class="unit-close-btn" onclick="app.selectRakerUnit(null)" title="Tutup panel">✕ Tutup</button>
+    </div>
+
+    <div class="unit-detail-filters">
+      <button type="button" class="chip ${flt === "semua" ? "active" : ""}" onclick="app.setRakerUnitFilter('semua')">Semua (${u.total})</button>
+      <button type="button" class="chip ${flt === "aktif" ? "active" : ""}" onclick="app.setRakerUnitFilter('aktif')">⏳ Aktif (${u.aktif})</button>
+      <button type="button" class="chip ${flt === "sembuh" ? "active" : ""}" onclick="app.setRakerUnitFilter('sembuh')">✅ Sembuh (${u.sembuh})</button>
+    </div>
+
+    <div class="unit-patient-list">
+      ${list.length
+        ? list.map((p, idx) => `
+            <div class="unit-p-row" onclick="app.openCppt('${esc(p.id)}')">
+              <div class="unit-p-main">
+                <div class="unit-p-name">
+                  <span class="unit-p-idx">${idx + 1}.</span>
+                  <strong>${esc(p.name)}</strong>
+                  <span class="muted-sm">(${esc(p.divisi)})</span>
+                </div>
+                <div class="unit-p-keluhan">${esc(p.keluhan)}</div>
+                ${p.penanganan && p.penanganan !== "-" ? `<div class="unit-p-tx">💊 ${esc(p.penanganan).slice(0, 110)}${p.penanganan.length > 110 ? "…" : ""}</div>` : ""}
+              </div>
+              <div class="unit-p-right">
+                <div class="unit-p-badges">
+                  ${triageBadge(p)}
+                  <span class="pill pill-hari">Hari ke-${p.hariKe}</span>
+                </div>
+                <div class="unit-p-meta">
+                  ${p.suhu ? `S ${esc(p.suhu)}°C` : ""}${p.suhu && p.tensi ? " • " : ""}${p.tensi ? `TD ${esc(p.tensi)}` : ""}
+                  ${(!p.suhu && !p.tensi && p.lastSeen) ? `Update ${formatDateId(p.lastSeen)}` : ""}
+                </div>
+                <div class="unit-p-link">Lihat CPPT →</div>
+              </div>
+            </div>
+          `).join("")
+        : `<div class="empty-state" style="padding:20px;">Tidak ada pasien dengan status <strong>${esc(flt)}</strong> di kategori ${esc(unitName)}.</div>`
+      }
+    </div>
+  `;
+}
+
+function selectRakerUnit(unitName) {
+  if (!unitName || state.selectedRakerUnit === unitName) {
+    state.selectedRakerUnit = null;
+  } else {
+    state.selectedRakerUnit = unitName;
+    state.rakerUnitStatusFilter = "semua";
+  }
+  renderRekap();
+  if (state.selectedRakerUnit) {
+    setTimeout(() => {
+      document.getElementById("rakerUnitDetailPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 60);
+  }
+}
+
+function setRakerUnitFilter(flt) {
+  state.rakerUnitStatusFilter = flt;
+  renderRekap();
+}
+
 function selectRakerMonth(ym) {
   state.selectedRakerMonth = ym;
+  state.selectedRakerUnit = null;
   renderRekap();
 }
 
@@ -2459,7 +2560,7 @@ window.app = {
   loginWithGoogle, logout, copyPendingEmail,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, selectRekapDate,
-  selectRakerMonth, setKpiView, selectKpiMember,
+  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,

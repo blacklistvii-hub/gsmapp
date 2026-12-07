@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
 
@@ -242,11 +242,12 @@
           <div class="card-block-head">
             <div>
               <h3>2. Diagram Data Sakit per Unit (4 Kategori + Pengurus)</h3>
-              <p class="muted-sm">Paduan Slide 12 Raker dengan legenda &amp; rasio kesembuhan</p>
+              <p class="muted-sm">Paduan Slide 12 Raker dengan legenda &amp; rasio kesembuhan • Ketuk kategori untuk melihat daftar pasien</p>
             </div>
             <span class="badge-soft" id="rakerUnitTotalBadge">0 pasien</span>
           </div>
           <div id="rakerUnitChart" class="unit-chart-grid"></div>
+          <div id="rakerUnitDetailPanel" class="unit-detail-panel hidden no-print"></div>
         </div>
 
         <div class="card-block">
@@ -1248,6 +1249,6 @@
 
   <!-- Preloaded November 2026 Seed Dataset (used only by Admin for 1-click Cloud Import) -->
   <script src="data.js?v=15"></script>
-  <script type="module" src="app.js?v=15"></script>
+  <script type="module" src="app.js?v=16"></script>
 </body>
 </html>

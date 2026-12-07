@@ -243,7 +243,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     "Pengurus & Pimpinan": "#D97706",
     "Khusnul Khotimah": "#DB2777"
   };
-  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, color: unitColors[u] }]));
+  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, color: unitColors[u], patients: [] }]));
 
   // Longest Illness (Slide 13)
   const longestList = [...monthPatients]
@@ -315,6 +315,21 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     if (p.isCluster) clusterCount += 1;
 
     const latest = p.latestCheckin || {};
+    unitCounts[unit].patients.push({
+      id: p.id,
+      name: p.name,
+      divisi: p.divisi || p.group || "-",
+      status: p.status || "aktif",
+      triage: p.triage || "hijau",
+      hariKe: p.currentHariKe || 1,
+      keluhan: latest.keluhan || "-",
+      penanganan: latest.penanganan || "-",
+      suhu: latest.suhu || "",
+      tensi: latest.tensi || "",
+      lastSeen: p.lastSeen || "",
+      isCluster: !!p.isCluster,
+      daysCount: patientDayMap.get(p.id)?.daysCount || 0
+    });
     const combinedKeluhan = `${latest.keluhan || ""} ${latest.hasilBerobat || ""} ${(patientDayMap.get(p.id)?.keluhanSamples || []).join(" ")}`;
     complaintBuckets.forEach(cb => {
       if (cb.re.test(combinedKeluhan)) cb.count += 1;
@@ -329,6 +344,20 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
 
     const ptg = latest.petugas || "Tim GSM";
     staffCounts.set(ptg, (staffCounts.get(ptg) || 0) + (patientDayMap.get(p.id)?.shiftsCount || 1));
+  });
+
+  // Sort patients inside each unit: aktif first (merah -> kuning -> hijau, longest duration), then sembuh
+  const triageRank = { merah: 0, kuning: 1, hijau: 2, sembuh: 3 };
+  unitOrder.forEach(u => {
+    unitCounts[u].patients.sort((x, y) => {
+      const sa = x.status === "aktif" ? 0 : 1;
+      const sb = y.status === "aktif" ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      const ta = triageRank[x.triage] ?? 2;
+      const tb = triageRank[y.triage] ?? 2;
+      if (ta !== tb) return ta - tb;
+      return (y.hariKe || 1) - (x.hariKe || 1) || x.name.localeCompare(y.name);
+    });
   });
 
   const sumPillar = arr => arr.reduce((a, b) => a + b.count, 0);
