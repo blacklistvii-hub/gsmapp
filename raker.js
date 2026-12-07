@@ -160,6 +160,7 @@ export function formatRp(num) {
 }
 
 export function formatMonthId(ym) {
+  if (ym === "2026-ALL") return "Setahun Penuh 2026 (Jan–Des)";
   if (!ym || ym.length !== 7) return ym || "-";
   const months = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -321,15 +322,18 @@ export function classifyRakerUnit(p) {
   return "Ashqaf Millenial";
 }
 
-// Compute complete Raker analytics for a selected YYYY-MM month
+// Compute complete Raker analytics for a selected YYYY-MM month OR "2026-ALL" (full year 2026)
 export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
-  // 1. Daily reports belonging to monthId
+  const isFullYear = monthId === "2026-ALL";
+  const prefix = isFullYear ? "2026-" : monthId;
+
+  // 1. Daily reports belonging to monthId (or entire year 2026)
   const monthDays = dailyReports
-    .filter(d => d.date && d.date.startsWith(monthId))
+    .filter(d => d.date && d.date.startsWith(prefix))
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  // Build set of patientIds active/checked during monthId from dailyReports + patients dates
-  const patientDayMap = new Map(); // pid -> { daysCount, shiftsCount, keluhanSamples: [] }
+  // Build set of patientIds active/checked during period from dailyReports
+  const patientDayMap = new Map();
   let totalDailyCheckInstances = 0;
 
   monthDays.forEach(d => {
@@ -338,32 +342,72 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       const shCount = Math.max(1, (e.shifts || []).length);
       totalDailyCheckInstances += shCount;
       if (!patientDayMap.has(e.patientId)) {
-        patientDayMap.set(e.patientId, { daysCount: 0, shiftsCount: 0, keluhanSamples: [] });
+        patientDayMap.set(e.patientId, {
+          daysCount: 0,
+          shiftsCount: 0,
+          keluhanSamples: [],
+          penangananSamples: [],
+          maxHariKe: 0,
+          lastDate: "",
+          lastKeluhan: "",
+          lastPenanganan: "",
+          lastSuhu: null
+        });
       }
       const rec = patientDayMap.get(e.patientId);
       rec.daysCount += 1;
       rec.shiftsCount += shCount;
-      if (e.keluhan) rec.keluhanSamples.push(e.keluhan);
+      if (e.keluhan) {
+        rec.keluhanSamples.push(e.keluhan);
+        rec.lastKeluhan = e.keluhan;
+      }
+      if (e.penanganan) {
+        rec.penangananSamples.push(e.penanganan);
+        rec.lastPenanganan = e.penanganan;
+      }
+      if (e.hariKe && e.hariKe > rec.maxHariKe) rec.maxHariKe = e.hariKe;
+      if (e.suhu != null) rec.lastSuhu = e.suhu;
+      if (d.date > rec.lastDate) rec.lastDate = d.date;
     });
   });
 
-  // Patients relevant to this month
+  // Strict period membership: if dailyReports exist for this period, include ONLY patients actually checked in this period
   const monthPatients = patients.filter(p => {
-    if (patientDayMap.has(p.id)) return true;
+    if (monthDays.length > 0) return patientDayMap.has(p.id);
     const f = p.firstSeen || "";
     const l = p.lastSeen || "";
-    return f.startsWith(monthId) || l.startsWith(monthId) || (f < `${monthId}-01` && l >= `${monthId}-01`);
+    return f.startsWith(prefix) || l.startsWith(prefix);
   });
 
-  const sembuhInMonth = monthPatients.filter(p => p.status === "sembuh");
-  const aktifInMonth = monthPatients.filter(p => p.status === "aktif");
+  const getPeriodHariKe = (p) => {
+    const rec = patientDayMap.get(p.id);
+    if (rec && rec.maxHariKe > 0) return rec.maxHariKe;
+    if (rec && rec.daysCount > 0 && !isFullYear && !(p.lastSeen || "").startsWith(prefix)) return rec.daysCount;
+    return p.currentHariKe || 1;
+  };
+
+  const getPeriodKeluhan = (p) => {
+    const rec = patientDayMap.get(p.id);
+    return rec?.lastKeluhan || p.latestCheckin?.keluhan || "-";
+  };
+
+  const getPeriodPenanganan = (p) => {
+    const rec = patientDayMap.get(p.id);
+    return rec?.lastPenanganan || p.latestCheckin?.penanganan || "-";
+  };
+
+  const sembuhInMonth = monthPatients.filter(p => p.status === "sembuh" || (!isFullYear && (p.lastSeen || "") < `${prefix}-28` && p.status === "sembuh"));
+  const aktifInMonth = monthPatients.filter(p => !sembuhInMonth.includes(p));
   const recoveryRate = monthPatients.length ? Math.round((sembuhInMonth.length / monthPatients.length) * 100) : 0;
 
-  const ttvCompletePatients = monthPatients.filter(p => p.latestCheckin?.ttvVerified).length;
+  const ttvCompletePatients = monthPatients.filter(p => {
+    const rec = patientDayMap.get(p.id);
+    return Boolean(rec?.lastSuhu != null || p.latestCheckin?.ttvVerified);
+  }).length;
   const ttvCompliancePct = monthPatients.length ? Math.round((ttvCompletePatients / monthPatients.length) * 100) : 0;
 
-  // Avg duration (excluding chronic >60d outliers for realistic acute avg, also track overall)
-  const acuteDurations = monthPatients.map(p => p.currentHariKe || 1).filter(d => d <= 45);
+  // Avg duration (excluding chronic >45d outliers for realistic acute avg)
+  const acuteDurations = monthPatients.map(p => getPeriodHariKe(p)).filter(d => d <= 45);
   const avgDuration = acuteDurations.length
     ? Math.round((acuteDurations.reduce((a, b) => a + b, 0) / acuteDurations.length) * 10) / 10
     : 0;
@@ -381,15 +425,15 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
 
   // Longest Illness (Slide 13)
   const longestList = [...monthPatients]
-    .sort((a, b) => (b.currentHariKe || 1) - (a.currentHariKe || 1))
-    .slice(0, 8)
+    .sort((a, b) => getPeriodHariKe(b) - getPeriodHariKe(a))
+    .slice(0, isFullYear ? 12 : 8)
     .map(p => ({
       id: p.id,
       name: p.name,
       unit: classifyRakerUnit(p),
       divisi: p.divisi,
-      hariKe: p.currentHariKe || 1,
-      keluhan: p.latestCheckin?.keluhan || "-",
+      hariKe: getPeriodHariKe(p),
+      keluhan: getPeriodKeluhan(p),
       status: p.status,
       triage: p.triage
     }));
@@ -475,6 +519,11 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     if (p.isCluster) clusterCount += 1;
 
     const latest = p.latestCheckin || {};
+    const recDay = patientDayMap.get(p.id);
+    const pHari = getPeriodHariKe(p);
+    const pKeluhan = getPeriodKeluhan(p);
+    const pPenanganan = getPeriodPenanganan(p);
+
     unitCounts[unit].patients.push({
       id: p.id,
       name: p.name,
@@ -484,16 +533,19 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       roleType,
       status: p.status || "aktif",
       triage: p.triage || "hijau",
-      hariKe: p.currentHariKe || 1,
-      keluhan: latest.keluhan || "-",
-      penanganan: latest.penanganan || "-",
-      suhu: latest.suhu || "",
-      tensi: latest.tensi || "",
-      lastSeen: p.lastSeen || "",
+      hariKe: pHari,
+      keluhan: pKeluhan,
+      penanganan: pPenanganan,
+      suhu: recDay?.lastSuhu ?? latest.suhu ?? "",
+      tensi: latest.sistolik ? `${latest.sistolik}/${latest.diastolik}` : (latest.tensi || ""),
+      lastSeen: recDay?.lastDate || p.lastSeen || "",
       isCluster: !!p.isCluster,
-      daysCount: patientDayMap.get(p.id)?.daysCount || 0
+      daysCount: recDay?.daysCount || 0
     });
-    const combinedKeluhan = `${latest.keluhan || ""} ${latest.hasilBerobat || ""} ${(patientDayMap.get(p.id)?.keluhanSamples || []).join(" ")}`;
+    const hasMonthSamples = recDay && recDay.keluhanSamples.length > 0;
+    const combinedKeluhan = hasMonthSamples
+      ? `${recDay.keluhanSamples.join(" ")} ${(p.lastSeen || "").startsWith(prefix) ? (latest.hasilBerobat || "") : ""}`
+      : `${latest.keluhan || ""} ${latest.hasilBerobat || ""}`;
     complaintBuckets.forEach(cb => {
       if (cb.re.test(combinedKeluhan)) {
         cb.count += 1;
@@ -502,7 +554,10 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       }
     });
 
-    const combinedTx = `${latest.penanganan || ""} ${latest.catatan || ""} ${latest.perkembangan || ""}`;
+    const hasMonthTx = recDay && recDay.penangananSamples.length > 0;
+    const combinedTx = hasMonthTx
+      ? recDay.penangananSamples.join(" ")
+      : `${latest.penanganan || ""} ${latest.catatan || ""} ${latest.perkembangan || ""}`;
     Object.values(pillars).forEach(group => {
       group.forEach(item => {
         if (item.re.test(combinedTx)) item.count += 1;
@@ -553,8 +608,35 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     })
   );
 
+  // When viewing full year 2026 ("2026-ALL"), compute 12-month summary array
+  let yearlyMonths = null;
+  if (isFullYear) {
+    yearlyMonths = [];
+    for (let m = 1; m <= 12; m++) {
+      const ym = `2026-${String(m).padStart(2, "0")}`;
+      const ma = computeMonthlyRakerAnalytics(patients, dailyReports, ym);
+      const topC = ma.topComplaints[0]?.count > 0 ? `${shortComplaintLabel[ma.topComplaints[0].key] || ma.topComplaints[0].key} (${ma.topComplaints[0].count})` : "—";
+      yearlyMonths.push({
+        ym,
+        shortLabel: formatShortMonth(ym),
+        daysCount: ma.monthDays.length,
+        totalPatients: ma.totalPatients,
+        totalChecks: ma.totalDailyCheckInstances,
+        laki: ma.totalLaki,
+        perempuan: ma.totalPerempuan,
+        pengurus: ma.totalPengurus,
+        santri: ma.totalSantri,
+        alamiRatioPct: ma.pillarTotals.alamiRatioPct,
+        topComplaint: topC,
+        unitTotals: Object.fromEntries(unitOrder.map(u => [u, ma.unitCounts[u].total]))
+      });
+    }
+  }
+
   return {
     monthId,
+    isFullYear,
+    yearlyMonths,
     monthLabel: formatMonthId(monthId),
     monthDays,
     monthPatients,

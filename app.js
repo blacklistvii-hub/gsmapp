@@ -36,8 +36,8 @@ import {
   inferPatientRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=19";
-import { parseWhatsAppText, buildMergePlan } from "./wa-import.js?v=14";
+} from "./raker.js?v=20";
+import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=20";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
 
@@ -906,30 +906,141 @@ function populateCpptSelector() {
   }).join("");
 }
 
+function getRakerMergedDataset() {
+  const arch = window.GSM_ARCHIVE_2026;
+  if (!arch || !Array.isArray(arch.patients)) {
+    return { patients: state.patients, dailyReports: state.dailyReports };
+  }
+
+  // Merge patients: Cloud Firestore wins on id or canonicalKey (preserving manual Gender/Role & latest checkins)
+  const cloudById = new Map();
+  const cloudByKey = new Map();
+  state.patients.forEach(p => {
+    cloudById.set(p.id, p);
+    const k = p.key || canonicalKey(p.name, p.group, p.divisi);
+    if (k) cloudByKey.set(k, p);
+  });
+
+  const mergedPatients = [...state.patients];
+  const archIdToMergedId = new Map();
+
+  arch.patients.forEach(ap => {
+    const k = ap.key || canonicalKey(ap.name, ap.group, ap.divisi);
+    const hit = cloudById.get(ap.id) || (k ? cloudByKey.get(k) : null);
+    if (hit) {
+      archIdToMergedId.set(ap.id, hit.id);
+    } else {
+      archIdToMergedId.set(ap.id, ap.id);
+      mergedPatients.push({ ...ap, _fromArchive2026: true });
+    }
+  });
+
+  // Merge dailyReports by ISO date: Cloud entries override archive entries on same date+patient
+  const dayMap = new Map();
+  (arch.dailyReports || []).forEach(d => {
+    const remapped = {};
+    for (const [origPid, e] of Object.entries(d.entries || {})) {
+      const mPid = archIdToMergedId.get(origPid) || origPid;
+      remapped[mPid] = { ...e, patientId: mPid };
+    }
+    dayMap.set(d.date, {
+      date: d.date,
+      day: d.day,
+      shifts: [...(d.shifts || [])],
+      entries: remapped,
+      totalSakit: Object.keys(remapped).length
+    });
+  });
+
+  state.dailyReports.forEach(cd => {
+    const ex = dayMap.get(cd.date);
+    if (!ex) {
+      dayMap.set(cd.date, cd);
+    } else {
+      const entries = { ...ex.entries, ...(cd.entries || {}) };
+      const shifts = Array.from(new Set([...(ex.shifts || []), ...(cd.shifts || [])]));
+      dayMap.set(cd.date, {
+        date: cd.date,
+        day: cd.day || ex.day,
+        shifts,
+        entries,
+        totalSakit: Object.keys(entries).length
+      });
+    }
+  });
+
+  return {
+    patients: mergedPatients,
+    dailyReports: Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date))
+  };
+}
+
+function findPatientAnywhere(patientId) {
+  const live = state.patients.find(x => x.id === patientId);
+  if (live) return live;
+  const arch = window.GSM_ARCHIVE_2026?.patients?.find(x => x.id === patientId);
+  return arch ? { ...arch, _fromArchive2026: true } : null;
+}
+
+function getArchiveCheckinsForPatient(patientId) {
+  const arch = window.GSM_ARCHIVE_2026;
+  if (!arch) return [];
+  const rows = [];
+  (arch.dailyReports || []).forEach(d => {
+    const e = d.entries?.[patientId];
+    if (e) {
+      rows.push({
+        id: `${patientId}_${d.date}`,
+        date: d.date,
+        shift: (e.shifts && e.shifts[0]) || "Pagi",
+        time: "-",
+        petugas: "Arsip WA 2026",
+        hariKe: e.hariKe || 1,
+        keluhan: e.keluhan || "-",
+        penanganan: e.penanganan || "-",
+        perkembangan: "",
+        catatan: "",
+        hasilBerobat: "",
+        suhu: e.suhu ?? null,
+        sistolik: null,
+        diastolik: null,
+        nadi: null,
+        rr: null,
+        spo2: null
+      });
+    }
+  });
+  return rows.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 function renderCppt() {
   populateCpptSelector();
-  const p = state.patients.find(x => x.id === state.selectedCpptId);
+  const p = findPatientAnywhere(state.selectedCpptId);
   const wrap = document.getElementById("cpptContainer");
   if (!p) {
     wrap.innerHTML = `<div class="empty-state">Pilih pasien di atas untuk melihat rekam CPPT harian.</div>`;
     return;
   }
+  const isArchivedOnly = !!p._fromArchive2026;
 
   const triageLabel = { merah: "🔴 Prioritas Merah", kuning: "🟡 Observasi Kuning", hijau: "🟢 Pemulihan Hijau", sembuh: "✅ Sembuh / Discharge" }[p.triage];
   const flagsHtml = (p.flags || []).length
     ? `<div class="p-flags" style="margin-top:8px;">${p.flags.map(f => `<span class="flag-tag ${/Klaster/i.test(f) ? "flag-cluster" : ""}">${esc(f)}</span>`).join("")}</div>`
     : "";
 
-  const ctaHtml = p.status === "aktif" && canWriteClinical()
+  const ctaHtml = !isArchivedOnly && p.status === "aktif" && canWriteClinical()
     ? `<div class="cppt-cta-row">
          <button class="btn-primary" onclick="app.openCheckinModal('${p.id}')">+ Cek Shift ${state.currentShift}</button>
          <button class="btn-success" onclick="app.openDischargeModal('${p.id}')">✅ Nyatakan Sembuh</button>
        </div>`
-    : (p.status === "sembuh"
-      ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">✅ Pasien dinyatakan <strong>SEMBUH (Discharge)</strong> per ${formatDateId(p.dischargedDate || p.lastSeen)}.</div>`
-      : "");
+    : (isArchivedOnly
+      ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">📦 <strong>Arsip Historis WA 2026</strong> — Riwayat tercatat dari ${formatDateId(p.firstSeen)} s.d. ${formatDateId(p.lastSeen)}.</div>`
+      : (p.status === "sembuh"
+        ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">✅ Pasien dinyatakan <strong>SEMBUH (Discharge)</strong> per ${formatDateId(p.dischargedDate || p.lastSeen)}.</div>`
+        : ""));
 
-  const checks = computeAutoHariTimeline(state.cpptCheckins);
+  const rawChecks = isArchivedOnly ? getArchiveCheckinsForPatient(p.id) : state.cpptCheckins;
+  const checks = computeAutoHariTimeline(rawChecks);
   const ttvPoints = checks.filter(c => c.suhu != null || c.nadi != null);
   const chartHtml = state.cpptLoading
     ? `<div class="muted-sm">Memuat grafik tanda vital dari Cloud...</div>`
@@ -987,7 +1098,7 @@ function renderCppt() {
   const cpptGender = inferPatientGender(p);
   const cpptRole = inferPatientRole(p);
   const cpptUnit = classifyRakerUnit(p);
-  const cpptMetaEditHtml = canWriteClinical()
+  const cpptMetaEditHtml = (!isArchivedOnly && canWriteClinical())
     ? `<div class="cppt-meta-edit no-print">
          <label>Jenis Kelamin:
            <select onchange="app.updatePatientMeta('${esc(p.id)}','gender',this.value)">
@@ -1090,13 +1201,14 @@ function buildTtvSvgChart(points) {
 // ==================== RENDER DASHBOARD LAPORAN RAKER BULANAN ====================
 function getAvailableRakerMonths() {
   const set = new Set([state.todayIso.slice(0, 7), "2026-11"]);
-  state.dailyReports.forEach(d => { if (d.date?.length >= 7) set.add(d.date.slice(0, 7)); });
-  state.patients.forEach(p => {
+  const { patients: mergedPts, dailyReports: mergedDays } = getRakerMergedDataset();
+  mergedDays.forEach(d => { if (d.date?.length >= 7) set.add(d.date.slice(0, 7)); });
+  mergedPts.forEach(p => {
     if (p.firstSeen?.length >= 7) set.add(p.firstSeen.slice(0, 7));
     if (p.lastSeen?.length >= 7) set.add(p.lastSeen.slice(0, 7));
   });
   Object.keys(state.rakerDocs || {}).forEach(m => set.add(m));
-  return Array.from(set).sort().reverse();
+  return ["2026-ALL", ...Array.from(set).filter(x => x !== "2026-ALL").sort().reverse()];
 }
 
 function getEffectiveRakerDoc(monthId, analytics) {
@@ -1115,17 +1227,23 @@ function getEffectiveRakerDoc(monthId, analytics) {
 function renderRekap() {
   const months = getAvailableRakerMonths();
   if (!months.includes(state.selectedRakerMonth)) {
-    state.selectedRakerMonth = months[0] || "2026-11";
+    state.selectedRakerMonth = months[1] || months[0] || "2026-11";
   }
   const monthSel = document.getElementById("rakerMonthSelect");
   if (monthSel) {
-    monthSel.innerHTML = months.map(m => `<option value="${m}" ${m === state.selectedRakerMonth ? "selected" : ""}>📅 ${formatMonthId(m)}</option>`).join("");
+    monthSel.innerHTML = months.map(m => {
+      const lbl = m === "2026-ALL" ? "🌟 Setahun Penuh 2026 (Jan–Des)" : `📅 ${formatMonthId(m)}`;
+      return `<option value="${m}" ${m === state.selectedRakerMonth ? "selected" : ""}>${lbl}</option>`;
+    }).join("");
   }
 
   const mId = state.selectedRakerMonth;
-  const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, mId);
+  const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
+  const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, mId);
   const rakerDoc = getEffectiveRakerDoc(mId, a);
-  const cmp3 = computeThreeMonthComparison(state.patients, state.dailyReports, mId, (mid, an) => getEffectiveRakerDoc(mid, an));
+  const cmp3 = a.isFullYear
+    ? { snapshots: [{ shortLabel: "-" }, { shortLabel: "-" }, { shortLabel: "2026" }] }
+    : computeThreeMonthComparison(rakerPatients, rakerDaily, mId, (mid, an) => getEffectiveRakerDoc(mid, an));
   const [mPrev2, mPrev1, mCurr] = cmp3.snapshots;
 
   const fmtDelta = (currVal, prevVal, { unit = "", invertGood = false, isPct = false } = {}) => {
@@ -1232,103 +1350,176 @@ function renderRekap() {
   }).join("");
   renderRakerUnitDetail(a);
 
-  // 3-Month Comparison Table for Poin 2 (Unit Breakdown)
+  // 3-Month Comparison Table for Poin 2 (OR 12-Month Full-Year Table when "2026-ALL")
   const unitCmpWrap = document.getElementById("rakerUnitCompareWrap");
   if (unitCmpWrap) {
-    const srcNote = [mPrev2, mPrev1].some(s => s.source === "arsip")
-      ? ` • <span class="muted-sm">Data ${[mPrev2, mPrev1].filter(s => s.source === "arsip").map(s => s.shortLabel).join(" &amp; ")} dari arsip Raker Okt 2026</span>`
-      : "";
-    unitCmpWrap.innerHTML = `
-      <div class="compare-head">
-        <strong>📊 Perbandingan 3 Bulan per Unit (${esc(mPrev2.shortLabel)} → ${esc(mPrev1.shortLabel)} → ${esc(mCurr.shortLabel)})</strong>${srcNote}
-      </div>
-      <div class="table-scroll">
-        <table class="raker-table compare-table">
-          <thead>
-            <tr>
-              <th>Kategori Unit</th>
-              <th class="num-col">${esc(mPrev2.shortLabel)}</th>
-              <th class="num-col">${esc(mPrev1.shortLabel)}</th>
-              <th class="num-col">${esc(mCurr.shortLabel)}</th>
-              <th>Tren vs ${esc(mPrev1.shortLabel)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${a.unitOrder.map(un => {
-              const c2 = mPrev2.unitTotals?.[un];
-              const c1 = mPrev1.unitTotals?.[un];
-              const c0 = a.unitCounts[un].total;
-              return `
-                <tr>
-                  <td><span class="unit-color-dot" style="display:inline-block;background:${a.unitCounts[un].color};margin-right:6px;"></span><strong>${esc(un)}</strong></td>
-                  <td class="mono num-col">${c2 != null ? c2 : "—"}</td>
-                  <td class="mono num-col">${c1 != null ? c1 : "—"}</td>
-                  <td class="mono num-col"><strong>${c0}</strong></td>
-                  <td>${c1 != null ? fmtDelta(c0, c1, { unit: " org", invertGood: true }) : `<span class="muted-sm">Baru terpisah</span>`}</td>
-                </tr>
-              `;
-            }).join("")}
-            <tr style="background:#ECFDF5;font-weight:800;">
-              <td>TOTAL PASIEN</td>
-              <td class="mono num-col">${mPrev2.totalPatients != null ? mPrev2.totalPatients : "—"}</td>
-              <td class="mono num-col">${mPrev1.totalPatients != null ? mPrev1.totalPatients : "—"}</td>
-              <td class="mono num-col">${a.totalPatients}</td>
-              <td>${mPrev1.totalPatients != null ? fmtDelta(a.totalPatients, mPrev1.totalPatients, { unit: " org", invertGood: true }) : "—"}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    `;
-  }
-
-  // Daily Bar Chart for selected month
-  const daily = a.monthDays;
-  const maxVal = Math.max(...daily.map(d => d.totalSakit || Object.keys(d.entries || {}).length || 0), 1);
-  if (!state.selectedRekapDate || !state.selectedRekapDate.startsWith(mId)) {
-    state.selectedRekapDate = daily.length ? daily[daily.length - 1].date : `${mId}-01`;
-  }
-  document.getElementById("dailyBarChart").innerHTML = daily.length
-    ? daily.map(d => {
-        const cnt = d.totalSakit || Object.keys(d.entries || {}).length;
-        const hPct = Math.round((cnt / maxVal) * 100);
-        const isSel = d.date === state.selectedRekapDate;
-        return `
-          <div class="day-bar-col ${isSel ? "selected" : ""}" onclick="app.selectRekapDate('${d.date}')">
-            <div class="day-bar-num">${cnt || ""}</div>
-            <div class="day-bar-rect" style="height:${Math.max(4, hPct)}%"></div>
-            <div class="day-bar-lbl">${d.day}</div>
-          </div>
-        `;
-      }).join("")
-    : `<div class="muted-sm">Belum ada laporan harian pada ${a.monthLabel}.</div>`;
-
-  // Day Detail Table (interactive)
-  const selDoc = daily.find(d => d.date === state.selectedRekapDate);
-  const iso = selDoc?.date || state.selectedRekapDate;
-  document.getElementById("selectedDayBadge").textContent = formatDateId(iso);
-  document.getElementById("dayDetailTitle").textContent = `Pasien Terdata pada ${formatDateId(iso)}`;
-  const entriesArr = selDoc && selDoc.entries ? Object.values(selDoc.entries) : [];
-  document.getElementById("dayDetailCount").textContent = `${entriesArr.length} orang`;
-  const tableEl = document.getElementById("dayPatientTable");
-  tableEl.innerHTML = entriesArr.length
-    ? entriesArr.map(e => `
-        <div class="day-p-row" onclick="app.openCppt('${e.patientId}')">
-          <div>
-            <strong>${esc(e.name)}</strong> <span class="muted-sm">(${esc(e.divisi)})</span>
-            <div class="muted-sm">${esc(e.keluhan || "-")}</div>
-          </div>
-          <div style="text-align:right;white-space:nowrap;">
-            <span class="pill pill-hari">${(e.shifts || []).join(" + ")}</span>
-            <div class="muted-sm" style="margin-top:2px;">${e.suhu ? `S ${e.suhu}°C` : "Lihat CPPT →"}</div>
-          </div>
+    if (a.isFullYear && Array.isArray(a.yearlyMonths)) {
+      unitCmpWrap.innerHTML = `
+        <div class="compare-head">
+          <strong>🌟 Rekapitulasi Bulanan Setahun Penuh 2026 (Januari – Desember 2026)</strong>
+          <span class="muted-sm"> • Ketuk baris bulan untuk masuk ke detail bulan tersebut</span>
         </div>
-      `).join("")
-    : `<div class="empty-state">Tidak ada pengecekan tercatat pada ${formatDateId(iso)}.</div>`;
+        <div class="table-scroll">
+          <table class="raker-table compare-table">
+            <thead>
+              <tr>
+                <th>Bulan</th>
+                <th class="num-col">Hari Lapor</th>
+                <th class="num-col">Pasien</th>
+                <th class="num-col">Sesi Cek</th>
+                <th class="num-col">♂️ L</th>
+                <th class="num-col">♀️ P</th>
+                <th class="num-col">👔 Pgr</th>
+                <th class="num-col">🎓 Str</th>
+                <th class="num-col">Alami</th>
+                <th>Keluhan Terbanyak</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${a.yearlyMonths.map(ym => `
+                <tr style="cursor:pointer;" onclick="app.selectRakerMonth('${ym.ym}')">
+                  <td><strong>${esc(ym.shortLabel)}</strong></td>
+                  <td class="mono num-col">${ym.daysCount}</td>
+                  <td class="mono num-col"><strong>${ym.totalPatients}</strong></td>
+                  <td class="mono num-col">${ym.totalChecks}</td>
+                  <td class="mono num-col">${ym.laki}</td>
+                  <td class="mono num-col">${ym.perempuan}</td>
+                  <td class="mono num-col">${ym.pengurus}</td>
+                  <td class="mono num-col">${ym.santri}</td>
+                  <td class="mono num-col">${ym.alamiRatioPct}%</td>
+                  <td>${esc(ym.topComplaint)}</td>
+                </tr>
+              `).join("")}
+              <tr style="background:#ECFDF5;font-weight:800;">
+                <td>TOTAL UNIK 2026</td>
+                <td class="mono num-col">${a.monthDays.length}</td>
+                <td class="mono num-col">${a.totalPatients}</td>
+                <td class="mono num-col">${a.totalDailyCheckInstances}</td>
+                <td class="mono num-col">${a.totalLaki}</td>
+                <td class="mono num-col">${a.totalPerempuan}</td>
+                <td class="mono num-col">${a.totalPengurus}</td>
+                <td class="mono num-col">${a.totalSantri}</td>
+                <td class="mono num-col">${a.pillarTotals.alamiRatioPct}%</td>
+                <td>${esc(a.topComplaints[0]?.key || "-")}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      const srcNote = [mPrev2, mPrev1].some(s => s.source === "arsip")
+        ? ` • <span class="muted-sm">Data ${[mPrev2, mPrev1].filter(s => s.source === "arsip").map(s => s.shortLabel).join(" &amp; ")} dari arsip Raker Okt 2026</span>`
+        : "";
+      unitCmpWrap.innerHTML = `
+        <div class="compare-head">
+          <strong>📊 Perbandingan 3 Bulan per Unit (${esc(mPrev2.shortLabel)} → ${esc(mPrev1.shortLabel)} → ${esc(mCurr.shortLabel)})</strong>${srcNote}
+        </div>
+        <div class="table-scroll">
+          <table class="raker-table compare-table">
+            <thead>
+              <tr>
+                <th>Kategori Unit</th>
+                <th class="num-col">${esc(mPrev2.shortLabel)}</th>
+                <th class="num-col">${esc(mPrev1.shortLabel)}</th>
+                <th class="num-col">${esc(mCurr.shortLabel)}</th>
+                <th>Tren vs ${esc(mPrev1.shortLabel)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${a.unitOrder.map(un => {
+                const c2 = mPrev2.unitTotals?.[un];
+                const c1 = mPrev1.unitTotals?.[un];
+                const c0 = a.unitCounts[un].total;
+                return `
+                  <tr>
+                    <td><span class="unit-color-dot" style="display:inline-block;background:${a.unitCounts[un].color};margin-right:6px;"></span><strong>${esc(un)}</strong></td>
+                    <td class="mono num-col">${c2 != null ? c2 : "—"}</td>
+                    <td class="mono num-col">${c1 != null ? c1 : "—"}</td>
+                    <td class="mono num-col"><strong>${c0}</strong></td>
+                    <td>${c1 != null ? fmtDelta(c0, c1, { unit: " org", invertGood: true }) : `<span class="muted-sm">Baru terpisah</span>`}</td>
+                  </tr>
+                `;
+              }).join("")}
+              <tr style="background:#ECFDF5;font-weight:800;">
+                <td>TOTAL PASIEN</td>
+                <td class="mono num-col">${mPrev2.totalPatients != null ? mPrev2.totalPatients : "—"}</td>
+                <td class="mono num-col">${mPrev1.totalPatients != null ? mPrev1.totalPatients : "—"}</td>
+                <td class="mono num-col">${a.totalPatients}</td>
+                <td>${mPrev1.totalPatients != null ? fmtDelta(a.totalPatients, mPrev1.totalPatients, { unit: " org", invertGood: true }) : "—"}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+  }
+
+  // Daily Bar Chart for selected month (OR 12-Month Bar Chart when "2026-ALL")
+  const daily = a.monthDays;
+  if (a.isFullYear && Array.isArray(a.yearlyMonths)) {
+    const maxY = Math.max(...a.yearlyMonths.map(x => x.totalPatients), 1);
+    document.getElementById("selectedDayBadge").textContent = "12 Bulan (Jan–Des 2026)";
+    document.getElementById("dailyBarChart").innerHTML = a.yearlyMonths.map(ym => {
+      const hPct = Math.round((ym.totalPatients / maxY) * 100);
+      return `
+        <div class="day-bar-col" onclick="app.selectRakerMonth('${ym.ym}')" title="Klik untuk buka ${esc(ym.shortLabel)}">
+          <div class="day-bar-num">${ym.totalPatients || ""}</div>
+          <div class="day-bar-rect" style="height:${Math.max(4, hPct)}%"></div>
+          <div class="day-bar-lbl">${esc(ym.shortLabel.split(" ")[0])}</div>
+        </div>
+      `;
+    }).join("");
+    document.getElementById("dayDetailTitle").textContent = "Ringkasan Setahun Penuh 2026";
+    document.getElementById("dayDetailCount").textContent = `${a.totalPatients} pasien unik`;
+    document.getElementById("dayPatientTable").innerHTML = `<div class="info-strip-soap" style="margin:0;">🌟 Ketuk salah satu batang bulan di atas (Jan–Des) atau klik baris bulan pada tabel Poin 2 untuk membuka rincian harian bulan tersebut.</div>`;
+  } else {
+    const maxVal = Math.max(...daily.map(d => d.totalSakit || Object.keys(d.entries || {}).length || 0), 1);
+    if (!state.selectedRekapDate || !state.selectedRekapDate.startsWith(mId)) {
+      state.selectedRekapDate = daily.length ? daily[daily.length - 1].date : `${mId}-01`;
+    }
+    document.getElementById("dailyBarChart").innerHTML = daily.length
+      ? daily.map(d => {
+          const cnt = d.totalSakit || Object.keys(d.entries || {}).length;
+          const hPct = Math.round((cnt / maxVal) * 100);
+          const isSel = d.date === state.selectedRekapDate;
+          return `
+            <div class="day-bar-col ${isSel ? "selected" : ""}" onclick="app.selectRekapDate('${d.date}')">
+              <div class="day-bar-num">${cnt || ""}</div>
+              <div class="day-bar-rect" style="height:${Math.max(4, hPct)}%"></div>
+              <div class="day-bar-lbl">${d.day}</div>
+            </div>
+          `;
+        }).join("")
+      : `<div class="muted-sm">Belum ada laporan harian pada ${a.monthLabel}.</div>`;
+
+    // Day Detail Table (interactive)
+    const selDoc = daily.find(d => d.date === state.selectedRekapDate);
+    const iso = selDoc?.date || state.selectedRekapDate;
+    document.getElementById("selectedDayBadge").textContent = formatDateId(iso);
+    document.getElementById("dayDetailTitle").textContent = `Pasien Terdata pada ${formatDateId(iso)}`;
+    const entriesArr = selDoc && selDoc.entries ? Object.values(selDoc.entries) : [];
+    document.getElementById("dayDetailCount").textContent = `${entriesArr.length} orang`;
+    const tableEl = document.getElementById("dayPatientTable");
+    tableEl.innerHTML = entriesArr.length
+      ? entriesArr.map(e => `
+          <div class="day-p-row" onclick="app.openCppt('${e.patientId}')">
+            <div>
+              <strong>${esc(e.name)}</strong> <span class="muted-sm">(${esc(e.divisi)})</span>
+              <div class="muted-sm">${esc(e.keluhan || "-")}</div>
+            </div>
+            <div style="text-align:right;white-space:nowrap;">
+              <span class="pill pill-hari">${(e.shifts || []).join(" + ")}</span>
+              <div class="muted-sm" style="margin-top:2px;">${e.suhu ? `S ${e.suhu}°C` : "Lihat CPPT →"}</div>
+            </div>
+          </div>
+        `).join("")
+      : `<div class="empty-state">Tidak ada pengecekan tercatat pada ${formatDateId(iso)}.</div>`;
+  }
 
   // MODUL 3: Data Sakit Terlama (Slide 13) + Perbandingan 3 Bulan
   const longCmpWrap = document.getElementById("rakerLongestCompareWrap");
   if (longCmpWrap) {
-    longCmpWrap.innerHTML = `
+    longCmpWrap.innerHTML = a.isFullYear ? "" : `
       <div class="compare-3cards">
         ${cmp3.snapshots.map((sn, i) => `
           <div class="cmp-mini-card ${i === 2 ? "is-curr" : ""}">
@@ -1362,7 +1553,29 @@ function renderRekap() {
     const fmtList = (arr) => (arr && arr.length)
       ? arr.map(x => `<div class="cmp-bullet">• ${esc(x)}</div>`).join("")
       : `<span class="muted-sm">—</span>`;
-    compCmpWrap.innerHTML = `
+    compCmpWrap.innerHTML = a.isFullYear ? `
+      <div class="compare-head">
+        <strong>📋 Keluhan Terbanyak Setahun 2026 per Kategori Unit</strong>
+      </div>
+      <div class="table-scroll">
+        <table class="raker-table compare-matrix-table">
+          <thead>
+            <tr>
+              <th>Kategori Unit</th>
+              <th class="col-curr">Keluhan Terbanyak 2026 (Jan–Des)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${a.unitOrder.map(un => `
+              <tr>
+                <td><span class="unit-cat-badge" style="background:${a.unitCounts[un].color}18;color:${a.unitCounts[un].color};border:1px solid ${a.unitCounts[un].color}44;">${esc(un)}</span></td>
+                <td class="col-curr">${fmtList(a.unitTopComplaints?.[un])}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    ` : `
       <div class="compare-head">
         <strong>📋 Evaluasi Sakit Terbanyak 3 Bulan per Kategori</strong>
       </div>
@@ -1417,7 +1630,7 @@ function renderRekap() {
   const pt = a.pillarTotals;
   const pilCmpWrap = document.getElementById("rakerPillarCompareWrap");
   if (pilCmpWrap) {
-    pilCmpWrap.innerHTML = `
+    pilCmpWrap.innerHTML = a.isFullYear ? "" : `
       <div class="compare-3cards">
         ${cmp3.snapshots.map((sn, i) => `
           <div class="cmp-mini-card ${i === 2 ? "is-curr" : ""}">
@@ -1505,7 +1718,7 @@ function renderRekap() {
     </div>
   ` : "";
 
-  const jikaCmpHtml = `
+  const jikaCmpHtml = a.isFullYear ? "" : `
     <div class="compare-3cards" style="margin-top:12px;">
       ${cmp3.snapshots.map((sn, i) => {
         const val = i === 2 ? grandTotalJika : sn.jikaTotal;
@@ -2048,7 +2261,8 @@ function printRakerPdf(scope = "all") {
 }
 
 function exportRakerCsv() {
-  const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
+  const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
+  const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, state.selectedRakerMonth);
   const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Unit Raker", "Kategori", "Divisi", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
   const rows = a.monthPatients.map(p => {
@@ -2798,7 +3012,14 @@ function switchTab(tab) {
 
 function openCppt(patientId) {
   state.selectedCpptId = patientId;
-  subscribeCpptCheckins(patientId);
+  const isLive = state.patients.some(p => p.id === patientId);
+  if (isLive) {
+    subscribeCpptCheckins(patientId);
+  } else {
+    if (state.unsubCppt) { state.unsubCppt(); state.unsubCppt = null; }
+    state.cpptCheckins = [];
+    state.cpptLoading = false;
+  }
   switchTab("cppt");
 }
 

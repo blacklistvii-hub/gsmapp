@@ -52,6 +52,7 @@ export function normalizeDivisi(d) {
 function cleanName(rawName) {
   let s = String(rawName || "")
     .replace(/\*/g, "")
+    .replace(/^nama\s*[:;.\-]\s*/i, "")
     .replace(/📌.*$/u, "")
     .replace(/\(.*?\)/g, "")
     .replace(/\(.*$/g, "")
@@ -104,14 +105,18 @@ export function canonicalKey(name, group = "", divisi = "") {
 }
 
 function nicePetugasName(sender) {
-  const s = String(sender || "").trim();
+  const s = String(sender || "").replace(/^\s*~\s*/, "").trim();
   const map = {
     "CS Griya Sehat Maryam": "CS GSM",
     "Master Topung Mita": "Kak Mita",
+    "Istri Sholehah": "Kak Mita",
     "+62 898-4751-488": "Tim GSM (488)",
+    "ADMIN MIHROB MARYAM": "Admin Mihrob",
+    "Master Syam Ajmal": "Admin GSM (Syam)",
     Anda: "Admin GSM (Syam)",
     Sazkia: "Sazkia"
   };
+  if (/justmalika/i.test(s)) return "Malika";
   return map[s] || s || "Tim GSM";
 }
 
@@ -188,21 +193,24 @@ function parseReportBody(body) {
     { re: /^KETUA DIVISI/i, val: "Ketua Divisi" },
     { re: /^PENGURUS/i, val: "Pengurus" },
     { re: /^SANTRI\s*\/?\s*SANTRIWATI/i, val: "Santri/Santriwati" },
+    { re: /^SANTRIWATI\b/i, val: "Santri/Santriwati" },
+    { re: /^SANTRI\b/i, val: "Santri/Santriwati" },
     { re: /^BABY TAHFIDZ/i, val: "Baby Tahfidz" },
+    { re: /^(?:HUSNUL|KHUSNUL)\s+KH[AO]TIMAH/i, val: "Khusnul Khotimah" },
     { re: /^DEWAN GURU/i, val: "Dewan Guru" }
   ];
 
-  const fieldRe = /^[-•–*]?\s*\*?\s*(keluhan|penanganan|keterangan|keterancgan|suhu|tensi|perkembangan|perkembangn|catatan|note|hasil berobat|hasil lab|asam urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
+  const fieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+awal|\s+hari\s+ini)?|penanganan(?:\s+yg\s+telah\s+diberikan)?|keterangan|keterancgan|suhu|tensi|perkembangan|perkembangn|catatan|note|hasil berobat|hasil lab|asam urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i].trim();
     if (!rawLine) continue;
-    if (/CATATAN PENTING DARI TIM GSM/i.test(rawLine)) break;
+    if (/CATATAN PENTING DARI TIM GSM|Nama tersebut diharapkan|diharapkan untuk melakukan istirahat/i.test(rawLine)) break;
 
     const cleanLine = rawLine.replace(/\*/g, "").trim();
     let matchedGroup = false;
     for (const gp of groupPatterns) {
-      if (gp.re.test(cleanLine) && cleanLine.length < 35) {
+      if (gp.re.test(cleanLine) && cleanLine.length < 40) {
         currentGroup = gp.val;
         matchedGroup = true;
         break;
@@ -211,7 +219,13 @@ function parseReportBody(body) {
     if (matchedGroup) continue;
 
     if (/^[▶▶️]/.test(rawLine)) {
-      currentDivisi = normalizeDivisi(rawLine.replace(/[▶▶️*]/g, "").trim());
+      const divTxt = normalizeDivisi(rawLine.replace(/[▶▶️*]/g, "").replace(/^divisi\s*:\s*/i, "Div. ").trim());
+      if (/^wakil pengasuh/i.test(divTxt)) { currentGroup = "Wakil Pengasuh"; currentDivisi = divTxt; }
+      else if (/^ketua divisi/i.test(divTxt)) { currentGroup = "Ketua Divisi"; currentDivisi = divTxt; }
+      else if (/^pengurus$/i.test(divTxt)) { currentGroup = "Pengurus"; currentDivisi = "Pengurus"; }
+      else if (/^(?:sd|baby|bbt|auladul)/i.test(divTxt)) { currentGroup = "Baby Tahfidz"; currentDivisi = divTxt; }
+      else if (/^(?:husnul|khusnul)\s+kh/i.test(divTxt)) { currentGroup = "Khusnul Khotimah"; currentDivisi = "Husnul Khatimah"; }
+      else currentDivisi = divTxt;
       continue;
     }
 
@@ -258,6 +272,8 @@ function parseReportBody(body) {
     if (fm) {
       let fk = fm[1].toLowerCase().trim();
       const fv = fm[2].replace(/^\*+|\*+$/g, "").trim();
+      if (fk.startsWith("keluhan")) fk = "keluhan";
+      if (fk.startsWith("penanganan")) fk = "penanganan";
       if (fk === "keterancgan") fk = "keterangan";
       if (fk === "perkembangn") fk = "perkembangan";
       if (fk === "note") fk = "catatan";
@@ -290,18 +306,46 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
   const cleaned = String(rawText || "").replace(/\u2060|\u200b|\u200e|\u200f|\ufeff/g, "");
   const reportMap = new Map();
 
-  // Detect format 1: iOS/Desktop bracket export [M/D/YY, H:MM:SS AM/PM] Sender: body
+  // Detect format 1A: iOS Indonesian bracket export [DD/MM/YY HH.MM.SS] Sender: body (no comma, dot time)
+  const hasIosIdBracket = /^\[\d{1,2}\/\d{1,2}\/\d{2,4}\s+\d{1,2}\.\d{2}(?:\.\d{2})?\]\s+[^:]+:/m.test(cleaned);
+  // Detect format 1B: iOS/Desktop bracket export [M/D/YY, H:MM:SS AM/PM] Sender: body
   const hasBracketExport = /\[\d{1,2}\/\d{1,2}\/\d{2,4},\s+\d{1,2}:\d{2}(?::\d{2})?\s*[AP]?M?\]/i.test(cleaned);
   // Detect format 2: Android dash export DD/MM/YY, HH.MM - Sender: body
   const hasDashExport = /^\d{1,2}\/\d{1,2}\/\d{2,4}[,\s]+\d{1,2}[:.]\d{2}\s*-\s*[^:]+:/m.test(cleaned);
 
-  if (hasBracketExport) {
+  const reportHeaderRe = /UPDATE\s+DATA\s+SAKIT|DATA\s+SAKIT\s+(?:SANTRI|MARYAM|ASHQAF)|REKAPAN\s+DATA\s+SAKIT/i;
+
+  if (hasIosIdBracket) {
+    const chunks = cleaned.split(/(?=^\[\d{1,2}\/\d{1,2}\/\d{2,4}\s+\d{1,2}\.\d{2})/m);
+    for (const c of chunks) {
+      const mm = c.match(/^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2})\.(\d{2})(?:\.\d{2})?\]\s+([^:]+):\s*([\s\S]*)/);
+      if (!mm) continue;
+      const [, p1, p2, yr, hr, min, sender, body] = mm;
+      if (!reportHeaderRe.test(body) || body.length < 150) continue;
+      const yearFull = yr.length === 2 ? `20${yr}` : yr;
+      const dNum = parseInt(p2, 10) <= 12 ? parseInt(p1, 10) : parseInt(p2, 10);
+      const mNum = parseInt(p2, 10) <= 12 ? parseInt(p2, 10) : parseInt(p1, 10);
+      const fallbackIso = `${yearFull}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
+      const h24 = parseInt(hr, 10);
+      const time24 = `${String(h24).padStart(2, "0")}:${min}`;
+
+      const meta = extractHeaderDateShift(body, fallbackIso, h24, time24);
+      if (!meta.isoDate) continue;
+      const entries = parseReportBody(body);
+      if (!entries.length) continue;
+      reportMap.set(`${meta.isoDate}_${meta.shift}`, {
+        ...meta,
+        sender: nicePetugasName(sender),
+        entries
+      });
+    }
+  } else if (hasBracketExport) {
     const chunks = cleaned.split(/(?=\[\d{1,2}\/\d{1,2}\/\d{2,4},\s+\d{1,2}:\d{2})/);
     for (const c of chunks) {
       const mm = c.match(/^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4}),\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?\]\s+([^:]+):\s*([\s\S]*)/i);
       if (!mm) continue;
       const [, p1, p2, yr, hr, min, ampm, sender, body] = mm;
-      if (!(/UPDATE DATA SAKIT|DATA SAKIT SANTRI/i.test(body)) || body.length < 200) continue;
+      if (!reportHeaderRe.test(body) || body.length < 150) continue;
       const yearFull = yr.length === 2 ? `20${yr}` : yr;
       const mNum = parseInt(p1, 10) <= 12 ? parseInt(p1, 10) : parseInt(p2, 10);
       const dNum = parseInt(p1, 10) <= 12 ? parseInt(p2, 10) : parseInt(p1, 10);
@@ -509,7 +553,9 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
         patientId: rec.id,
         name: rec.name,
         divisi: rec.divisi || "Umum",
-        keluhan: checkinDoc.keluhan.slice(0, 120),
+        keluhan: checkinDoc.keluhan.slice(0, 140),
+        penanganan: checkinDoc.penanganan.slice(0, 140),
+        hariKe: checkinDoc.hariKe || prevEntry?.hariKe || null,
         suhu: checkinDoc.suhu ?? prevEntry?.suhu ?? null,
         shifts: entryShifts
       };
