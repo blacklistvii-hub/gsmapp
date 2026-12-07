@@ -692,6 +692,41 @@ button, select, input, textarea {
 .pill-sembuh { background: var(--sembuh-bg); color: var(--sembuh); border: 1px solid var(--sembuh-border); }
 .pill-verified { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
 .pill-pending { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
+.pill-male { background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }
+.pill-female { background: #FCE7F3; color: #BE185D; border: 1px solid #FBCFE8; }
+.pill-pengurus { background: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
+.pill-santri { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+.p-demo-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.p-demo-pills .pill { font-size: 10.5px; padding: 2px 7px; }
+
+.cppt-meta-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.cppt-meta-edit label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cppt-meta-edit select {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff;
+  color: var(--text);
+}
 
 .p-flags { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0; }
 .flag-tag { font-size: 11px; font-weight: 700; background: var(--merah-bg); color: var(--merah); border: 1px solid var(--merah-border); padding: 3px 9px; border-radius: 7px; }
@@ -1335,7 +1370,31 @@ button, select, input, textarea {
 .raker-two-col { display: grid; grid-template-columns: 1fr; gap: 14px; }
 @media (min-width: 720px) { .raker-two-col { grid-template-columns: 1fr 1fr; } }
 
-/* Unit Chart Grid (Slide 12 — Interactive Drill-Down) */
+/* Demographic Strip & Unit Chart Grid (Slide 12 — Interactive Drill-Down) */
+.raker-demo-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.demo-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.demo-male { background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }
+.demo-female { background: #FCE7F3; color: #BE185D; border: 1px solid #FBCFE8; }
+.demo-pengurus { background: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
+.demo-santri { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+.demo-sep { color: var(--border-strong); font-weight: 800; }
+
 .unit-chart-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1368,9 +1427,35 @@ button, select, input, textarea {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--u-color, var(--primary)) 18%, transparent), var(--shadow-md);
   transform: translateY(-2px);
 }
-.unit-name { font-size: 12px; font-weight: 800; color: var(--text-secondary); min-height: 32px; }
+.unit-top-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.unit-name { font-size: 12px; font-weight: 800; color: var(--text-secondary); line-height: 1.25; }
+.unit-role-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1.5px 7px;
+  border-radius: 99px;
+}
+.unit-role-tag.is-pengurus { background: #FEF3C7; color: #B45309; }
+.unit-role-tag.is-santri { background: #ECFDF5; color: #047857; }
 .unit-num { font-family: 'JetBrains Mono', monospace; font-size: 24px; font-weight: 800; margin: 2px 0; color: var(--primary-deep); }
 .unit-meta { font-size: 10.5px; color: var(--text-muted); }
+.unit-gender-meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.ug-male { color: #0369A1; background: #E0F2FE; padding: 1.5px 6px; border-radius: 6px; }
+.ug-female { color: #BE185D; background: #FCE7F3; padding: 1.5px 6px; border-radius: 6px; }
+.filter-divider { color: var(--border-strong); align-self: center; font-weight: 700; margin: 0 2px; }
 .unit-tap-hint {
   margin-top: 8px;
   padding-top: 6px;

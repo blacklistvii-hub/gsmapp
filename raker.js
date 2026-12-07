@@ -169,19 +169,83 @@ export function formatMonthId(ym) {
   return `${months[m - 1] || m} ${y}`;
 }
 
+// Gender & Role (Pengurus vs Santri) inference — grounded in WA exports & explicit Firestore overrides
+const KNOWN_MALE_NAMES = new Set([
+  "harif", "arif", "rasyid", "rasid", "al fath", "alfath", "hasan", "husein", "husain", "husen",
+  "ghoni", "azmi", "aidan", "hameed", "hamid", "al fatih", "alfatih", "al farizi", "alfarizi",
+  "sophan", "syam", "nasril", "hendy", "hendi", "aji", "habib aji", "fakhrurrazi", "habib fakhrurrazi",
+  "adam", "anton", "arkan", "zamhur", "arham", "bandi", "musyafa", "ayah bg syam", "ayah bang syam", "fariz"
+]);
+
+const KNOWN_FEMALE_NAMES = new Set([
+  "dita", "ajeng", "dede", "arifah", "celfia", "laila", "muza", "yulia", "salsabila", "hasanah",
+  "mita", "elok", "elsya", "rani", "nazma", "hana", "raudah", "lathifah", "khanza", "putri",
+  "putri kesantrian", "putri gemar", "ananda", "avanza", "syifaullinnas", "zum", "naura",
+  "sazkia", "luthfia", "fia", "roya", "royya", "rini", "naila", "alifa", "rajwa", "siti", "siti rohayatun",
+  "atirah", "adira", "nurhaliza", "melda", "nanda", "naifah", "sukarti", "risti", "riska",
+  "parina", "juju", "neneng", "salwa", "ainna", "nisrina", "sareah", "resiya", "malika",
+  "yuna", "cinta", "baiti", "tanti", "atul", "mariani", "caca", "eca", "liza", "viola", "waliyyah", "resti"
+]);
+
+function normPersonKey(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/\(.*?\)/g, " ")
+    .replace(/^(kak|kk|ka|ustadzah|ustadz|ust|bg|bang|mbak|mba|adek|dek|ade|miss|ms|bu|ibu|pak|pakde|bapak|ummi|umi|oma|uti|habib|mas)\s+/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function inferPatientGender(p) {
+  if (p?.gender === "L" || p?.gender === "P") return p.gender;
+  const lowName = String(p?.name || "").trim().toLowerCase();
+  if (/^(bang|bg|pak|pakde|bapak|ayah|habib|ustadz\b|ust\b|mr\.?|mas\b|abi\b|kakek)\b/i.test(lowName)) return "L";
+  if (/^(ustadzah|ustdz|bu\b|ibu\b|ummi|umi\b|oma\b|uti\b|mbak|mba\b|miss\b|ms\b|bunda|nyai|ny\.|jiddah)/i.test(lowName)) return "P";
+  const key = normPersonKey(lowName);
+  const firstWord = key.split(" ")[0];
+  if (KNOWN_MALE_NAMES.has(key) || KNOWN_MALE_NAMES.has(firstWord)) return "L";
+  if (KNOWN_FEMALE_NAMES.has(key) || KNOWN_FEMALE_NAMES.has(firstWord)) return "P";
+  if (/^(kak|kk|ka)\b/i.test(lowName)) return "P";
+  const ctx = `${p?.group || ""} ${p?.divisi || ""}`.toLowerCase();
+  if (/maryam|santriwati|khusnul|husnul/i.test(ctx)) return "P";
+  if (/ashqaf/i.test(ctx)) return "L";
+  return "P";
+}
+
+export function inferPatientRole(p) {
+  if (p?.roleType === "pengurus" || p?.roleType === "santri") return p.roleType;
+  const grp = String(p?.group || "").toLowerCase();
+  const div = String(p?.divisi || "").toLowerCase();
+  const nm = String(p?.name || "").toLowerCase();
+  if (/wakil pengasuh|ketua divisi|dewan guru|pimpinan|keluarga pengurus/i.test(`${grp} ${div}`)) {
+    return "pengurus";
+  }
+  if (/pengurus/i.test(grp)) {
+    const isChildClass = /^(auladul|aulaadul|bbt|baby\b|madrasah\s+baitullah)/i.test(div.trim()) && !/div\.?/i.test(div);
+    const hasSeniorTitle = /^(kak|kk|bang|bg|ustadz|bu|ibu|pak|habib|ummi)/i.test(nm);
+    if (isChildClass && !hasSeniorTitle) return "santri";
+    return "pengurus";
+  }
+  return "santri";
+}
+
 // Classify patient into the 4 standard Raker Units + Pengurus (Slide 12)
 export function classifyRakerUnit(p) {
   const txt = `${p.group || ""} ${p.divisi || ""} ${p.name || ""}`.toLowerCase();
-  if (/khusnul|husnul\s*khotimah|husnul\s*khatimah|uti\s+|oma\s+|jiddah|lansia/i.test(txt)) {
+  const gender = inferPatientGender(p);
+  const role = inferPatientRole(p);
+  if (/khusnul|husnul\s*khotimah|husnul\s*khatimah|uti\s+|oma\s+|jiddah|lansia|\bbu\s+rini\b/i.test(txt)) {
     return "Khusnul Khotimah";
   }
-  if (/baby|bbt|auladul|aulaadul|baitullah|sd\b/i.test(txt)) {
-    return "Baby, Auladul & SD";
-  }
-  if (/wakil pengasuh|ketua divisi|pengurus|dewan guru/i.test(p.group || "")) {
+  if (role === "pengurus") {
     return "Pengurus & Pimpinan";
   }
-  if (/maryam/i.test(txt)) {
+  if (/baby|bbt|auladul|aulaadul|baitullah|\bsd\b/i.test(txt)) {
+    return "Baby, Auladul & SD";
+  }
+  if (/maryam/i.test(txt) || gender === "P") {
     return "Maryam College";
   }
   return "Ashqaf Millenial";
@@ -243,7 +307,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     "Pengurus & Pimpinan": "#D97706",
     "Khusnul Khotimah": "#DB2777"
   };
-  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, color: unitColors[u], patients: [] }]));
+  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, laki: 0, perempuan: 0, pengurus: 0, santri: 0, color: unitColors[u], patients: [] }]));
 
   // Longest Illness (Slide 13)
   const longestList = [...monthPatients]
@@ -305,12 +369,25 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   // Staff check activity count (from latestCheckin.petugas & checkins)
   const staffCounts = new Map();
   let clusterCount = 0;
+  let totalLaki = 0;
+  let totalPerempuan = 0;
+  let totalPengurus = 0;
+  let totalSantri = 0;
 
   monthPatients.forEach(p => {
     const unit = classifyRakerUnit(p);
+    const gender = inferPatientGender(p);
+    const roleType = inferPatientRole(p);
+
     unitCounts[unit].total += 1;
     if (p.status === "aktif") unitCounts[unit].aktif += 1;
     else unitCounts[unit].sembuh += 1;
+
+    if (gender === "L") { unitCounts[unit].laki += 1; totalLaki += 1; }
+    else { unitCounts[unit].perempuan += 1; totalPerempuan += 1; }
+
+    if (roleType === "pengurus") { unitCounts[unit].pengurus += 1; totalPengurus += 1; }
+    else { unitCounts[unit].santri += 1; totalSantri += 1; }
 
     if (p.isCluster) clusterCount += 1;
 
@@ -318,7 +395,10 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     unitCounts[unit].patients.push({
       id: p.id,
       name: p.name,
+      group: p.group || "-",
       divisi: p.divisi || p.group || "-",
+      gender,
+      roleType,
       status: p.status || "aktif",
       triage: p.triage || "hijau",
       hariKe: p.currentHariKe || 1,
@@ -389,6 +469,10 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     ttvCompliancePct,
     avgDuration,
     clusterCount,
+    totalLaki,
+    totalPerempuan,
+    totalPengurus,
+    totalSantri,
     unitCounts,
     unitOrder,
     longestList,

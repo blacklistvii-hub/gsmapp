@@ -16,6 +16,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
   deleteDoc,
   onSnapshot,
   writeBatch,
@@ -30,8 +31,10 @@ import {
   formatRp,
   formatMonthId,
   classifyRakerUnit,
+  inferPatientGender,
+  inferPatientRole,
   computeMonthlyRakerAnalytics
-} from "./raker.js?v=16";
+} from "./raker.js?v=17";
 import { parseWhatsAppText, buildMergePlan } from "./wa-import.js?v=14";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
@@ -120,6 +123,8 @@ const state = {
   selectedRekapDate: null,
   selectedRakerUnit: null,
   rakerUnitStatusFilter: "semua",
+  rakerUnitGenderFilter: "semua",
+  rakerUnitRoleFilter: "semua",
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -835,12 +840,22 @@ function renderPatientCard(p) {
     ? `<div class="p-flags">${p.flags.map(f => `<span class="flag-tag ${/Klaster/i.test(f) ? "flag-cluster" : ""}">${esc(f)}</span>`).join("")}</div>`
     : "";
 
+  const gender = inferPatientGender(p);
+  const roleType = inferPatientRole(p);
+  const genderPill = gender === "L"
+    ? `<span class="pill pill-male">♂️ Laki-laki</span>`
+    : `<span class="pill pill-female">♀️ Perempuan</span>`;
+  const rolePill = roleType === "pengurus"
+    ? `<span class="pill pill-pengurus">👔 Pengurus</span>`
+    : `<span class="pill pill-santri">🎓 Santri</span>`;
+
   return `
     <article class="p-card triage-${p.triage}">
       <div class="p-head">
         <div>
           <div class="p-name">${esc(p.name)}</div>
           <div class="p-sub">${esc(p.group)} • ${esc(p.divisi)}</div>
+          <div class="p-demo-pills">${genderPill}${rolePill}</div>
         </div>
         <div class="p-badges">
           <span class="pill pill-${p.triage}">${triageLabel}</span>
@@ -967,16 +982,41 @@ function renderCppt() {
         `;
       }).join("");
 
+  const cpptGender = inferPatientGender(p);
+  const cpptRole = inferPatientRole(p);
+  const cpptUnit = classifyRakerUnit(p);
+  const cpptMetaEditHtml = canWriteClinical()
+    ? `<div class="cppt-meta-edit no-print">
+         <label>Jenis Kelamin:
+           <select onchange="app.updatePatientMeta('${esc(p.id)}','gender',this.value)">
+             <option value="L" ${cpptGender === "L" ? "selected" : ""}>♂️ Laki-laki</option>
+             <option value="P" ${cpptGender === "P" ? "selected" : ""}>♀️ Perempuan</option>
+           </select>
+         </label>
+         <label>Status Peran:
+           <select onchange="app.updatePatientMeta('${esc(p.id)}','roleType',this.value)">
+             <option value="pengurus" ${cpptRole === "pengurus" ? "selected" : ""}>👔 Pengurus</option>
+             <option value="santri" ${cpptRole === "santri" ? "selected" : ""}>🎓 Santri</option>
+           </select>
+         </label>
+       </div>`
+    : "";
+
   wrap.innerHTML = `
     <div class="cppt-hero">
       <div class="cppt-hero-top">
         <div>
           <div class="cppt-id">${esc(p.id)}</div>
           <div class="cppt-name">${esc(p.name)}</div>
-          <div class="muted-sm">${esc(p.group)} • ${esc(p.divisi)} • Masuk: ${formatDateId(p.firstSeen)}</div>
+          <div class="muted-sm">${esc(p.group)} • ${esc(p.divisi)} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}</div>
+          <div class="p-demo-pills" style="margin-top:6px;">
+            <span class="pill ${cpptGender === "L" ? "pill-male" : "pill-female"}">${cpptGender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
+            <span class="pill ${cpptRole === "pengurus" ? "pill-pengurus" : "pill-santri"}">${cpptRole === "pengurus" ? "👔 Pengurus" : "🎓 Santri"}</span>
+          </div>
         </div>
         <span class="pill pill-${p.triage}">${triageLabel}</span>
       </div>
+      ${cpptMetaEditHtml}
       ${flagsHtml}
       ${ctaHtml}
     </div>
@@ -1124,17 +1164,37 @@ function renderRekap() {
   document.getElementById("btnKpiViewDetail").classList.toggle("btn-sm-primary", state.kpiView === "detail");
   renderRakerKpiSection(rakerDoc, a);
 
-  // MODUL 2: Unit Breakdown (4 Unit + Pengurus — Slide 12, interaktif klik)
+  // MODUL 2: Unit Breakdown (4 Unit + Pengurus — Slide 12, interaktif klik + Gender L/P + Pengurus vs Santri)
   document.getElementById("rakerUnitTotalBadge").textContent = `${a.totalPatients} pasien`;
+  const demoBar = document.getElementById("rakerDemoSummary");
+  if (demoBar) {
+    demoBar.innerHTML = `
+      <span class="demo-chip demo-male">♂️ Laki-laki: <strong>${a.totalLaki}</strong></span>
+      <span class="demo-chip demo-female">♀️ Perempuan: <strong>${a.totalPerempuan}</strong></span>
+      <span class="demo-sep">•</span>
+      <span class="demo-chip demo-pengurus">👔 Pengurus: <strong>${a.totalPengurus}</strong></span>
+      <span class="demo-chip demo-santri">🎓 Santri: <strong>${a.totalSantri}</strong></span>
+    `;
+  }
   document.getElementById("rakerUnitChart").innerHTML = a.unitOrder.map(unitName => {
     const u = a.unitCounts[unitName];
     const isSel = state.selectedRakerUnit === unitName;
     const safeArg = esc(unitName.replace(/'/g, "\\'"));
+    const roleTag = unitName === "Pengurus & Pimpinan"
+      ? `<span class="unit-role-tag is-pengurus">👔 Pengurus</span>`
+      : `<span class="unit-role-tag is-santri">🎓 Santri</span>`;
     return `
       <button type="button" class="unit-card ${isSel ? "selected" : ""}" style="--u-color:${u.color};border-top-color:${u.color}" onclick="app.selectRakerUnit('${safeArg}')">
-        <div class="unit-name">${esc(unitName)}</div>
+        <div class="unit-top-row">
+          <div class="unit-name">${esc(unitName)}</div>
+          ${roleTag}
+        </div>
         <div class="unit-num" style="color:${u.color}">${u.total}</div>
         <div class="unit-meta">✅ ${u.sembuh} sembuh • ⏳ ${u.aktif} aktif</div>
+        <div class="unit-gender-meta">
+          <span class="ug-male">♂️ ${u.laki} L</span>
+          <span class="ug-female">♀️ ${u.perempuan} P</span>
+        </div>
         <div class="unit-tap-hint">${isSel ? "▴ Tutup daftar" : "▾ Lihat data"}</div>
       </button>
     `;
@@ -1445,7 +1505,14 @@ function renderRakerUnitDetail(analytics) {
   const u = analytics.unitCounts[unitName];
   const allPts = u.patients || [];
   const flt = state.rakerUnitStatusFilter || "semua";
-  const list = flt === "semua" ? allPts : allPts.filter(p => p.status === flt);
+  const gFlt = state.rakerUnitGenderFilter || "semua";
+  const rFlt = state.rakerUnitRoleFilter || "semua";
+  const list = allPts.filter(p => {
+    if (flt !== "semua" && p.status !== flt) return false;
+    if (gFlt !== "semua" && p.gender !== gFlt) return false;
+    if (rFlt !== "semua" && p.roleType !== rFlt) return false;
+    return true;
+  });
 
   const triageBadge = (p) => {
     if (p.status === "sembuh") return `<span class="pill pill-sembuh">✅ Sembuh</span>`;
@@ -1463,7 +1530,7 @@ function renderRakerUnitDetail(analytics) {
           <span class="unit-color-dot" style="background:${u.color}"></span>
           <span>Data Pasien — ${esc(unitName)}</span>
         </div>
-        <div class="muted-sm">${analytics.monthLabel} • ${u.total} pasien (${u.aktif} aktif, ${u.sembuh} sembuh) • Ketuk nama untuk buka CPPT</div>
+        <div class="muted-sm">${analytics.monthLabel} • ${u.total} pasien (♂️ ${u.laki} Laki-laki, ♀️ ${u.perempuan} Perempuan • 👔 ${u.pengurus} Pengurus, 🎓 ${u.santri} Santri) • Ketuk nama untuk buka CPPT</div>
       </div>
       <button type="button" class="unit-close-btn" onclick="app.selectRakerUnit(null)" title="Tutup panel">✕ Tutup</button>
     </div>
@@ -1472,6 +1539,10 @@ function renderRakerUnitDetail(analytics) {
       <button type="button" class="chip ${flt === "semua" ? "active" : ""}" onclick="app.setRakerUnitFilter('semua')">Semua (${u.total})</button>
       <button type="button" class="chip ${flt === "aktif" ? "active" : ""}" onclick="app.setRakerUnitFilter('aktif')">⏳ Aktif (${u.aktif})</button>
       <button type="button" class="chip ${flt === "sembuh" ? "active" : ""}" onclick="app.setRakerUnitFilter('sembuh')">✅ Sembuh (${u.sembuh})</button>
+      <span class="filter-divider">|</span>
+      <button type="button" class="chip ${gFlt === "semua" ? "active" : ""}" onclick="app.setRakerUnitGenderFilter('semua')">L &amp; P</button>
+      <button type="button" class="chip ${gFlt === "L" ? "active" : ""}" onclick="app.setRakerUnitGenderFilter('L')">♂️ Laki-laki (${u.laki})</button>
+      <button type="button" class="chip ${gFlt === "P" ? "active" : ""}" onclick="app.setRakerUnitGenderFilter('P')">♀️ Perempuan (${u.perempuan})</button>
     </div>
 
     <div class="unit-patient-list">
@@ -1483,6 +1554,10 @@ function renderRakerUnitDetail(analytics) {
                   <span class="unit-p-idx">${idx + 1}.</span>
                   <strong>${esc(p.name)}</strong>
                   <span class="muted-sm">(${esc(p.divisi)})</span>
+                </div>
+                <div class="p-demo-pills" style="margin:3px 0 4px;">
+                  <span class="pill ${p.gender === "L" ? "pill-male" : "pill-female"}">${p.gender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
+                  <span class="pill ${p.roleType === "pengurus" ? "pill-pengurus" : "pill-santri"}">${p.roleType === "pengurus" ? "👔 Pengurus" : "🎓 Santri"}</span>
                 </div>
                 <div class="unit-p-keluhan">${esc(p.keluhan)}</div>
                 ${p.penanganan && p.penanganan !== "-" ? `<div class="unit-p-tx">💊 ${esc(p.penanganan).slice(0, 110)}${p.penanganan.length > 110 ? "…" : ""}</div>` : ""}
@@ -1500,7 +1575,7 @@ function renderRakerUnitDetail(analytics) {
               </div>
             </div>
           `).join("")
-        : `<div class="empty-state" style="padding:20px;">Tidak ada pasien dengan status <strong>${esc(flt)}</strong> di kategori ${esc(unitName)}.</div>`
+        : `<div class="empty-state" style="padding:20px;">Tidak ada pasien sesuai filter pada kategori ${esc(unitName)}.</div>`
       }
     </div>
   `;
@@ -1512,6 +1587,8 @@ function selectRakerUnit(unitName) {
   } else {
     state.selectedRakerUnit = unitName;
     state.rakerUnitStatusFilter = "semua";
+    state.rakerUnitGenderFilter = "semua";
+    state.rakerUnitRoleFilter = "semua";
   }
   renderRekap();
   if (state.selectedRakerUnit) {
@@ -1524,6 +1601,30 @@ function selectRakerUnit(unitName) {
 function setRakerUnitFilter(flt) {
   state.rakerUnitStatusFilter = flt;
   renderRekap();
+}
+
+function setRakerUnitGenderFilter(gFlt) {
+  state.rakerUnitGenderFilter = gFlt;
+  renderRekap();
+}
+
+async function updatePatientMeta(patientId, field, value) {
+  if (!canWriteClinical()) return;
+  if (field !== "gender" && field !== "roleType") return;
+  try {
+    await updateDoc(doc(db, "patients", patientId), {
+      [field]: value,
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    });
+    showToast(field === "gender"
+      ? `✅ Jenis kelamin diperbarui (${value === "L" ? "Laki-laki" : "Perempuan"})`
+      : `✅ Status peran diperbarui (${value === "pengurus" ? "Pengurus" : "Santri"})`
+    );
+  } catch (err) {
+    console.error(err);
+    showToast("❌ Gagal memperbarui data pasien: " + err.message);
+  }
 }
 
 function selectRakerMonth(ym) {
@@ -2173,11 +2274,19 @@ async function submitCheckin(e) {
   }
 }
 
+function onNewPatientGroupChange() {
+  const grp = document.getElementById("npGroup")?.value || "";
+  const roleEl = document.getElementById("npRoleType");
+  if (!roleEl) return;
+  roleEl.value = /pengurus|ketua divisi|wakil pengasuh|keluarga/i.test(grp) ? "pengurus" : "santri";
+}
+
 function openNewPatientModal() {
   if (!canWriteClinical()) return;
   document.getElementById("newPatientForm").reset();
   const sdEl = document.getElementById("npStartDate");
   if (sdEl) sdEl.value = state.todayIso;
+  onNewPatientGroupChange();
   document.getElementById("modalNewPatient").classList.remove("hidden");
 }
 
@@ -2190,6 +2299,8 @@ async function submitNewPatient(e) {
   try {
     const name = document.getElementById("npName").value.trim().slice(0, 100);
     const group = document.getElementById("npGroup").value;
+    const gender = document.getElementById("npGender")?.value || inferPatientGender({ name, group });
+    const roleType = document.getElementById("npRoleType")?.value || inferPatientRole({ name, group });
     const divisi = document.getElementById("npDivisi").value.trim().slice(0, 80);
     const startDateRaw = document.getElementById("npStartDate")?.value || state.todayIso;
     const onsetIso = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) && startDateRaw <= state.todayIso ? startDateRaw : state.todayIso;
@@ -2237,6 +2348,8 @@ async function submitNewPatient(e) {
       name,
       group,
       divisi,
+      gender,
+      roleType,
       firstSeen: onsetIso,
       lastSeen: state.todayIso,
       triage,
@@ -2560,13 +2673,13 @@ window.app = {
   loginWithGoogle, logout, copyPendingEmail,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, selectRekapDate,
-  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setKpiView, selectKpiMember,
+  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, updatePatientMeta, setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,
   printRakerPdf, exportRakerCsv,
   openCheckinModal, evaluateLiveFormFlags, submitCheckin,
-  openNewPatientModal, submitNewPatient,
+  openNewPatientModal, onNewPatientGroupChange, submitNewPatient,
   openDischargeModal, submitDischarge,
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
