@@ -1789,6 +1789,85 @@ button, select, input, textarea {
 }
 
 .compare-strip-wrap { margin-bottom: 12px; }
+.raker-chart-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 13px 14px;
+  margin-bottom: 12px;
+}
+.raker-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.raker-chart-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--primary-deep);
+  margin-bottom: 8px;
+}
+.raker-chart-head .raker-chart-title { margin-bottom: 0; }
+.chart-legend-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.chart-legend-inline span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.chart-legend-inline i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.donut-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: center;
+}
+@media (min-width: 560px) {
+  .donut-layout { grid-template-columns: 160px 1fr; }
+}
+.donut-svg {
+  margin: 0 auto;
+  display: block;
+}
+.donut-legend,
+.jika-chart-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.svg-leg-row { display: flex; flex-direction: column; gap: 4px; }
+.svg-leg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.svg-leg-track {
+  height: 8px;
+  background: #E2EAE6;
+  border-radius: 99px;
+  overflow: hidden;
+}
+.svg-leg-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.35s ease;
+}
 .compare-3cards {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1835,10 +1914,11 @@ button, select, input, textarea {
   .print-only-header { display: block !important; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 2px solid #059669; }
   .card-block { break-inside: avoid; box-shadow: none; border: 1px solid #CBD5E1; margin-bottom: 10px; }
   .raker-table { min-width: 0; font-size: 10.5px; }
-  .jika-total-bar, .unit-card, .demo-chip, .ug-male, .ug-female, .unit-role-tag, .pill, .day-bar-rect, .div-bar-fill, .alami-bar-fill, .score-pill, .delta-pill, .unit-cat-badge, .cmp-mini-card, .col-curr {
+  .jika-total-bar, .unit-card, .demo-chip, .ug-male, .ug-female, .unit-role-tag, .pill, .day-bar-rect, .div-bar-fill, .alami-bar-fill, .score-pill, .delta-pill, .unit-cat-badge, .cmp-mini-card, .col-curr, .svg-leg-fill, .raker-chart-box, .chart-legend-inline i {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+  .donut-layout { grid-template-columns: 160px 1fr !important; }
 
   /* In full print, keep expanded unit detail panel hidden unless specifically printing Poin 2 */
   body:not(.raker-print-p2) #rakerUnitDetailPanel { display: none !important; }

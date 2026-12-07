@@ -1224,6 +1224,205 @@ function getEffectiveRakerDoc(monthId, analytics) {
   };
 }
 
+function buildUnitGroupedBarSvg(a, cmp3) {
+  const units = a.unitOrder;
+  const shortNames = {
+    "Maryam College": "Maryam",
+    "Ashqaf Millenial": "Ashqaf",
+    "Baby, Auladul & SD": "Baby/SD",
+    "Pengurus & Pimpinan": "Pengurus",
+    "Khusnul Khotimah": "Khusnul K."
+  };
+
+  if (a.isFullYear) {
+    // Donut + Proportion Bars for Full Year 2026
+    const total = Math.max(1, a.totalPatients);
+    const items = units.map(u => ({
+      name: u,
+      short: shortNames[u] || u,
+      val: a.unitCounts[u].total,
+      pct: Math.round((a.unitCounts[u].total / total) * 100),
+      color: a.unitCounts[u].color
+    }));
+    const R = 56, C = 2 * Math.PI * R;
+    let offset = 0;
+    const arcs = items.filter(it => it.val > 0).map(it => {
+      const len = (it.val / total) * C;
+      const seg = `<circle cx="76" cy="76" r="${R}" fill="none" stroke="${it.color}" stroke-width="22" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 76 76)"/>`;
+      offset += len;
+      return seg;
+    }).join("");
+    const barsHtml = items.map(it => `
+      <div class="svg-leg-row">
+        <div class="svg-leg-top">
+          <span><span class="unit-color-dot" style="display:inline-block;background:${it.color};margin-right:6px;"></span><strong>${esc(it.name)}</strong></span>
+          <span class="mono"><strong>${it.val}</strong> (${it.pct}%)</span>
+        </div>
+        <div class="svg-leg-track"><div class="svg-leg-fill" style="width:${Math.max(2, it.pct)}%;background:${it.color};"></div></div>
+      </div>
+    `).join("");
+    return `
+      <div class="raker-chart-title">📈 Diagram Proporsi Pasien per Unit — Setahun 2026</div>
+      <div class="donut-layout">
+        <svg class="donut-svg" viewBox="0 0 152 152" width="152" height="152" role="img" aria-label="Diagram Proporsi Unit 2026">
+          <circle cx="76" cy="76" r="${R}" fill="none" stroke="#E2EAE6" stroke-width="22"/>
+          ${arcs}
+          <text x="76" y="72" text-anchor="middle" font-size="22" font-weight="800" fill="#022C22" font-family="JetBrains Mono">${a.totalPatients}</text>
+          <text x="76" y="89" text-anchor="middle" font-size="10" font-weight="700" fill="#64748B">PASIEN 2026</text>
+        </svg>
+        <div class="donut-legend">${barsHtml}</div>
+      </div>
+    `;
+  }
+
+  // Monthly Mode: 3-Month Grouped Bar Chart (M-2, M-1, M) across 5 units
+  const [s2, s1, s0] = cmp3.snapshots;
+  const cols = ["#94A3B8", "#38BDF8", "#059669"];
+  const labels = [s2.shortLabel, s1.shortLabel, s0.shortLabel];
+  const valsPerUnit = units.map(u => [
+    s2.unitTotals?.[u] ?? 0,
+    s1.unitTotals?.[u] ?? 0,
+    a.unitCounts[u].total ?? 0
+  ]);
+  const maxV = Math.max(4, ...valsPerUnit.flat());
+  const W = 640, H = 200, padL = 34, padR = 16, padT = 24, padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const grpW = plotW / units.length;
+  const barW = 20, gap = 5;
+
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map(f => {
+    const y = padT + plotH * (1 - f);
+    const v = Math.round(maxV * f);
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#E2EAE6" stroke-dasharray="${f === 0 ? "" : "3 3"}"/>
+      <text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#64748B" font-family="JetBrains Mono">${v}</text>
+    `;
+  }).join("");
+
+  const groupsSvg = units.map((u, ui) => {
+    const cx = padL + grpW * ui + grpW / 2;
+    const totalW = barW * 3 + gap * 2;
+    const startX = cx - totalW / 2;
+    const bars = valsPerUnit[ui].map((val, bi) => {
+      const h = val > 0 ? Math.max(4, (val / maxV) * plotH) : 2;
+      const x = startX + bi * (barW + gap);
+      const y = padT + plotH - h;
+      const fill = bi === 2 ? a.unitCounts[u].color : cols[bi];
+      return `
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="4" fill="${fill}" opacity="${bi === 2 ? "1" : "0.85"}"/>
+        ${val > 0 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="${bi === 2 ? "800" : "600"}" fill="${bi === 2 ? "#022C22" : "#475569"}" font-family="JetBrains Mono">${val}</text>` : ""}
+      `;
+    }).join("");
+    return `
+      ${bars}
+      <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">${esc(shortNames[u] || u)}</text>
+    `;
+  }).join("");
+
+  return `
+    <div class="raker-chart-head">
+      <div class="raker-chart-title">📊 Diagram Perbandingan 3 Bulan per Unit</div>
+      <div class="chart-legend-inline">
+        <span><i style="background:${cols[0]}"></i>${esc(labels[0])}</span>
+        <span><i style="background:${cols[1]}"></i>${esc(labels[1])}</span>
+        <span><i style="background:${cols[2]}"></i><strong>${esc(labels[2])}</strong> (warna unit)</span>
+      </div>
+    </div>
+    <div class="svg-chart-wrap">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;display:block;margin:0 auto;" role="img" aria-label="Diagram Perbandingan 3 Bulan per Unit">
+        ${gridLines}
+        ${groupsSvg}
+      </svg>
+    </div>
+  `;
+}
+
+function buildFourPillarsSvg(pt) {
+  const items = [
+    { name: "🌿 Herbal (Alami)", val: pt.herbal || 0, color: "#059669" },
+    { name: "🤲 Terapi (Alami)", val: pt.terapi || 0, color: "#0D9488" },
+    { name: "💊 Obat Medis", val: pt.obat || 0, color: "#DC2626" },
+    { name: "🏥 Medis & Rujukan", val: pt.medis || 0, color: "#0284C7" }
+  ];
+  const total = items.reduce((s, x) => s + x.val, 0);
+  if (total === 0) return `<div class="muted-sm">Belum ada data tindakan pada periode ini untuk ditampilkan sebagai diagram.</div>`;
+
+  const R = 56, C = 2 * Math.PI * R;
+  let offset = 0;
+  const arcs = items.filter(it => it.val > 0).map(it => {
+    const len = (it.val / total) * C;
+    const seg = `<circle cx="76" cy="76" r="${R}" fill="none" stroke="${it.color}" stroke-width="22" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 76 76)"/>`;
+    offset += len;
+    return seg;
+  }).join("");
+
+  const maxV = Math.max(...items.map(i => i.val), 1);
+  const barsHtml = items.map(it => {
+    const pct = Math.round((it.val / total) * 100);
+    const barW = Math.round((it.val / maxV) * 100);
+    return `
+      <div class="svg-leg-row">
+        <div class="svg-leg-top">
+          <span><span class="unit-color-dot" style="display:inline-block;background:${it.color};margin-right:6px;"></span><strong>${it.name}</strong></span>
+          <span class="mono"><strong>${it.val}x</strong> (${pct}%)</span>
+        </div>
+        <div class="svg-leg-track"><div class="svg-leg-fill" style="width:${Math.max(2, barW)}%;background:${it.color};"></div></div>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="raker-chart-title">🍩 Diagram Proporsi 4 Pilar Penanganan (${total}x total tindakan)</div>
+    <div class="donut-layout">
+      <svg class="donut-svg" viewBox="0 0 152 152" width="152" height="152" role="img" aria-label="Diagram Donut 4 Pilar Penanganan">
+        <circle cx="76" cy="76" r="${R}" fill="none" stroke="#E2EAE6" stroke-width="22"/>
+        ${arcs}
+        <text x="76" y="72" text-anchor="middle" font-size="22" font-weight="800" fill="#059669" font-family="JetBrains Mono">${pt.alamiRatioPct}%</text>
+        <text x="76" y="89" text-anchor="middle" font-size="9.5" font-weight="800" fill="#065F46">ALAMI</text>
+      </svg>
+      <div class="donut-legend">${barsHtml}</div>
+    </div>
+  `;
+}
+
+function buildJikaChartHtml(jikaList, grandTotal) {
+  const palette = ["#059669", "#0D9488", "#0284C7", "#D97706", "#7C3AED", "#DB2777"];
+  const rows = (jikaList || [])
+    .map((it, idx) => ({
+      label: it.label,
+      count: Number(it.count) || 0,
+      unit: it.unit || "sesi",
+      sub: (Number(it.count) || 0) * (Number(it.unitPrice) || 0),
+      color: palette[idx % palette.length]
+    }))
+    .sort((a, b) => b.sub - a.sub);
+
+  const maxSub = Math.max(...rows.map(r => r.sub), 1);
+  const denom = Math.max(1, grandTotal);
+
+  return `
+    <div class="raker-chart-box" style="margin-bottom:12px;">
+      <div class="raker-chart-title">💰 Diagram Kontribusi Penghematan Layanan Internal GSM</div>
+      <div class="jika-chart-bars">
+        ${rows.map(r => {
+          const pct = Math.round((r.sub / denom) * 100);
+          const wPct = r.sub > 0 ? Math.max(4, Math.round((r.sub / maxSub) * 100)) : 0;
+          return `
+            <div class="svg-leg-row">
+              <div class="svg-leg-top">
+                <span><span class="unit-color-dot" style="display:inline-block;background:${r.color};margin-right:6px;"></span><strong>${esc(r.label)}</strong> <span class="muted-sm">(${r.count} ${esc(r.unit)})</span></span>
+                <span class="mono"><strong>${formatRp(r.sub)}</strong> <span class="muted-sm">(${pct}%)</span></span>
+              </div>
+              <div class="svg-leg-track" style="height:10px;"><div class="svg-leg-fill" style="width:${wPct}%;background:${r.color};"></div></div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `;
+}
+
 function renderRekap() {
   const months = getAvailableRakerMonths();
   if (!months.includes(state.selectedRakerMonth)) {
@@ -1318,6 +1517,9 @@ function renderRekap() {
       <span class="demo-chip demo-santri">🎓 Santri: <strong>${a.totalSantri}</strong></span>
     `;
   }
+  const unitSvgEl = document.getElementById("rakerUnitSvgChart");
+  if (unitSvgEl) unitSvgEl.innerHTML = buildUnitGroupedBarSvg(a, cmp3);
+
   document.getElementById("rakerUnitChart").innerHTML = a.unitOrder.map(unitName => {
     const u = a.unitCounts[unitName];
     const isSel = state.selectedRakerUnit === unitName;
@@ -1642,6 +1844,8 @@ function renderRekap() {
       </div>
     `;
   }
+  const pillarSvgEl = document.getElementById("rakerPillarSvgChart");
+  if (pillarSvgEl) pillarSvgEl.innerHTML = buildFourPillarsSvg(pt);
   document.getElementById("rakerAlamiBadge").textContent = `Pendekatan Alami ${pt.alamiRatioPct}%`;
   document.getElementById("rakerAlamiBarWrap").innerHTML = `
     <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
@@ -1736,7 +1940,10 @@ function renderRekap() {
     </div>
   `;
 
+  const jikaChartHtml = buildJikaChartHtml(jikaList, grandTotalJika);
+
   document.getElementById("rakerJikaContainer").innerHTML = `
+    ${jikaChartHtml}
     <div class="jika-grid">${jikaCards}</div>
     <div class="jika-total-bar">
       <div>
