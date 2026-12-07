@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=18" />
 </head>
 <body>
 
@@ -204,7 +204,7 @@
           <div class="raker-controls no-print">
             <select id="rakerMonthSelect" class="select-input raker-month-sel" onchange="app.selectRakerMonth(this.value)"></select>
             <button class="btn-secondary raker-btn hidden" id="btnOpenWaImportRaker" onclick="app.openWaImportModal()">📥 Impor WA</button>
-            <button class="btn-primary raker-btn" onclick="app.printRakerPdf()">🖨️ Cetak / PDF</button>
+            <button class="btn-primary raker-btn" onclick="app.printRakerPdf('all')">🖨️ Cetak Semua</button>
             <button class="btn-secondary raker-btn" onclick="app.exportRakerCsv()">📊 Excel (CSV)</button>
           </div>
         </div>
@@ -220,7 +220,7 @@
         <div class="stat-summary-grid" id="monthlyStatsGrid"></div>
 
         <!-- MODUL 1B: KPI TIM GSM (6 ANGGOTA) & ZONA AMAL SHOLEH -->
-        <div class="card-block">
+        <div class="card-block" id="rakerSec1">
           <div class="card-block-head">
             <div>
               <h3>1. KPI Tim GSM &amp; Zona Amal Sholeh</h3>
@@ -231,6 +231,7 @@
               <button class="btn-sm" id="btnKpiViewZona" onclick="app.setKpiView('zona')">Zona Amal Sholeh</button>
               <button class="btn-sm" id="btnKpiViewDetail" onclick="app.setKpiView('detail')">Detail KPI</button>
               <button class="btn-sm btn-sm-primary hidden" id="btnEditKpi" onclick="app.openKpiEditorModal()">🛡️ Denda &amp; Zona</button>
+              <button class="btn-sm btn-print-sec" onclick="app.printRakerPdf('p1')" title="Cetak PDF khusus Poin 1">🖨️ PDF Poin 1</button>
             </div>
           </div>
           <div id="rakerKpiContainer"></div>
@@ -238,26 +239,32 @@
         </div>
 
         <!-- MODUL 2: DIAGRAM DATA SAKIT 4 UNIT + TREN HARIAN (SLIDE 12) -->
-        <div class="card-block">
+        <div class="card-block" id="rakerSec2">
           <div class="card-block-head">
             <div>
               <h3>2. Diagram Data Sakit per Unit (4 Kategori + Pengurus)</h3>
               <p class="muted-sm">Paduan Slide 12 Raker • Dilengkapi jenis kelamin (L/P) &amp; pemisahan Pengurus vs Santri • Ketuk kategori untuk melihat daftar pasien</p>
             </div>
-            <span class="badge-soft" id="rakerUnitTotalBadge">0 pasien</span>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="badge-soft" id="rakerUnitTotalBadge">0 pasien</span>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p2')" title="Cetak PDF khusus Poin 2 (beserta daftar pasien jika sedang dibuka)">🖨️ PDF Poin 2</button>
+            </div>
           </div>
           <div id="rakerDemoSummary" class="raker-demo-strip"></div>
           <div id="rakerUnitChart" class="unit-chart-grid"></div>
-          <div id="rakerUnitDetailPanel" class="unit-detail-panel hidden no-print"></div>
+          <div id="rakerUnitDetailPanel" class="unit-detail-panel hidden"></div>
         </div>
 
-        <div class="card-block">
+        <div class="card-block" id="rakerSecTrend">
           <div class="card-block-head">
             <div>
               <h3>Tren Pasien Sakit Harian</h3>
               <p class="muted-sm">Ketuk batang tanggal untuk melihat daftar pasien pada hari tersebut</p>
             </div>
-            <span class="badge-soft" id="selectedDayBadge">-</span>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="badge-soft" id="selectedDayBadge">-</span>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('trend')" title="Cetak PDF khusus grafik tren harian">🖨️ PDF Tren</button>
+            </div>
           </div>
           <div class="bar-chart-wrap" id="dailyBarChart"></div>
         </div>
@@ -271,23 +278,25 @@
         </div>
 
         <!-- MODUL 3 & 4: SAKIT TERLAMA (SLIDE 13) & SAKIT TERBANYAK + PREVENTIF (SLIDE 14 & 16) -->
-        <div class="raker-two-col">
-          <div class="card-block">
+        <div class="raker-two-col" id="rakerSec34Wrap">
+          <div class="card-block" id="rakerSec3">
             <div class="card-block-head">
               <div>
                 <h3>3. Data Sakit Terlama</h3>
                 <p class="muted-sm">Evaluasi kasus kronis &amp; rujukan RS (Slide 13)</p>
               </div>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p3')" title="Cetak PDF khusus Poin 3">🖨️ PDF Poin 3</button>
             </div>
             <div id="rakerLongestList" class="raker-list"></div>
           </div>
 
-          <div class="card-block">
+          <div class="card-block" id="rakerSec4">
             <div class="card-block-head">
               <div>
                 <h3>4. Data Sakit Terbanyak &amp; Klaster</h3>
                 <p class="muted-sm">Dasar intervensi preventif bulan berikutnya (Slide 14 &amp; 16)</p>
               </div>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p4')" title="Cetak PDF khusus Poin 4">🖨️ PDF Poin 4</button>
             </div>
             <div id="rakerComplaintsChart" class="div-bars"></div>
             <div id="rakerPreventiveBox" class="preventive-box"></div>
@@ -295,26 +304,32 @@
         </div>
 
         <!-- MODUL 5: REKAP 4 PILAR PENANGANAN + RASIO HERBAL VS KIMIA (SLIDE 3, 6, 15) -->
-        <div class="card-block">
+        <div class="card-block" id="rakerSec5">
           <div class="card-block-head">
             <div>
               <h3>5. Rekap 4 Pilar Penanganan (Herbal, Obat, Terapi &amp; Medis)</h3>
               <p class="muted-sm">Mengukur pencapaian Misi Thibbun Nabawi: herbal &amp; terapi alami sebelum obat kimia</p>
             </div>
-            <span class="badge-soft" id="rakerAlamiBadge">Alami 0%</span>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="badge-soft" id="rakerAlamiBadge">Alami 0%</span>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p5')" title="Cetak PDF khusus Poin 5">🖨️ PDF Poin 5</button>
+            </div>
           </div>
           <div id="rakerAlamiBarWrap" style="margin-bottom:12px;"></div>
           <div id="rakerFourPillars" class="pillars-grid"></div>
         </div>
 
         <!-- MODUL 6: SLIDE "JIKA..." / ESTIMASI NILAI PENGHEMATAN (SLIDE 25) -->
-        <div class="card-block">
+        <div class="card-block" id="rakerSec6">
           <div class="card-block-head">
             <div>
               <h3>6. Slide "Jika..." — Estimasi Nilai Layanan Internal GSM</h3>
               <p class="muted-sm">Perkiraan biaya yang berhasil dihemat pesantren melalui layanan mandiri GSM (Slide 25)</p>
             </div>
-            <button class="btn-sm btn-sm-primary no-print hidden" id="btnEditJika" onclick="app.openJikaEditorModal()">✏️ Edit Tarif/Sesi</button>
+            <div class="no-print" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button class="btn-sm btn-sm-primary hidden" id="btnEditJika" onclick="app.openJikaEditorModal()">✏️ Edit Tarif/Sesi</button>
+              <button class="btn-sm btn-print-sec" onclick="app.printRakerPdf('p6')" title="Cetak PDF khusus Poin 6">🖨️ PDF Poin 6</button>
+            </div>
           </div>
           <div id="rakerJikaContainer"></div>
         </div>
@@ -1266,6 +1281,6 @@
 
   <!-- Preloaded November 2026 Seed Dataset (used only by Admin for 1-click Cloud Import) -->
   <script src="data.js?v=15"></script>
-  <script type="module" src="app.js?v=17"></script>
+  <script type="module" src="app.js?v=18"></script>
 </body>
 </html>

@@ -1532,10 +1532,10 @@ function renderRakerUnitDetail(analytics) {
         </div>
         <div class="muted-sm">${analytics.monthLabel} • ${u.total} pasien (♂️ ${u.laki} Laki-laki, ♀️ ${u.perempuan} Perempuan • 👔 ${u.pengurus} Pengurus, 🎓 ${u.santri} Santri) • Ketuk nama untuk buka CPPT</div>
       </div>
-      <button type="button" class="unit-close-btn" onclick="app.selectRakerUnit(null)" title="Tutup panel">✕ Tutup</button>
+      <button type="button" class="unit-close-btn no-print" onclick="app.selectRakerUnit(null)" title="Tutup panel">✕ Tutup</button>
     </div>
 
-    <div class="unit-detail-filters">
+    <div class="unit-detail-filters no-print">
       <button type="button" class="chip ${flt === "semua" ? "active" : ""}" onclick="app.setRakerUnitFilter('semua')">Semua (${u.total})</button>
       <button type="button" class="chip ${flt === "aktif" ? "active" : ""}" onclick="app.setRakerUnitFilter('aktif')">⏳ Aktif (${u.aktif})</button>
       <button type="button" class="chip ${flt === "sembuh" ? "active" : ""}" onclick="app.setRakerUnitFilter('sembuh')">✅ Sembuh (${u.sembuh})</button>
@@ -1833,18 +1833,49 @@ async function applyVerifiedFisioToCloud() {
   }
 }
 
-function printRakerPdf() {
+function printRakerPdf(scope = "all") {
+  const validScopes = ["all", "p1", "p2", "trend", "p3", "p4", "p5", "p6"];
+  const sc = validScopes.includes(scope) ? scope : "all";
+  const monthLabel = formatMonthId(state.selectedRakerMonth).toUpperCase();
+  const titles = {
+    all: `LAPORAN RAKER BULANAN — ${monthLabel}`,
+    p1: `1. KPI TIM GSM & ZONA AMAL SHOLEH — ${monthLabel}`,
+    p2: `2. DIAGRAM DATA SAKIT PER UNIT — ${monthLabel}`,
+    trend: `TREN PASIEN SAKIT HARIAN — ${monthLabel}`,
+    p3: `3. DATA SAKIT TERLAMA — ${monthLabel}`,
+    p4: `4. DATA SAKIT TERBANYAK & KLASTER — ${monthLabel}`,
+    p5: `5. REKAP 4 PILAR PENANGANAN — ${monthLabel}`,
+    p6: `6. SLIDE "JIKA..." — ESTIMASI NILAI LAYANAN GSM — ${monthLabel}`
+  };
+
+  const titleEl = document.getElementById("printRakerTitle");
+  const prevTitle = titleEl ? titleEl.textContent : "";
+  if (titleEl) titleEl.textContent = titles[sc];
+
+  const allScopeClasses = validScopes.map(k => `raker-print-${k}`);
+  document.body.classList.remove("printing-finance", ...allScopeClasses);
+  document.body.classList.add(`raker-print-${sc}`);
+
+  const cleanup = () => {
+    document.body.classList.remove(...allScopeClasses);
+    if (titleEl && prevTitle) titleEl.textContent = prevTitle;
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
   window.print();
+  setTimeout(cleanup, 1500);
 }
 
 function exportRakerCsv() {
   const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, state.selectedRakerMonth);
   const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const headers = ["ID Kasus", "Nama", "Unit Raker", "Kategori", "Divisi", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
+  const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Unit Raker", "Kategori", "Divisi", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
   const rows = a.monthPatients.map(p => {
     const c = p.latestCheckin || {};
+    const jk = inferPatientGender(p) === "L" ? "Laki-laki" : "Perempuan";
+    const peran = inferPatientRole(p) === "pengurus" ? "Pengurus" : "Santri";
     return [
-      p.id, p.name, classifyRakerUnit(p), p.group, p.divisi, p.firstSeen, p.lastSeen,
+      p.id, p.name, jk, peran, classifyRakerUnit(p), p.group, p.divisi, p.firstSeen, p.lastSeen,
       p.currentHariKe, p.status, p.triage, c.keluhan || "", c.penanganan || "",
       c.suhu ?? "", c.sistolik ? `${c.sistolik}/${c.diastolik}` : "", c.nadi ?? "", c.hasilBerobat || ""
     ].map(csvEsc).join(",");
