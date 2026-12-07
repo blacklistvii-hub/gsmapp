@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
 
@@ -253,6 +253,7 @@
           <div id="rakerDemoSummary" class="raker-demo-strip"></div>
           <div id="rakerUnitChart" class="unit-chart-grid"></div>
           <div id="rakerUnitDetailPanel" class="unit-detail-panel hidden"></div>
+          <div id="rakerUnitCompareWrap" class="compare-block"></div>
         </div>
 
         <div class="card-block" id="rakerSecTrend">
@@ -287,6 +288,7 @@
               </div>
               <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p3')" title="Cetak PDF khusus Poin 3">🖨️ PDF Poin 3</button>
             </div>
+            <div id="rakerLongestCompareWrap" class="compare-strip-wrap"></div>
             <div id="rakerLongestList" class="raker-list"></div>
           </div>
 
@@ -294,10 +296,11 @@
             <div class="card-block-head">
               <div>
                 <h3>4. Data Sakit Terbanyak &amp; Klaster</h3>
-                <p class="muted-sm">Dasar intervensi preventif bulan berikutnya (Slide 14 &amp; 16)</p>
+                <p class="muted-sm">Evaluasi perbandingan 2 bulan sebelumnya + dasar intervensi preventif (Slide 14 &amp; 16)</p>
               </div>
               <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p4')" title="Cetak PDF khusus Poin 4">🖨️ PDF Poin 4</button>
             </div>
+            <div id="rakerComplaintsCompareWrap" class="compare-block" style="margin-top:0;margin-bottom:12px;"></div>
             <div id="rakerComplaintsChart" class="div-bars"></div>
             <div id="rakerPreventiveBox" class="preventive-box"></div>
           </div>
@@ -315,6 +318,7 @@
               <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('p5')" title="Cetak PDF khusus Poin 5">🖨️ PDF Poin 5</button>
             </div>
           </div>
+          <div id="rakerPillarCompareWrap" class="compare-strip-wrap"></div>
           <div id="rakerAlamiBarWrap" style="margin-bottom:12px;"></div>
           <div id="rakerFourPillars" class="pillars-grid"></div>
         </div>
@@ -1281,6 +1285,6 @@
 
   <!-- Preloaded November 2026 Seed Dataset (used only by Admin for 1-click Cloud Import) -->
   <script src="data.js?v=15"></script>
-  <script type="module" src="app.js?v=18"></script>
+  <script type="module" src="app.js?v=19"></script>
 </body>
 </html>

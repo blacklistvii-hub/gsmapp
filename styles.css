@@ -1727,6 +1727,103 @@ button, select, input, textarea {
   color: #fff;
 }
 
+/* ==================== 3-MONTH COMPARISON BLOCKS (RAKER) ==================== */
+.stat-cmp {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.delta-pill {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1.5px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.delta-good { background: #DCFCE7; color: #166534; }
+.delta-bad { background: #FEE2E2; color: #991B1B; }
+.delta-flat { background: #F1F5F9; color: #475569; }
+
+.unit-trend-mini {
+  margin-top: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.compare-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.compare-head {
+  font-size: 12.5px;
+  color: var(--primary-deep);
+  margin-bottom: 8px;
+}
+.compare-table .num-col { text-align: right; white-space: nowrap; }
+.compare-matrix-table { min-width: 440px; }
+.compare-matrix-table th.col-curr,
+.compare-matrix-table td.col-curr {
+  background: #ECFDF5;
+  font-weight: 700;
+}
+.cmp-bullet { font-size: 11.5px; line-height: 1.4; color: var(--text-secondary); }
+.unit-cat-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.compare-strip-wrap { margin-bottom: 12px; }
+.compare-3cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.cmp-mini-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+.cmp-mini-card.is-curr {
+  background: var(--primary-bg);
+  border-color: #6EE7B7;
+}
+.cmp-mini-lbl {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.cmp-mini-card.is-curr .cmp-mini-lbl { color: var(--primary-dark); }
+.cmp-mini-val {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--primary-deep);
+  margin: 2px 0;
+}
+.cmp-mini-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
 /* ==================== PRINT PDF RAKER MODE ==================== */
 @media print {
   body { background: #fff !important; font-size: 11.5px; }
@@ -1738,7 +1835,7 @@ button, select, input, textarea {
   .print-only-header { display: block !important; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 2px solid #059669; }
   .card-block { break-inside: avoid; box-shadow: none; border: 1px solid #CBD5E1; margin-bottom: 10px; }
   .raker-table { min-width: 0; font-size: 10.5px; }
-  .jika-total-bar, .unit-card, .demo-chip, .ug-male, .ug-female, .unit-role-tag, .pill, .day-bar-rect, .div-bar-fill, .alami-bar-fill, .score-pill {
+  .jika-total-bar, .unit-card, .demo-chip, .ug-male, .ug-female, .unit-role-tag, .pill, .day-bar-rect, .div-bar-fill, .alami-bar-fill, .score-pill, .delta-pill, .unit-cat-badge, .cmp-mini-card, .col-curr {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

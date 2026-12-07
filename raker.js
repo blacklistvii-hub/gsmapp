@@ -169,6 +169,76 @@ export function formatMonthId(ym) {
   return `${months[m - 1] || m} ${y}`;
 }
 
+export function formatShortMonth(ym) {
+  if (!ym || ym.length !== 7) return ym || "-";
+  const shortM = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
+  const [y, m] = ym.split("-").map(Number);
+  return `${shortM[m - 1] || m} ${String(y).slice(2)}`;
+}
+
+export function shiftMonthId(ym, delta) {
+  if (!ym || ym.length !== 7) return ym;
+  const [y, m] = ym.split("-").map(Number);
+  const dt = new Date(y, m - 1 + delta, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+}
+
+// Verified historical Raker archive baselines (Agustus–Oktober 2026 from RAKER GS OKTOBER 2026.pdf)
+// Used automatically as fallback when a prior month predates Cloud Firestore launch (Nov 2026).
+export const HISTORICAL_RAKER_BASELINES = {
+  "2026-08": {
+    totalPatients: 22,
+    unitTotals: {
+      "Maryam College": 13,
+      "Ashqaf Millenial": 3,
+      "Baby, Auladul & SD": 5,
+      "Pengurus & Pimpinan": null,
+      "Khusnul Khotimah": 1
+    },
+    unitTopComplaints: {
+      "Ashqaf Millenial": ["Maag (2 org)"],
+      "Maryam College": ["Pusing (7 org)"]
+    },
+    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 34, unit: "Pengurus & Pimpinan" },
+    kpiScores: {},
+    jikaTotal: null
+  },
+  "2026-09": {
+    totalPatients: 29,
+    unitTotals: {
+      "Maryam College": 21,
+      "Ashqaf Millenial": 2,
+      "Baby, Auladul & SD": 3,
+      "Pengurus & Pimpinan": null,
+      "Khusnul Khotimah": 3
+    },
+    unitTopComplaints: {
+      "Ashqaf Millenial": ["Demam (1 org)", "Pusing (1 org)"],
+      "Maryam College": ["Demam (12 org)"]
+    },
+    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 47, unit: "Pengurus & Pimpinan" },
+    kpiScores: { sazkia: 76.5, malika: 79.6, arifah: 80.1 },
+    jikaTotal: null
+  },
+  "2026-10": {
+    totalPatients: 28,
+    unitTotals: {
+      "Maryam College": 16,
+      "Ashqaf Millenial": 6,
+      "Baby, Auladul & SD": 4,
+      "Pengurus & Pimpinan": null,
+      "Khusnul Khotimah": 2
+    },
+    unitTopComplaints: {
+      "Ashqaf Millenial": ["Demam (4 org)"],
+      "Maryam College": ["Demam (14 org)"]
+    },
+    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 78, unit: "Pengurus & Pimpinan" },
+    kpiScores: { syam: 76.1, sazkia: 68.1, malika: 73.2, arifah: 76.4, adam: 83.2 },
+    jikaTotal: 15836000
+  }
+};
+
 // Gender & Role (Pengurus vs Santri) inference — grounded in WA exports & explicit Firestore overrides
 const KNOWN_MALE_NAMES = new Set([
   "harif", "arif", "rasyid", "rasid", "al fath", "alfath", "hasan", "husein", "husain", "husen",
@@ -374,6 +444,19 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   let totalPengurus = 0;
   let totalSantri = 0;
 
+  // Per-unit complaint breakdown (for 3-month Slide 14 comparison matrix)
+  const unitComplaintCounts = Object.fromEntries(unitOrder.map(u => [u, {}]));
+  const shortComplaintLabel = {
+    "Demam / Meriang": "Demam",
+    "Batuk, Pilek & Flu (ISPA)": "Batuk/Flu",
+    "Pusing & Migrain": "Pusing",
+    "Lambung, Mual & Muntah": "Maag/Lambung",
+    "Nyeri Sendi / Chikungunya / Ruam": "Nyeri Sendi/Chik.",
+    "Luka, Otot, Keseleo & Pasca Laka": "Luka/Keseleo",
+    "Gigi, THT & Mata": "Gigi/THT/Mata",
+    "Sakit Kuning / Kronis Lainnya": "Kronis/Kuning"
+  };
+
   monthPatients.forEach(p => {
     const unit = classifyRakerUnit(p);
     const gender = inferPatientGender(p);
@@ -412,7 +495,11 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     });
     const combinedKeluhan = `${latest.keluhan || ""} ${latest.hasilBerobat || ""} ${(patientDayMap.get(p.id)?.keluhanSamples || []).join(" ")}`;
     complaintBuckets.forEach(cb => {
-      if (cb.re.test(combinedKeluhan)) cb.count += 1;
+      if (cb.re.test(combinedKeluhan)) {
+        cb.count += 1;
+        const sl = shortComplaintLabel[cb.key] || cb.key;
+        unitComplaintCounts[unit][sl] = (unitComplaintCounts[unit][sl] || 0) + 1;
+      }
     });
 
     const combinedTx = `${latest.penanganan || ""} ${latest.catatan || ""} ${latest.perkembangan || ""}`;
@@ -456,6 +543,16 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     totalPatients: monthPatients.length
   };
 
+  const unitTopComplaints = Object.fromEntries(
+    unitOrder.map(u => {
+      const top = Object.entries(unitComplaintCounts[u])
+        .sort((x, y) => y[1] - x[1])
+        .slice(0, 2)
+        .map(([k, v]) => `${k} (${v} org)`);
+      return [u, top];
+    })
+  );
+
   return {
     monthId,
     monthLabel: formatMonthId(monthId),
@@ -475,6 +572,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     totalSantri,
     unitCounts,
     unitOrder,
+    unitTopComplaints,
     longestList,
     topComplaints: complaintBuckets.sort((a, b) => b.count - a.count),
     pillars,
@@ -482,4 +580,110 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     staffActivity: Array.from(staffCounts.entries()).sort((a, b) => b[1] - a[1]),
     autoJikaCounts
   };
+}
+
+// Build 3-month comparative snapshot [M-2, M-1, M] combining Cloud data + verified historical Raker archive
+export function computeThreeMonthComparison(patients, dailyReports, selectedMonthId, getRakerDocForMonth) {
+  const monthIds = [
+    shiftMonthId(selectedMonthId, -2),
+    shiftMonthId(selectedMonthId, -1),
+    selectedMonthId
+  ];
+
+  const snapshots = monthIds.map(mId => {
+    const live = computeMonthlyRakerAnalytics(patients, dailyReports, mId);
+    const hasLive = live.totalPatients > 0;
+    const hist = HISTORICAL_RAKER_BASELINES[mId] || null;
+    const rDoc = typeof getRakerDocForMonth === "function" ? getRakerDocForMonth(mId, live) : null;
+
+    // KPI scores: prefer live/saved rakerDoc if any score > 0, else historical archive
+    const kpiScores = {};
+    if (rDoc && Array.isArray(rDoc.kpiTeam)) {
+      rDoc.kpiTeam.forEach(m => {
+        const sc = calcKpiScore(m).totalScore;
+        if (sc > 0) kpiScores[m.id] = sc;
+      });
+    }
+    if (hist?.kpiScores) {
+      Object.entries(hist.kpiScores).forEach(([k, v]) => {
+        if (kpiScores[k] == null) kpiScores[k] = v;
+      });
+    }
+
+    // Jika total: prefer live/saved rakerDoc when hasLive, else historical archive
+    let jikaTotal = null;
+    if (hasLive && rDoc && Array.isArray(rDoc.jikaMetrics)) {
+      jikaTotal = rDoc.jikaMetrics.reduce((acc, it) => acc + (Number(it.count) || 0) * (Number(it.unitPrice) || 0), 0);
+    } else if (hist?.jikaTotal != null) {
+      jikaTotal = hist.jikaTotal;
+    }
+
+    if (hasLive) {
+      const unitTotals = Object.fromEntries(live.unitOrder.map(u => [u, live.unitCounts[u].total]));
+      const topL = live.longestList[0]
+        ? { name: live.longestList[0].name, hariKe: live.longestList[0].hariKe, unit: live.longestList[0].unit }
+        : null;
+      const complaintMap = Object.fromEntries(live.topComplaints.map(c => [c.key, c.count]));
+      return {
+        monthId: mId,
+        label: formatMonthId(mId),
+        shortLabel: formatShortMonth(mId),
+        source: "cloud",
+        totalPatients: live.totalPatients,
+        recoveryRate: live.recoveryRate,
+        ttvCompliancePct: live.ttvCompliancePct,
+        clusterCount: live.clusterCount,
+        unitTotals,
+        unitTopComplaints: live.unitTopComplaints,
+        complaintMap,
+        topLongest: topL,
+        alamiRatioPct: live.pillarTotals.alamiRatioPct,
+        pillarTotals: live.pillarTotals,
+        kpiScores,
+        jikaTotal
+      };
+    }
+
+    if (hist) {
+      return {
+        monthId: mId,
+        label: formatMonthId(mId),
+        shortLabel: formatShortMonth(mId),
+        source: "arsip",
+        totalPatients: hist.totalPatients,
+        recoveryRate: null,
+        ttvCompliancePct: null,
+        clusterCount: null,
+        unitTotals: hist.unitTotals,
+        unitTopComplaints: hist.unitTopComplaints || {},
+        complaintMap: {},
+        topLongest: hist.topLongest || null,
+        alamiRatioPct: null,
+        pillarTotals: null,
+        kpiScores,
+        jikaTotal
+      };
+    }
+
+    return {
+      monthId: mId,
+      label: formatMonthId(mId),
+      shortLabel: formatShortMonth(mId),
+      source: "kosong",
+      totalPatients: null,
+      recoveryRate: null,
+      ttvCompliancePct: null,
+      clusterCount: null,
+      unitTotals: {},
+      unitTopComplaints: {},
+      complaintMap: {},
+      topLongest: null,
+      alamiRatioPct: null,
+      pillarTotals: null,
+      kpiScores,
+      jikaTotal: null
+    };
+  });
+
+  return { monthIds, snapshots, prev2: snapshots[0], prev1: snapshots[1], curr: snapshots[2] };
 }

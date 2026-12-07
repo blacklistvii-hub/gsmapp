@@ -30,11 +30,13 @@ import {
   calcKpiScore,
   formatRp,
   formatMonthId,
+  formatShortMonth,
   classifyRakerUnit,
   inferPatientGender,
   inferPatientRole,
-  computeMonthlyRakerAnalytics
-} from "./raker.js?v=17";
+  computeMonthlyRakerAnalytics,
+  computeThreeMonthComparison
+} from "./raker.js?v=19";
 import { parseWhatsAppText, buildMergePlan } from "./wa-import.js?v=14";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
@@ -1123,6 +1125,19 @@ function renderRekap() {
   const mId = state.selectedRakerMonth;
   const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, mId);
   const rakerDoc = getEffectiveRakerDoc(mId, a);
+  const cmp3 = computeThreeMonthComparison(state.patients, state.dailyReports, mId, (mid, an) => getEffectiveRakerDoc(mid, an));
+  const [mPrev2, mPrev1, mCurr] = cmp3.snapshots;
+
+  const fmtDelta = (currVal, prevVal, { unit = "", invertGood = false, isPct = false } = {}) => {
+    if (currVal == null || prevVal == null) return "";
+    const diff = Math.round((currVal - prevVal) * 10) / 10;
+    if (diff === 0) return `<span class="delta-pill delta-flat">= 0${unit}</span>`;
+    const up = diff > 0;
+    const isGood = invertGood ? !up : up;
+    const cls = isGood ? "delta-good" : "delta-bad";
+    const numStr = isPct ? Math.abs(diff).toFixed(1).replace(".", ",") : Math.abs(diff);
+    return `<span class="delta-pill ${cls}">${up ? "▲ +" : "▼ −"}${numStr}${unit}</span>`;
+  };
 
   // Headings & Print Header
   document.getElementById("rakerHeading").textContent = `Laporan Raker — ${a.monthLabel}`;
@@ -1134,27 +1149,36 @@ function renderRekap() {
   document.getElementById("btnEditJika").classList.toggle("hidden", !isAdmin());
   document.getElementById("btnOpenWaImportRaker")?.classList.toggle("hidden", !isAdmin());
 
-  // MODUL 1A: Executive Clinical KPI Strip
+  // MODUL 1A: Executive Clinical KPI Strip (with vs M-1 comparison)
+  const patDelta = fmtDelta(mCurr.totalPatients, mPrev1.totalPatients, { invertGood: true });
+  const recDelta = fmtDelta(mCurr.recoveryRate, mPrev1.recoveryRate, { unit: "%" });
+  const ttvDelta = fmtDelta(mCurr.ttvCompliancePct, mPrev1.ttvCompliancePct, { unit: "%" });
+  const clsDelta = fmtDelta(mCurr.clusterCount, mPrev1.clusterCount, { invertGood: true });
+
   document.getElementById("monthlyStatsGrid").innerHTML = `
     <div class="stat-box">
       <div class="stat-box-label">Pasien Unik (${a.monthLabel.split(" ")[0]})</div>
       <div class="stat-box-val">${a.totalPatients}</div>
       <div class="muted-sm">${a.totalDailyCheckInstances} sesi cek harian</div>
+      ${mPrev1.totalPatients != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.totalPatients}): ${patDelta}</div>` : ""}
     </div>
     <div class="stat-box">
       <div class="stat-box-label">Tingkat Kesembuhan</div>
       <div class="stat-box-val" style="color:#059669">${a.recoveryRate}%</div>
       <div class="muted-sm">${a.sembuhCount} sembuh • ${a.aktifCount} aktif</div>
+      ${mPrev1.recoveryRate != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.recoveryRate}%): ${recDelta}</div>` : ""}
     </div>
     <div class="stat-box">
       <div class="stat-box-label">Kepatuhan Cek TTV</div>
       <div class="stat-box-val" style="color:#0284C7">${a.ttvCompliancePct}%</div>
       <div class="muted-sm">Rata-rata rawat: ${a.avgDuration} hari</div>
+      ${mPrev1.ttvCompliancePct != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.ttvCompliancePct}%): ${ttvDelta}</div>` : ""}
     </div>
     <div class="stat-box">
       <div class="stat-box-label">Kasus Klaster / Alert</div>
       <div class="stat-box-val" style="color:${a.clusterCount > 0 ? "#DC2626" : "#0F766E"}">${a.clusterCount}</div>
       <div class="muted-sm">${a.clusterCount > 0 ? "Perlu evaluasi preventif" : "Terkendali"}</div>
+      ${mPrev1.clusterCount != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.clusterCount}): ${clsDelta}</div>` : ""}
     </div>
   `;
 
@@ -1162,7 +1186,7 @@ function renderRekap() {
   document.getElementById("btnKpiViewChecklist")?.classList.toggle("btn-sm-primary", state.kpiView === "checklist");
   document.getElementById("btnKpiViewZona").classList.toggle("btn-sm-primary", state.kpiView === "zona");
   document.getElementById("btnKpiViewDetail").classList.toggle("btn-sm-primary", state.kpiView === "detail");
-  renderRakerKpiSection(rakerDoc, a);
+  renderRakerKpiSection(rakerDoc, a, cmp3);
 
   // MODUL 2: Unit Breakdown (4 Unit + Pengurus — Slide 12, interaktif klik + Gender L/P + Pengurus vs Santri)
   document.getElementById("rakerUnitTotalBadge").textContent = `${a.totalPatients} pasien`;
@@ -1183,6 +1207,12 @@ function renderRekap() {
     const roleTag = unitName === "Pengurus & Pimpinan"
       ? `<span class="unit-role-tag is-pengurus">👔 Pengurus</span>`
       : `<span class="unit-role-tag is-santri">🎓 Santri</span>`;
+    const v2 = mPrev2.unitTotals?.[unitName];
+    const v1 = mPrev1.unitTotals?.[unitName];
+    const unitDelta = fmtDelta(u.total, v1, { invertGood: true });
+    const trendHtml = (v2 != null || v1 != null)
+      ? `<div class="unit-trend-mini">${v2 != null ? `${esc(mPrev2.shortLabel.split(" ")[0])} ${v2} → ` : ""}${v1 != null ? `${esc(mPrev1.shortLabel.split(" ")[0])} ${v1}` : ""} ${unitDelta}</div>`
+      : "";
     return `
       <button type="button" class="unit-card ${isSel ? "selected" : ""}" style="--u-color:${u.color};border-top-color:${u.color}" onclick="app.selectRakerUnit('${safeArg}')">
         <div class="unit-top-row">
@@ -1195,11 +1225,61 @@ function renderRekap() {
           <span class="ug-male">♂️ ${u.laki} L</span>
           <span class="ug-female">♀️ ${u.perempuan} P</span>
         </div>
+        ${trendHtml}
         <div class="unit-tap-hint">${isSel ? "▴ Tutup daftar" : "▾ Lihat data"}</div>
       </button>
     `;
   }).join("");
   renderRakerUnitDetail(a);
+
+  // 3-Month Comparison Table for Poin 2 (Unit Breakdown)
+  const unitCmpWrap = document.getElementById("rakerUnitCompareWrap");
+  if (unitCmpWrap) {
+    const srcNote = [mPrev2, mPrev1].some(s => s.source === "arsip")
+      ? ` • <span class="muted-sm">Data ${[mPrev2, mPrev1].filter(s => s.source === "arsip").map(s => s.shortLabel).join(" &amp; ")} dari arsip Raker Okt 2026</span>`
+      : "";
+    unitCmpWrap.innerHTML = `
+      <div class="compare-head">
+        <strong>📊 Perbandingan 3 Bulan per Unit (${esc(mPrev2.shortLabel)} → ${esc(mPrev1.shortLabel)} → ${esc(mCurr.shortLabel)})</strong>${srcNote}
+      </div>
+      <div class="table-scroll">
+        <table class="raker-table compare-table">
+          <thead>
+            <tr>
+              <th>Kategori Unit</th>
+              <th class="num-col">${esc(mPrev2.shortLabel)}</th>
+              <th class="num-col">${esc(mPrev1.shortLabel)}</th>
+              <th class="num-col">${esc(mCurr.shortLabel)}</th>
+              <th>Tren vs ${esc(mPrev1.shortLabel)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${a.unitOrder.map(un => {
+              const c2 = mPrev2.unitTotals?.[un];
+              const c1 = mPrev1.unitTotals?.[un];
+              const c0 = a.unitCounts[un].total;
+              return `
+                <tr>
+                  <td><span class="unit-color-dot" style="display:inline-block;background:${a.unitCounts[un].color};margin-right:6px;"></span><strong>${esc(un)}</strong></td>
+                  <td class="mono num-col">${c2 != null ? c2 : "—"}</td>
+                  <td class="mono num-col">${c1 != null ? c1 : "—"}</td>
+                  <td class="mono num-col"><strong>${c0}</strong></td>
+                  <td>${c1 != null ? fmtDelta(c0, c1, { unit: " org", invertGood: true }) : `<span class="muted-sm">Baru terpisah</span>`}</td>
+                </tr>
+              `;
+            }).join("")}
+            <tr style="background:#ECFDF5;font-weight:800;">
+              <td>TOTAL PASIEN</td>
+              <td class="mono num-col">${mPrev2.totalPatients != null ? mPrev2.totalPatients : "—"}</td>
+              <td class="mono num-col">${mPrev1.totalPatients != null ? mPrev1.totalPatients : "—"}</td>
+              <td class="mono num-col">${a.totalPatients}</td>
+              <td>${mPrev1.totalPatients != null ? fmtDelta(a.totalPatients, mPrev1.totalPatients, { unit: " org", invertGood: true }) : "—"}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
 
   // Daily Bar Chart for selected month
   const daily = a.monthDays;
@@ -1245,7 +1325,22 @@ function renderRekap() {
       `).join("")
     : `<div class="empty-state">Tidak ada pengecekan tercatat pada ${formatDateId(iso)}.</div>`;
 
-  // MODUL 3: Data Sakit Terlama (Slide 13)
+  // MODUL 3: Data Sakit Terlama (Slide 13) + Perbandingan 3 Bulan
+  const longCmpWrap = document.getElementById("rakerLongestCompareWrap");
+  if (longCmpWrap) {
+    longCmpWrap.innerHTML = `
+      <div class="compare-3cards">
+        ${cmp3.snapshots.map((sn, i) => `
+          <div class="cmp-mini-card ${i === 2 ? "is-curr" : ""}">
+            <div class="cmp-mini-lbl">${esc(sn.shortLabel)}</div>
+            <div class="cmp-mini-val mono">${sn.topLongest ? `${sn.topLongest.hariKe} hr` : "—"}</div>
+            <div class="cmp-mini-sub">${sn.topLongest ? esc(sn.topLongest.name) : "Belum ada data"}</div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }
+
   document.getElementById("rakerLongestList").innerHTML = a.longestList.length
     ? a.longestList.map((item, i) => `
         <div class="raker-item" onclick="app.openCppt('${item.id}')">
@@ -1261,16 +1356,54 @@ function renderRekap() {
       `).join("")
     : `<div class="muted-sm">Belum ada data pada bulan ini.</div>`;
 
-  // MODUL 4: Data Sakit Terbanyak & Rekomendasi Preventif (Slide 14 & 16)
+  // MODUL 4: Data Sakit Terbanyak & Klaster — Matriks Perbandingan 3 Bulan per Kategori (Slide 14) + Grafik
+  const compCmpWrap = document.getElementById("rakerComplaintsCompareWrap");
+  if (compCmpWrap) {
+    const fmtList = (arr) => (arr && arr.length)
+      ? arr.map(x => `<div class="cmp-bullet">• ${esc(x)}</div>`).join("")
+      : `<span class="muted-sm">—</span>`;
+    compCmpWrap.innerHTML = `
+      <div class="compare-head">
+        <strong>📋 Evaluasi Sakit Terbanyak 3 Bulan per Kategori</strong>
+      </div>
+      <div class="table-scroll">
+        <table class="raker-table compare-matrix-table">
+          <thead>
+            <tr>
+              <th>${esc(mPrev2.shortLabel)}</th>
+              <th>${esc(mPrev1.shortLabel)}</th>
+              <th class="col-curr">${esc(mCurr.shortLabel)}</th>
+              <th>Kategori</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${a.unitOrder.map(un => `
+              <tr>
+                <td>${fmtList(mPrev2.unitTopComplaints?.[un])}</td>
+                <td>${fmtList(mPrev1.unitTopComplaints?.[un])}</td>
+                <td class="col-curr">${fmtList(mCurr.unitTopComplaints?.[un])}</td>
+                <td><span class="unit-cat-badge" style="background:${a.unitCounts[un].color}18;color:${a.unitCounts[un].color};border:1px solid ${a.unitCounts[un].color}44;">${esc(un)}</span></td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
   const nonZeroComp = a.topComplaints.filter(c => c.count > 0);
   const maxC = nonZeroComp[0]?.count || 1;
   document.getElementById("rakerComplaintsChart").innerHTML = nonZeroComp.length
-    ? nonZeroComp.map(c => `
-        <div class="div-bar-item">
-          <div class="div-bar-top"><span>${esc(c.key)}</span><span class="mono">${c.count} kasus</span></div>
-          <div class="div-bar-bg"><div class="div-bar-fill" style="width:${Math.round((c.count / maxC) * 100)}%"></div></div>
-        </div>
-      `).join("")
+    ? nonZeroComp.map(c => {
+        const prevC = mPrev1.source === "cloud" ? (mPrev1.complaintMap?.[c.key] ?? 0) : null;
+        const dHtml = prevC != null ? ` ${fmtDelta(c.count, prevC, { invertGood: true })}` : "";
+        return `
+          <div class="div-bar-item">
+            <div class="div-bar-top"><span>${esc(c.key)}</span><span class="mono">${c.count} kasus${dHtml}</span></div>
+            <div class="div-bar-bg"><div class="div-bar-fill" style="width:${Math.round((c.count / maxC) * 100)}%"></div></div>
+          </div>
+        `;
+      }).join("")
     : `<div class="muted-sm">Belum ada keluhan tercatat pada bulan ini.</div>`;
 
   const top1 = nonZeroComp[0]?.key || "-";
@@ -1280,8 +1413,22 @@ function renderRekap() {
     Prioritas bulan depan: PSN 3M Plus lingkungan asrama, proteksi anti-nyamuk, pemantauan hidrasi min. 2L/hari &amp; olahraga/berjemur rutin.
   `;
 
-  // MODUL 5: Rekap 4 Pilar Penanganan + Rasio Herbal vs Obat Kimia (Slide 3, 6, 15)
+  // MODUL 5: Rekap 4 Pilar Penanganan + Rasio Herbal vs Obat Kimia (Slide 3, 6, 15) + Tren 3 Bulan
   const pt = a.pillarTotals;
+  const pilCmpWrap = document.getElementById("rakerPillarCompareWrap");
+  if (pilCmpWrap) {
+    pilCmpWrap.innerHTML = `
+      <div class="compare-3cards">
+        ${cmp3.snapshots.map((sn, i) => `
+          <div class="cmp-mini-card ${i === 2 ? "is-curr" : ""}">
+            <div class="cmp-mini-lbl">${esc(sn.shortLabel)}</div>
+            <div class="cmp-mini-val mono">${sn.alamiRatioPct != null ? `${sn.alamiRatioPct}%` : "—"}</div>
+            <div class="cmp-mini-sub">${sn.pillarTotals ? `Alami ${sn.pillarTotals.herbal + sn.pillarTotals.terapi}x · Obat ${sn.pillarTotals.obat}x` : "Arsip tanpa rasio"}</div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }
   document.getElementById("rakerAlamiBadge").textContent = `Pendekatan Alami ${pt.alamiRatioPct}%`;
   document.getElementById("rakerAlamiBarWrap").innerHTML = `
     <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
@@ -1358,6 +1505,24 @@ function renderRekap() {
     </div>
   ` : "";
 
+  const jikaCmpHtml = `
+    <div class="compare-3cards" style="margin-top:12px;">
+      ${cmp3.snapshots.map((sn, i) => {
+        const val = i === 2 ? grandTotalJika : sn.jikaTotal;
+        const delta = (i === 2 && mPrev1.jikaTotal != null)
+          ? fmtDelta(grandTotalJika, mPrev1.jikaTotal, { unit: "" })
+          : "";
+        return `
+          <div class="cmp-mini-card ${i === 2 ? "is-curr" : ""}">
+            <div class="cmp-mini-lbl">${esc(sn.shortLabel)} ${sn.source === "arsip" ? "(Arsip)" : ""}</div>
+            <div class="cmp-mini-val mono" style="font-size:14.5px;">${val != null ? formatRp(val) : "—"}</div>
+            <div class="cmp-mini-sub">${i === 2 && mPrev1.jikaTotal != null ? `vs ${esc(mPrev1.shortLabel)}: ${delta}` : (val != null ? "Estimasi layanan internal" : "Belum tercatat")}</div>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+
   document.getElementById("rakerJikaContainer").innerHTML = `
     <div class="jika-grid">${jikaCards}</div>
     <div class="jika-total-bar">
@@ -1367,13 +1532,15 @@ function renderRekap() {
       </div>
       <div class="mono" style="font-size:21px;font-weight:800;">${formatRp(grandTotalJika)}</div>
     </div>
+    ${jikaCmpHtml}
     ${fisioBreakdownHtml}
   `;
 }
 
-function renderRakerKpiSection(rakerDoc, analytics) {
+function renderRakerKpiSection(rakerDoc, analytics, cmp3) {
   const team = rakerDoc.kpiTeam || [];
   const wrap = document.getElementById("rakerKpiContainer");
+  const [mPrev2, mPrev1, mCurr] = cmp3?.snapshots || [{}, {}, {}];
 
   if (state.kpiView === "checklist") {
     kpiCtrl.renderChecklistPanel(wrap, rakerDoc, state.selectedRakerMonth);
@@ -1394,6 +1561,7 @@ function renderRakerKpiSection(rakerDoc, analytics) {
             <tr>
               <th>Nama Tim GSM</th>
               <th>Nilai KPI %</th>
+              <th>Tren 3 Bulan (${esc(mPrev2.shortLabel || "M-2")} → ${esc(mPrev1.shortLabel || "M-1")} → ${esc(mCurr.shortLabel || "M")})</th>
               <th>Denda Habbit</th>
               <th>%</th>
               <th>Mustator</th>
@@ -1405,6 +1573,15 @@ function renderRakerKpiSection(rakerDoc, analytics) {
             ${team.map(m => {
               const { totalScore } = calcKpiScore(m);
               const cls = totalScore >= 75 ? "score-hi" : totalScore >= 60 ? "score-mid" : "score-lo";
+              const s2 = mPrev2.kpiScores?.[m.id];
+              const s1 = mPrev1.kpiScores?.[m.id];
+              const fmtS = v => v != null ? `${Number(v).toFixed(1).replace(".", ",")}%` : "—";
+              let deltaBadge = "";
+              if (s1 != null && totalScore > 0) {
+                const d = Math.round((totalScore - s1) * 10) / 10;
+                const dc = d > 0 ? "delta-good" : d < 0 ? "delta-bad" : "delta-flat";
+                deltaBadge = `<span class="delta-pill ${dc}">${d > 0 ? "▲ +" : d < 0 ? "▼ −" : "= "}${Math.abs(d).toFixed(1).replace(".", ",")}%</span>`;
+              }
               return `
                 <tr>
                   <td>
@@ -1412,6 +1589,10 @@ function renderRakerKpiSection(rakerDoc, analytics) {
                     <div class="muted-sm">${esc(m.bidang)}</div>
                   </td>
                   <td><span class="score-pill ${cls}">${totalScore.toFixed(1).replace(".", ",")}%</span></td>
+                  <td class="mono" style="white-space:nowrap;font-size:11.5px;">
+                    ${fmtS(s2)} → ${fmtS(s1)} → <strong>${totalScore > 0 ? fmtS(totalScore) : "—"}</strong>
+                    ${deltaBadge ? `<div style="margin-top:3px;">${deltaBadge}</div>` : ""}
+                  </td>
                   <td class="mono">${formatRp(m.dendaHabbit)}</td>
                   <td class="mono">${esc(m.persenHabbit || "-")}</td>
                   <td class="mono">${formatRp(m.mustator)}</td>
@@ -1480,9 +1661,9 @@ function renderRakerKpiSection(rakerDoc, analytics) {
     `;
   }
 
-  // Automatic GSM Care Check-in Activity Contribution Strip
+  // Automatic GSM Workspace Check-in Activity Contribution Strip
   document.getElementById("rakerStaffActivityStrip").innerHTML = `
-    <strong>🩺 Log Kontribusi Cek Data Sakit di GSM Care (${analytics.monthLabel}):</strong>
+    <strong>🩺 Log Kontribusi Cek Data Sakit di GSM Workspace (${analytics.monthLabel}):</strong>
     ${analytics.staffActivity.length
       ? analytics.staffActivity.map(([name, cnt]) => `<span class="pill pill-hari">${esc(name)}: ${cnt}x cek</span>`).join("")
       : "<span>Belum ada log cek bulan ini</span>"}
