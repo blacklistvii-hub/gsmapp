@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=24" />
+  <link rel="stylesheet" href="styles.css?v=26" />
 </head>
 <body>
 
@@ -483,13 +483,15 @@
           </div>
         </div>
 
-        <!-- PANEL 3: PENGELUARAN OPERASIONAL -->
+        <!-- PANEL 3: PENGELUARAN OPERASIONAL & CASHFLOW 3 KOLOM -->
         <div id="finPanelOpr" class="fin-panel hidden">
-          <div class="card-block">
+          <div id="finCashflowBoard" class="fin-cashflow-card"></div>
+
+          <div class="card-block" id="finOprLedgerCard">
             <div class="card-block-head">
               <div>
-                <h3>3. Laporan Pengeluaran Operasional</h3>
-                <p class="muted-sm">Profit Kotor dikurangi biaya operasional = Profit Bersih (dibagi 3: Pengelola, Koperasi, Pondok)</p>
+                <h3>3. Rincian Pengeluaran Operasional &amp; Bagi Hasil 1/3</h3>
+                <p class="muted-sm">Profit Kotor dikurangi total Cashflow (Operasional + Pengobatan + Konsumsi) = Profit Bersih (dibagi 3: Pengelola, Koperasi, Pondok)</p>
               </div>
               <div class="no-print" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
                 <span id="finOprExportBtns" class="hidden" style="display:inline-flex;gap:5px;">
@@ -500,6 +502,7 @@
               </div>
             </div>
             <div id="finOprSummaryBox" class="fin-ledger-box"></div>
+            <div id="finOprCatFilterBar" class="unit-detail-filters no-print" style="margin-bottom:10px;"></div>
             <div id="finOprTableWrap"></div>
           </div>
         </div>
@@ -1034,9 +1037,17 @@
             <input type="number" id="feAmount" min="0" step="100" required placeholder="25000" />
           </div>
         </div>
+        <div class="form-group" id="feSubCategoryWrap">
+          <label>Kategori Cashflow (Kolom Slide Raker) *</label>
+          <select id="feSubCategory" onchange="app.onFinanceExpenseSubCatChange()">
+            <option value="operasional">⚙️ Operasional (OPR-GSM, Bensin, Sparepart, Ruko, ATK)</option>
+            <option value="pengobatan">💊 Pengobatan (Stok Obat Mihrob, Biaya Berobat Santri, P3K)</option>
+            <option value="konsumsi">🍱 Konsumsi (Makan, Minum, Cemilan, Air Mineral)</option>
+          </select>
+        </div>
         <div class="form-group">
           <label>Kategori / Keterangan Pengeluaran *</label>
-          <input type="text" id="feDesc" required placeholder="Contoh: Jarum akupuntur 2 kotak / Bensin motor revo mobile" />
+          <input type="text" id="feDesc" required placeholder="Contoh: Stok obat mihrob / OPR-Bensin motor / Beli air & cemilan" oninput="app.onFinanceExpenseDescInput()" />
         </div>
         <label class="check-row" style="margin-bottom:10px;">
           <input type="checkbox" id="feHasNota" checked />
@@ -1312,6 +1323,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=25"></script>
+  <script type="module" src="app.js?v=26"></script>
 </body>
 </html>

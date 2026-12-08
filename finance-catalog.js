@@ -257,23 +257,35 @@ export const BHP_EXPENSE_PRESETS = [
 ];
 
 /**
- * Quick-pick presets for Pengeluaran Operasional (from Legenda page 6-7 & Oct 2026)
+ * 3 Cashflow Sub-Categories for Pengeluaran Operasional (matching Slide Cashflow GSM Raker PPT)
+ */
+export const OPR_SUBCATEGORIES = [
+  { key: "operasional", label: "Operasional", short: "OPERASIONAL", icon: "⚙️", color: "#059669" },
+  { key: "pengobatan", label: "Pengobatan", short: "PENGOBATAN", icon: "💊", color: "#0284C7" },
+  { key: "konsumsi", label: "Konsumsi", short: "KONSUMSI", icon: "🍱", color: "#D97706" }
+];
+
+/**
+ * Quick-pick presets for Pengeluaran Operasional (from Legenda page 6-7 & Raker Cashflow)
  */
 export const OPR_EXPENSE_PRESETS = [
-  { label: "OPR-Bensin motor", defaultAmount: 20000 },
-  { label: "OPR-Bensin mobil", defaultAmount: 100000 },
-  { label: "Stok obat mihrob", defaultAmount: 0 },
-  { label: "Biaya berobat santri", defaultAmount: 0 },
-  { label: "OPR-Air mineral untuk ruko", defaultAmount: 0 },
-  { label: "OPR-Token listrik ruko", defaultAmount: 0 },
-  { label: "OPR-ATK", defaultAmount: 0 },
-  { label: "OPR-Maintenance motor", defaultAmount: 0 },
-  { label: "OPR-Maintenance HP", defaultAmount: 0 },
-  { label: "OPR-Maxim", defaultAmount: 0 },
-  { label: "OPR-Pulsa CS", defaultAmount: 0 },
-  { label: "OPR-Konsumsi", defaultAmount: 0 },
-  { label: "OPR-Pembayaran WiFi", defaultAmount: 0 },
-  { label: "OPR-PDAM", defaultAmount: 0 },
-  { label: "OPR-Cuci Motor", defaultAmount: 0 },
-  { label: "OPR-Maintenance Ruko", defaultAmount: 0 }
+  { label: "OPR-Bensin motor", defaultAmount: 20000, subCategory: "operasional" },
+  { label: "OPR-Bensin mobil", defaultAmount: 100000, subCategory: "operasional" },
+  { label: "OPR-GSM", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Sparepart motor", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Sparepart mobil", defaultAmount: 0, subCategory: "operasional" },
+  { label: "Stok obat mihrob", defaultAmount: 0, subCategory: "pengobatan" },
+  { label: "Stok obat mihrob & P3K", defaultAmount: 0, subCategory: "pengobatan" },
+  { label: "Biaya berobat santri", defaultAmount: 0, subCategory: "pengobatan" },
+  { label: "OPR-Konsumsi", defaultAmount: 0, subCategory: "konsumsi" },
+  { label: "OPR-Air mineral untuk ruko", defaultAmount: 0, subCategory: "konsumsi" },
+  { label: "OPR-Token listrik ruko", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-ATK", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Maintenance motor", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Maxim", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Pulsa CS", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Pembayaran WiFi", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-PDAM", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Cuci Motor", defaultAmount: 0, subCategory: "operasional" },
+  { label: "OPR-Maintenance Ruko", defaultAmount: 0, subCategory: "operasional" }
 ];

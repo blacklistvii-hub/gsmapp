@@ -6,8 +6,48 @@
 import {
   TELEGRAM_POSITIONS,
   DEFAULT_LEGENDA_CATALOG,
-  DEFAULT_DAILY_TARGET
-} from "./finance-catalog.js?v=12";
+  DEFAULT_DAILY_TARGET,
+  OPR_SUBCATEGORIES
+} from "./finance-catalog.js?v=26";
+
+/**
+ * Classify an operational expense into the 3 Raker Cashflow PPT columns:
+ * 'operasional' | 'pengobatan' | 'konsumsi'.
+ * Respects explicit `subCategory` saved in Firestore; smartly auto-classifies legacy entries.
+ */
+export function classifyOprSubCategory(e) {
+  if (e?.subCategory === "operasional" || e?.subCategory === "pengobatan" || e?.subCategory === "konsumsi") {
+    return e.subCategory;
+  }
+  const txt = `${e?.description || ""} ${e?.note || ""}`.toLowerCase();
+  if (/konsumsi|makan|minum|cemilan|camilan|snack|nasi|bubur|air\s*mineral|galon|beli\s*air|belikan\s*makan|kopi|teh|roti|jajan|sarapan|buah/i.test(txt)) {
+    return "konsumsi";
+  }
+  if (/stok\s*obat|biaya\s*berobat|berobat\s*santri|obat\s*mihr[oa]b|\bp3k\b|apotek|puskesmas|rumah\s*sakit|\brs\b|dokter|cek\s*lab|perban|alkohol|betadine|paracetamol|sanmol|madu|herbal|terapi\s*santri|klinik/i.test(txt)) {
+    return "pengobatan";
+  }
+  return "operasional";
+}
+
+export function buildCashflowSlideText(monthLabel, cashflowGroups) {
+  const cols = [cashflowGroups.operasional, cashflowGroups.pengobatan, cashflowGroups.konsumsi];
+  const lines = [`CASHFLOW GSM ${String(monthLabel || "").toUpperCase()}`, ""];
+  cols.forEach(col => {
+    lines.push(`${col.short} — ${formatRpFinance(col.total)} (${col.items.length} item)`);
+    if (col.items.length === 0) {
+      lines.push("• (Belum ada transaksi)");
+    } else {
+      col.items.forEach(it => {
+        const extra = it.note ? ` — ${it.note}` : "";
+        lines.push(`• ${it.description}${extra} (${formatRpFinance(it.amount)})`);
+      });
+    }
+    lines.push("");
+  });
+  const grandTotal = cols.reduce((a, c) => a + c.total, 0);
+  lines.push(`TOTAL CASHFLOW PENGELUARAN: ${formatRpFinance(grandTotal)}`);
+  return lines.join("\n");
+}
 
 const ID_MONTH_MAP = {
   januari: 1, jan: 1,
@@ -148,6 +188,17 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
   const pengeluaranOperasional = oprExpenses.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
   const profitBersih = profitKotor - pengeluaranOperasional;
 
+  // Group operational expenses into the 3 Raker Cashflow columns (Operasional / Pengobatan / Konsumsi)
+  const cashflowGroups = Object.fromEntries(
+    OPR_SUBCATEGORIES.map(sc => [sc.key, { ...sc, items: [], total: 0 }])
+  );
+  for (const e of oprExpenses) {
+    const scKey = classifyOprSubCategory(e);
+    const enriched = { ...e, resolvedSubCategory: scKey };
+    cashflowGroups[scKey].items.push(enriched);
+    cashflowGroups[scKey].total += (Number(e.amount) || 0);
+  }
+
   const bagiTiga = Math.round(profitBersih / 3);
   const notaJasaComplete = jasaExpenses.filter(e => e.hasNota).length;
   const notaOprComplete = oprExpenses.filter(e => e.hasNota).length;
@@ -164,6 +215,7 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
     profitKotor,
     jasaExpenses,
     oprExpenses,
+    cashflowGroups,
     pengeluaranJasa,
     sisaModalJasa,
     pengeluaranOperasional,
@@ -601,21 +653,27 @@ export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all"
   }
 
   if (scope === "operasional") {
-    lines.push([`LAPORAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
+    const cf = summary.cashflowGroups || {};
+    lines.push([`LAPORAN PENGELUARAN OPERASIONAL & CASHFLOW GSM — PERIODE ${monthId}`].map(csvEsc).join(","));
     lines.push("");
-    lines.push(["RINGKASAN OPERASIONAL & BAGI HASIL 1/3", "NOMINAL (Rp)"].map(csvEsc).join(","));
+    lines.push(["RINGKASAN CASHFLOW & BAGI HASIL 1/3", "NOMINAL (Rp)"].map(csvEsc).join(","));
     lines.push(["Profit Kotor", summary.profitKotor].map(csvEsc).join(","));
-    lines.push(["Pengeluaran Operasional", summary.pengeluaranOperasional].map(csvEsc).join(","));
+    lines.push(["- Cashflow: Operasional", cf.operasional?.total || 0].map(csvEsc).join(","));
+    lines.push(["- Cashflow: Pengobatan", cf.pengobatan?.total || 0].map(csvEsc).join(","));
+    lines.push(["- Cashflow: Konsumsi", cf.konsumsi?.total || 0].map(csvEsc).join(","));
+    lines.push(["Total Pengeluaran Operasional", summary.pengeluaranOperasional].map(csvEsc).join(","));
     lines.push(["Profit Bersih", summary.profitBersih].map(csvEsc).join(","));
     lines.push(["1/3 Pengelola", summary.bagiPengelola].map(csvEsc).join(","));
     lines.push(["1/3 Koperasi", summary.bagiKoperasi].map(csvEsc).join(","));
     lines.push(["1/3 Pondok", summary.bagiPondok].map(csvEsc).join(","));
     lines.push("");
-    lines.push(["No", "Tanggal", "Kategori/Keterangan", "Nota", "Nominal", "Catatan"].map(csvEsc).join(","));
+    lines.push(["No", "Tanggal", "Kategori Cashflow", "Keterangan", "Nota", "Nominal", "Catatan"].map(csvEsc).join(","));
+    const labelMap = { operasional: "Operasional", pengobatan: "Pengobatan", konsumsi: "Konsumsi" };
     summary.oprExpenses.forEach((e, i) => {
-      lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount, e.note || ""].map(csvEsc).join(","));
+      const sc = classifyOprSubCategory(e);
+      lines.push([i + 1, e.date, labelMap[sc] || "Operasional", e.description, e.hasNota ? "YA" : "BELUM", e.amount, e.note || ""].map(csvEsc).join(","));
     });
-    lines.push(["", "", "TOTAL PENGELUARAN OPERASIONAL", "", summary.pengeluaranOperasional, ""].map(csvEsc).join(","));
+    lines.push(["", "", "", "TOTAL PENGELUARAN OPERASIONAL", "", summary.pengeluaranOperasional, ""].map(csvEsc).join(","));
     return "\uFEFF" + lines.join("\r\n");
   }
 

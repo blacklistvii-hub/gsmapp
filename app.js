@@ -40,7 +40,7 @@ import {
   computeThreeMonthComparison
 } from "./raker.js?v=25";
 import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=24";
-import { createFinanceController } from "./finance-ui.js?v=15";
+import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
@@ -3608,6 +3608,11 @@ window.app = {
   deleteFinanceSale: (id) => financeCtrl.deleteSale(id),
   openFinanceExpenseModal: (t, id) => financeCtrl.openExpenseModal(t, id),
   pickFinanceExpensePreset: (t, idx) => financeCtrl.pickExpensePreset(t, idx),
+  onFinanceExpenseDescInput: () => financeCtrl.onExpenseDescInput(),
+  onFinanceExpenseSubCatChange: () => financeCtrl.onExpenseSubCatChange(),
+  setFinanceOprCatFilter: (c) => financeCtrl.setOprCatFilter(c),
+  copyFinanceCashflowText: () => financeCtrl.copyCashflowText(),
+  cycleFinanceExpenseSubCat: (id) => financeCtrl.cycleExpenseSubCat(id),
   submitFinanceExpense: (e) => financeCtrl.submitExpense(e),
   toggleFinanceExpenseNota: (id) => financeCtrl.toggleExpenseNota(id),
   deleteFinanceExpense: (id) => financeCtrl.deleteExpense(id),

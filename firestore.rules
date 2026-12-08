@@ -147,6 +147,7 @@ rules_version = '2';
 //   - date: string (required, 10 chars YYYY-MM-DD)
 //   - monthId: string (required, 7 chars YYYY-MM, matches ^[0-9]{4}-[0-9]{2}$)
 //   - type: string (required, enum: 'jasa_bhp' | 'operasional')
+//   - subCategory: string (optional, enum: 'operasional' | 'pengobatan' | 'konsumsi')
 //   - description: string (required, 1..200 chars)
 //   - hasNota: bool (required)
 //   - amount: number (required, 0..1000000000)
@@ -468,7 +469,7 @@ service cloud.firestore {
     function isValidFinanceExpense(data, expenseId) {
       return expenseId.size() >= 1 && expenseId.size() <= 80 &&
              data.keys().hasOnly([
-               'id', 'date', 'monthId', 'type', 'description', 'hasNota',
+               'id', 'date', 'monthId', 'type', 'subCategory', 'description', 'hasNota',
                'amount', 'note', 'createdBy', 'updatedAt', 'updatedBy'
              ]) &&
              data.keys().hasAll([
@@ -480,6 +481,7 @@ service cloud.firestore {
              data.monthId is string && data.monthId.size() == 7 &&
              data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
              data.type in ['jasa_bhp', 'operasional'] &&
+             (!('subCategory' in data) || data.subCategory in ['operasional', 'pengobatan', 'konsumsi']) &&
              data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
              data.hasNota is bool &&
              data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&

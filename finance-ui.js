@@ -6,18 +6,21 @@ import {
   TELEGRAM_POSITIONS,
   DEFAULT_DAILY_TARGET,
   BHP_EXPENSE_PRESETS,
-  OPR_EXPENSE_PRESETS
-} from "./finance-catalog.js?v=12";
+  OPR_EXPENSE_PRESETS,
+  OPR_SUBCATEGORIES
+} from "./finance-catalog.js?v=26";
 import {
   formatRpFinance,
   formatDateLongId,
   formatDateShortTable,
   mergeCatalogWithOverrides,
   computeMonthlyFinanceSummary,
+  classifyOprSubCategory,
+  buildCashflowSlideText,
   buildTelegramDailyReport,
   parseTelegramFinanceText,
   buildFinanceCsv
-} from "./finance.js?v=12";
+} from "./finance.js?v=26";
 
 function esc(str) {
   return String(str ?? "")
@@ -52,6 +55,7 @@ export function createFinanceController(deps) {
     expenses: [],      // Live from /financeExpenses
     selectedMonth: getState().todayIso.slice(0, 7),
     subTab: "sales",   // 'sales' | 'jasa_bhp' | 'operasional'
+    oprCatFilter: "semua", // 'semua' | 'operasional' | 'pengobatan' | 'konsumsi'
     filterDate: "",
     searchQuery: "",
     telegramPreviewRows: [],
@@ -62,6 +66,7 @@ export function createFinanceController(deps) {
     editingExpenseId: null,
     editingCatalogId: null,
     omzetManuallyEdited: false,
+    subCatManuallyEdited: false,
     unsubCatalog: null,
     unsubSales: null,
     unsubExpenses: null
@@ -415,11 +420,58 @@ export function createFinanceController(deps) {
   }
 
   function renderOprPanel(summary, admin) {
+    const cf = summary.cashflowGroups || {};
+    const monthLbl = formatMonthLabel(fin.selectedMonth);
+
+    // Render Slide-Ready 3-Column Cashflow GSM Board (Operasional | Pengobatan | Konsumsi)
+    const cfBoard = document.getElementById("finCashflowBoard");
+    if (cfBoard) {
+      const cols = [cf.operasional, cf.pengobatan, cf.konsumsi].filter(Boolean);
+      cfBoard.innerHTML = `
+        <div class="fin-cf-head">
+          <div>
+            <div class="fin-cf-eyebrow">SLIDE RAKER BULANAN • CASHFLOW PENGELUARAN</div>
+            <div class="fin-cf-title">Cashflow GSM <span>${esc(monthLbl)}</span></div>
+          </div>
+          <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn-sm" onclick="app.copyFinanceCashflowText()" title="Salin teks 3 kolom untuk ditempel ke PPT/Canva">📋 Salin Teks PPT</button>
+            <button type="button" class="btn-sm btn-print-sec" onclick="app.printFinancePdf('cashflow')" title="Cetak PDF khusus Slide 3 Kolom Cashflow">🖨️ PDF Slide Cashflow</button>
+          </div>
+        </div>
+        <div class="fin-cf-grid">
+          ${cols.map(col => `
+            <div class="fin-cf-col is-${col.key}">
+              <div class="fin-cf-pill">
+                <div class="fin-cf-pill-title">${col.icon} ${esc(col.short)}</div>
+                <div class="fin-cf-pill-amt mono">${formatRpFinance(col.total)}</div>
+              </div>
+              <div class="fin-cf-meta">${col.items.length} transaksi</div>
+              <ul class="fin-cf-list">
+                ${col.items.length
+                  ? col.items.map(it => `
+                      <li class="fin-cf-item" ${admin ? `onclick="app.openFinanceExpenseModal('operasional','${esc(it.id)}')" title="Klik untuk edit item"` : ""}>
+                        <span class="fin-cf-bullet">•</span>
+                        <span class="fin-cf-desc">${esc(it.description)}${it.note ? ` <span class="fin-cf-note">(${esc(it.note)})</span>` : ""}</span>
+                        <span class="fin-cf-item-amt mono">${formatRpFinance(it.amount)}</span>
+                      </li>
+                    `).join("")
+                  : `<li class="fin-cf-empty">Belum ada transaksi di kategori ${esc(col.label)}.</li>`
+                }
+              </ul>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
     const sumEl = document.getElementById("finOprSummaryBox");
     if (sumEl) {
       sumEl.innerHTML = `
         <div class="fin-ledger-row"><span>Profit Kotor Penjualan</span><strong class="mono">${formatRpFinance(summary.profitKotor)}</strong></div>
-        <div class="fin-ledger-row"><span>Pengeluaran Operasional (${summary.oprExpenses.length} item)</span><strong class="mono" style="color:#DC2626;">− ${formatRpFinance(summary.pengeluaranOperasional)}</strong></div>
+        <div class="fin-ledger-row">
+          <span>Total Pengeluaran (${summary.oprExpenses.length} item: Operasional ${formatRpFinance(cf.operasional?.total || 0)} · Pengobatan ${formatRpFinance(cf.pengobatan?.total || 0)} · Konsumsi ${formatRpFinance(cf.konsumsi?.total || 0)})</span>
+          <strong class="mono" style="color:#DC2626;">− ${formatRpFinance(summary.pengeluaranOperasional)}</strong>
+        </div>
         <div class="fin-ledger-row fin-ledger-total opr-tint">
           <span>Profit Bersih (→ Bagi 3 = ${formatRpFinance(summary.bagiPengelola)} / pihak)</span>
           <strong class="mono">${formatRpFinance(summary.profitBersih)}</strong>
@@ -430,16 +482,40 @@ export function createFinanceController(deps) {
     const addBtn = document.getElementById("btnAddExpOpr");
     if (addBtn) addBtn.classList.toggle("hidden", !admin);
 
-    renderExpenseTable("finOprTableWrap", summary.oprExpenses, summary.pengeluaranOperasional, admin, "operasional");
+    // Filter chips above detailed Operasional table
+    const fltBar = document.getElementById("finOprCatFilterBar");
+    const flt = fin.oprCatFilter || "semua";
+    if (fltBar) {
+      fltBar.innerHTML = `
+        <button type="button" class="chip ${flt === "semua" ? "active" : ""}" onclick="app.setFinanceOprCatFilter('semua')">Semua (${summary.oprExpenses.length})</button>
+        <button type="button" class="chip ${flt === "operasional" ? "active" : ""}" onclick="app.setFinanceOprCatFilter('operasional')">⚙️ Operasional (${cf.operasional?.items.length || 0})</button>
+        <button type="button" class="chip ${flt === "pengobatan" ? "active" : ""}" onclick="app.setFinanceOprCatFilter('pengobatan')">💊 Pengobatan (${cf.pengobatan?.items.length || 0})</button>
+        <button type="button" class="chip ${flt === "konsumsi" ? "active" : ""}" onclick="app.setFinanceOprCatFilter('konsumsi')">🍱 Konsumsi (${cf.konsumsi?.items.length || 0})</button>
+      `;
+    }
+
+    const filteredOpr = flt === "semua"
+      ? summary.oprExpenses
+      : summary.oprExpenses.filter(e => classifyOprSubCategory(e) === flt);
+    const filteredTotal = filteredOpr.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+
+    renderExpenseTable("finOprTableWrap", filteredOpr, filteredTotal, admin, "operasional");
   }
 
   function renderExpenseTable(containerId, items, totalAmount, admin, type) {
     const wrap = document.getElementById(containerId);
     if (!wrap) return;
     if (items.length === 0) {
-      wrap.innerHTML = `<div class="empty-state" style="padding:20px;">Belum ada pengeluaran ${type === "jasa_bhp" ? "Modal Jasa & BHP" : "Operasional"} di bulan ini.</div>`;
+      wrap.innerHTML = `<div class="empty-state" style="padding:20px;">Belum ada pengeluaran ${type === "jasa_bhp" ? "Modal Jasa & BHP" : "pada kategori ini"} di bulan ini.</div>`;
       return;
     }
+
+    const isOpr = type === "operasional";
+    const subMeta = {
+      operasional: { label: "⚙️ Operasional", cls: "is-operasional" },
+      pengobatan: { label: "💊 Pengobatan", cls: "is-pengobatan" },
+      konsumsi: { label: "🍱 Konsumsi", cls: "is-konsumsi" }
+    };
 
     wrap.innerHTML = `
       <div class="table-scroll">
@@ -447,16 +523,27 @@ export function createFinanceController(deps) {
           <thead>
             <tr>
               <th>Tanggal</th>
-              <th>Kategori / Keterangan</th>
+              ${isOpr ? `<th>Cashflow</th>` : ""}
+              <th>Keterangan</th>
               <th style="text-align:center;">Nota</th>
               <th class="num-col">Nominal</th>
               ${admin ? `<th class="no-print" style="text-align:center;">Aksi</th>` : ""}
             </tr>
           </thead>
           <tbody>
-            ${items.map(e => `
+            ${items.map(e => {
+              const sc = isOpr ? classifyOprSubCategory(e) : null;
+              const sm = sc ? subMeta[sc] : null;
+              return `
               <tr>
                 <td style="white-space:nowrap;">${formatDateShortTable(e.date)}</td>
+                ${isOpr ? `
+                  <td style="white-space:nowrap;">
+                    ${admin
+                      ? `<button type="button" class="cf-subcat-btn ${sm.cls}" onclick="app.cycleFinanceExpenseSubCat('${esc(e.id)}')" title="Klik untuk ganti kategori (Operasional → Pengobatan → Konsumsi)">${sm.label}</button>`
+                      : `<span class="cf-subcat-btn ${sm.cls}">${sm.label}</span>`}
+                  </td>
+                ` : ""}
                 <td>
                   <strong>${esc(e.description)}</strong>
                   ${e.note ? `<div class="muted-sm">${esc(e.note)}</div>` : ""}
@@ -474,9 +561,10 @@ export function createFinanceController(deps) {
                   </td>
                 ` : ""}
               </tr>
-            `).join("")}
+              `;
+            }).join("")}
             <tr class="fin-total-row">
-              <td colspan="3"><strong>TOTAL (${items.filter(x => x.hasNota).length}/${items.length} nota lengkap)</strong></td>
+              <td colspan="${isOpr ? 4 : 3}"><strong>TOTAL (${items.filter(x => x.hasNota).length}/${items.length} nota lengkap)</strong></td>
               <td class="num-col mono"><strong>${formatRpFinance(totalAmount)}</strong></td>
               ${admin ? `<td class="no-print"></td>` : ""}
             </tr>
@@ -650,27 +738,89 @@ export function createFinanceController(deps) {
   }
 
   // ==================== MODAL 2: INPUT / EDIT PENGELUARAN (JASA BHP / OPERASIONAL) ====================
+  function setOprCatFilter(cat) {
+    fin.oprCatFilter = cat || "semua";
+    render();
+  }
+
+  function copyCashflowText() {
+    if (!isFinanceViewer()) return;
+    const monthSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === fin.selectedMonth);
+    const monthExpenses = fin.expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === fin.selectedMonth);
+    const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
+    const txt = buildCashflowSlideText(formatMonthLabel(fin.selectedMonth), summary.cashflowGroups);
+    navigator.clipboard.writeText(txt)
+      .then(() => showToast("📋 Teks 3 Kolom Cashflow siap ditempel ke PPT/Canva!"))
+      .catch(() => {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showToast("📋 Teks 3 Kolom Cashflow siap ditempel ke PPT/Canva!");
+      });
+  }
+
+  async function cycleExpenseSubCat(expId) {
+    if (!isAdmin()) return;
+    const existing = fin.expenses.find(x => x.id === expId);
+    if (!existing || existing.type !== "operasional") return;
+    const order = ["operasional", "pengobatan", "konsumsi"];
+    const cur = classifyOprSubCategory(existing);
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    const lbl = { operasional: "⚙️ Operasional", pengobatan: "💊 Pengobatan", konsumsi: "🍱 Konsumsi" }[next];
+    try {
+      const userEmail = getState().profile.email;
+      await setDoc(doc(db, "financeExpenses", expId), {
+        id: existing.id,
+        date: existing.date,
+        monthId: existing.monthId || existing.date.slice(0, 7),
+        type: existing.type,
+        subCategory: next,
+        description: existing.description,
+        hasNota: Boolean(existing.hasNota),
+        amount: Number(existing.amount) || 0,
+        note: existing.note || "",
+        createdBy: existing.createdBy || userEmail,
+        updatedAt: new Date().toISOString(),
+        updatedBy: userEmail
+      });
+      showToast(`✅ Dipindahkan ke kolom ${lbl}`);
+    } catch (err) {
+      showToast("❌ Gagal ubah kategori: " + err.message);
+    }
+  }
+
   function openExpenseModal(type, editId = null) {
     if (!isAdmin()) return;
     fin.editingExpenseId = editId || null;
+    fin.subCatManuallyEdited = Boolean(editId);
     const existing = editId ? fin.expenses.find(e => e.id === editId) : null;
     const actualType = existing ? existing.type : type;
 
     document.getElementById("feType").value = actualType;
     document.getElementById("feModalTitle").textContent =
       (existing ? "✏️ Edit " : "➕ Catat ") +
-      (actualType === "jasa_bhp" ? "Pengeluaran Modal Jasa & BHP" : "Pengeluaran Operasional");
+      (actualType === "jasa_bhp" ? "Pengeluaran Modal Jasa & BHP" : "Pengeluaran Operasional / Cashflow");
     document.getElementById("feDate").value = existing ? existing.date : getDefaultDateForSelectedMonth();
     document.getElementById("feDesc").value = existing ? existing.description : "";
     document.getElementById("feAmount").value = existing ? String(existing.amount) : "";
     document.getElementById("feHasNota").checked = existing ? Boolean(existing.hasNota) : true;
     document.getElementById("feNote").value = existing ? (existing.note || "") : "";
 
+    const scWrap = document.getElementById("feSubCategoryWrap");
+    const scSel = document.getElementById("feSubCategory");
+    if (scWrap) scWrap.classList.toggle("hidden", actualType !== "operasional");
+    if (scSel) {
+      scSel.value = existing ? classifyOprSubCategory(existing) : (fin.oprCatFilter !== "semua" ? fin.oprCatFilter : "operasional");
+    }
+
     // Render quick preset chips
     const presets = actualType === "jasa_bhp" ? BHP_EXPENSE_PRESETS : OPR_EXPENSE_PRESETS;
     const chipWrap = document.getElementById("fePresetChips");
     if (chipWrap) {
-      chipWrap.innerHTML = presets.slice(0, 12).map((p, idx) =>
+      chipWrap.innerHTML = presets.slice(0, 14).map((p, idx) =>
         `<button type="button" class="chip" onclick="app.pickFinanceExpensePreset('${actualType}', ${idx})">${esc(p.label)}</button>`
       ).join("");
     }
@@ -683,9 +833,27 @@ export function createFinanceController(deps) {
     const p = presets[idx];
     if (!p) return;
     document.getElementById("feDesc").value = p.label;
+    if (p.subCategory && type === "operasional") {
+      const scSel = document.getElementById("feSubCategory");
+      if (scSel) scSel.value = p.subCategory;
+      fin.subCatManuallyEdited = true;
+    }
     if (p.defaultAmount > 0 && !document.getElementById("feAmount").value) {
       document.getElementById("feAmount").value = String(p.defaultAmount);
     }
+  }
+
+  function onExpenseDescInput() {
+    if (document.getElementById("feType")?.value !== "operasional" || fin.subCatManuallyEdited) return;
+    const desc = document.getElementById("feDesc")?.value || "";
+    const scSel = document.getElementById("feSubCategory");
+    if (scSel && desc.trim().length >= 3) {
+      scSel.value = classifyOprSubCategory({ description: desc, note: "" });
+    }
+  }
+
+  function onExpenseSubCatChange() {
+    fin.subCatManuallyEdited = true;
   }
 
   async function submitExpense(e) {
@@ -701,6 +869,9 @@ export function createFinanceController(deps) {
       const amount = Number(document.getElementById("feAmount").value) || 0;
       const hasNota = Boolean(document.getElementById("feHasNota").checked);
       const note = document.getElementById("feNote").value.trim().slice(0, 300);
+      const subCategory = type === "operasional"
+        ? (document.getElementById("feSubCategory")?.value || classifyOprSubCategory({ description, note }))
+        : null;
 
       if (!date || date.length !== 10 || !description || amount < 0) {
         showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal!");
@@ -717,6 +888,7 @@ export function createFinanceController(deps) {
         date,
         monthId: date.slice(0, 7),
         type,
+        ...(subCategory ? { subCategory } : {}),
         description,
         hasNota,
         amount,
@@ -749,6 +921,7 @@ export function createFinanceController(deps) {
         date: existing.date,
         monthId: existing.monthId || existing.date.slice(0, 7),
         type: existing.type,
+        ...(existing.subCategory ? { subCategory: existing.subCategory } : {}),
         description: existing.description,
         hasNota: !existing.hasNota,
         amount: Number(existing.amount) || 0,
@@ -1091,12 +1264,13 @@ export function createFinanceController(deps) {
       sales: `LAPORAN PENJUALAN PRODUK & JASA — ${monthUpper}`,
       jasa_bhp: `LAPORAN PENGELUARAN JASA & BHP — ${monthUpper}`,
       operasional: `LAPORAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 — ${monthUpper}`,
+      cashflow: `CASHFLOW GSM — ${monthUpper}`,
       all: `LAPORAN KEUANGAN GRIYA SEHAT MARYAM — ${monthUpper}`
     };
     const printTitle = document.getElementById("printFinanceTitle");
     if (printTitle) printTitle.textContent = titleMap[scope] || titleMap.all;
 
-    const allScopeClasses = ["print-scope-all", "print-scope-dashboard", "print-scope-sales", "print-scope-jasa_bhp", "print-scope-operasional"];
+    const allScopeClasses = ["print-scope-all", "print-scope-dashboard", "print-scope-sales", "print-scope-jasa_bhp", "print-scope-operasional", "print-scope-cashflow"];
     document.body.classList.remove(...allScopeClasses);
     document.body.classList.add("printing-finance", `print-scope-${scope}`);
 
@@ -1126,6 +1300,11 @@ export function createFinanceController(deps) {
     deleteSale,
     openExpenseModal,
     pickExpensePreset,
+    onExpenseDescInput,
+    onExpenseSubCatChange,
+    setOprCatFilter,
+    copyCashflowText,
+    cycleExpenseSubCat,
     submitExpense,
     toggleExpenseNota,
     deleteExpense,

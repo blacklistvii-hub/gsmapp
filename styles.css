@@ -2379,7 +2379,165 @@ button, select, input, textarea {
   body.printing-finance.print-scope-operasional #finSummaryCards,
   body.printing-finance.print-scope-operasional #finPanelSales,
   body.printing-finance.print-scope-operasional #finPanelJasa { display: none !important; }
+  body.printing-finance.print-scope-operasional .fin-cf-grid { grid-template-columns: repeat(3, 1fr) !important; }
+
+  /* Scope: SLIDE CASHFLOW 3 KOLOM ONLY (Ready for PPT Raker!) */
+  body.printing-finance.print-scope-cashflow #finPanelOpr,
+  body.printing-finance.print-scope-cashflow #finPanelOpr.hidden { display: block !important; }
+  body.printing-finance.print-scope-cashflow #finExecutiveSection,
+  body.printing-finance.print-scope-cashflow #finPanelSales,
+  body.printing-finance.print-scope-cashflow #finPanelJasa,
+  body.printing-finance.print-scope-cashflow #finOprLedgerCard { display: none !important; }
+  body.printing-finance.print-scope-cashflow .fin-cashflow-card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 6px 0 !important;
+  }
+  body.printing-finance.print-scope-cashflow .fin-cf-grid { grid-template-columns: repeat(3, 1fr) !important; gap: 12px !important; }
+  body.printing-finance.print-scope-cashflow .fin-cf-col { break-inside: avoid; page-break-inside: avoid; }
 }
+
+/* ==================== CASHFLOW GSM 3-KOLOM (SLIDE RAKER) ==================== */
+.fin-cashflow-card {
+  background: linear-gradient(155deg, #F7FEE7 0%, #ECFDF5 55%, #F0FDF4 100%);
+  border: 1.5px solid #BBF7D0;
+  border-radius: 16px;
+  padding: 15px 16px 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-xs);
+}
+.fin-cf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.fin-cf-eyebrow {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #047857;
+}
+.fin-cf-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: #022C22;
+  line-height: 1.2;
+}
+.fin-cf-title span {
+  color: #059669;
+}
+.fin-cf-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
+}
+@media (min-width: 720px) {
+  .fin-cf-grid { grid-template-columns: repeat(3, 1fr); }
+}
+.fin-cf-col {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1.5px solid #D1FAE5;
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 180px;
+}
+.fin-cf-col.is-pengobatan { border-color: #BAE6FD; background: rgba(240, 249, 255, 0.85); }
+.fin-cf-col.is-konsumsi { border-color: #FDE68A; background: rgba(255, 251, 235, 0.85); }
+.fin-cf-pill {
+  background: linear-gradient(135deg, #059669, #10B981);
+  color: #fff;
+  border-radius: 11px;
+  padding: 8px 12px;
+  text-align: center;
+  box-shadow: 0 3px 10px rgba(5, 150, 105, 0.18);
+}
+.fin-cf-col.is-pengobatan .fin-cf-pill {
+  background: linear-gradient(135deg, #0284C7, #0EA5E9);
+  box-shadow: 0 3px 10px rgba(2, 132, 199, 0.18);
+}
+.fin-cf-col.is-konsumsi .fin-cf-pill {
+  background: linear-gradient(135deg, #D97706, #F59E0B);
+  box-shadow: 0 3px 10px rgba(217, 119, 6, 0.18);
+}
+.fin-cf-pill-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+.fin-cf-pill-amt {
+  font-size: 16px;
+  font-weight: 800;
+  margin-top: 2px;
+}
+.fin-cf-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+  margin: 7px 0 8px;
+}
+.fin-cf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fin-cf-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #1E293B;
+  padding: 4px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.fin-cf-item:hover { background: rgba(5, 150, 105, 0.08); }
+.fin-cf-bullet { font-weight: 800; color: #059669; }
+.fin-cf-col.is-pengobatan .fin-cf-bullet { color: #0284C7; }
+.fin-cf-col.is-konsumsi .fin-cf-bullet { color: #D97706; }
+.fin-cf-desc { flex: 1; min-width: 0; }
+.fin-cf-note { color: var(--muted); font-size: 11px; }
+.fin-cf-item-amt {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  white-space: nowrap;
+}
+.fin-cf-empty {
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: center;
+  padding: 18px 8px;
+  font-style: italic;
+}
+.cf-subcat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.1s;
+}
+.cf-subcat-btn:hover { transform: scale(1.03); }
+.cf-subcat-btn.is-operasional { background: #ECFDF5; color: #047857; border-color: #A7F3D0; }
+.cf-subcat-btn.is-pengobatan { background: #E0F2FE; color: #0369A1; border-color: #BAE6FD; }
+.cf-subcat-btn.is-konsumsi { background: #FEF3C7; color: #B45309; border-color: #FDE68A; }
 
 /* ==================== DAILY KPI CHECKLIST MODULE ==================== */
 .kpi-cl-summary-bar {
