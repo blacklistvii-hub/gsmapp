@@ -696,6 +696,7 @@ button, select, input, textarea {
 .pill-female { background: #FCE7F3; color: #BE185D; border: 1px solid #FBCFE8; }
 .pill-pengurus { background: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; }
 .pill-santri { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+.pill-pondok { background: #EDE9FE; color: #5B21B6; border: 1px solid #DDD6FE; }
 .p-demo-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .p-demo-pills .pill { font-size: 10.5px; padding: 2px 7px; }
 

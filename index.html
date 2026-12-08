@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=21" />
+  <link rel="stylesheet" href="styles.css?v=22" />
 </head>
 <body>
 
@@ -632,13 +632,19 @@
             <input type="text" id="npName" required placeholder="Contoh: Fulanah" />
           </div>
           <div class="form-group">
-            <label>Kategori *</label>
+            <label>Status Peran di Pondok *</label>
             <select id="npGroup" onchange="app.onNewPatientGroupChange()">
-              <option value="Santri/Santriwati">Santri/Santriwati</option>
-              <option value="Pengurus">Pengurus</option>
-              <option value="Ketua Divisi">Ketua Divisi</option>
+              <option value="Maryam College">Maryam College</option>
+              <option value="Maryam Kids">Maryam Kids</option>
+              <option value="Ashqaf">Ashqaf</option>
+              <option value="Ashqaf Junior">Ashqaf Junior</option>
+              <option value="Khusnul Khotimah">Khusnul Khotimah</option>
               <option value="Wakil Pengasuh">Wakil Pengasuh</option>
+              <option value="Wakil Wakil Pengasuh">Wakil Wakil Pengasuh</option>
+              <option value="Ketua Divisi">Ketua Divisi</option>
+              <option value="Pengurus">Pengurus</option>
               <option value="Baby Tahfidz">Baby Tahfidz</option>
+              <option value="Auladul Jannah &amp; SD">Auladul Jannah &amp; SD</option>
               <option value="Keluarga / Umum">Keluarga / Umum</option>
             </select>
           </div>
@@ -1288,6 +1294,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=20"></script>
-  <script type="module" src="app.js?v=21"></script>
+  <script type="module" src="app.js?v=22"></script>
 </body>
 </html>

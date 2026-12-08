@@ -285,12 +285,50 @@ export function inferPatientGender(p) {
   return "P";
 }
 
+export const PONDOK_ROLES = [
+  "Wakil Pengasuh",
+  "Wakil Wakil Pengasuh",
+  "Ketua Divisi",
+  "Pengurus",
+  "Maryam College",
+  "Maryam Kids",
+  "Ashqaf",
+  "Ashqaf Junior",
+  "Khusnul Khotimah",
+  "Baby Tahfidz",
+  "Auladul Jannah & SD",
+  "Keluarga / Umum"
+];
+
+export function inferPondokRole(p) {
+  if (p?.pondokRole && PONDOK_ROLES.includes(p.pondokRole)) return p.pondokRole;
+  const grp = String(p?.group || "").trim();
+  if (PONDOK_ROLES.includes(grp)) return grp;
+  const txt = `${grp} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
+  if (/wakil\s+wakil\s+pengasuh|wwp\b/i.test(txt)) return "Wakil Wakil Pengasuh";
+  if (/wakil\s+pengasuh/i.test(txt)) return "Wakil Pengasuh";
+  if (/ketua\s+divisi/i.test(txt)) return "Ketua Divisi";
+  if (/khusnul|husnul\s*kh[ao]timah|uti\s+|oma\s+|jiddah|lansia|\bbu\s+rini\b/i.test(txt)) return "Khusnul Khotimah";
+  if (/keluarga\s+pengurus|keluarga\s*\/\s*umum/i.test(txt)) return "Keluarga / Umum";
+  if (inferPatientRole(p) === "pengurus") return "Pengurus";
+  if (/maryam\s+kids|\bmk\s*akt/i.test(txt)) return "Maryam Kids";
+  if (/maryam\s+college/i.test(txt)) return "Maryam College";
+  if (/ashqaf\s+junior/i.test(txt)) return "Ashqaf Junior";
+  if (/ashqaf/i.test(txt)) return "Ashqaf";
+  if (/auladul|aulaadul|baitullah|\bsd\b/i.test(txt)) return "Auladul Jannah & SD";
+  if (/baby|bbt/i.test(txt)) return "Baby Tahfidz";
+  return inferPatientGender(p) === "L" ? "Ashqaf" : "Maryam College";
+}
+
 export function inferPatientRole(p) {
   if (p?.roleType === "pengurus" || p?.roleType === "santri") return p.roleType;
+  const pr = String(p?.pondokRole || "").toLowerCase();
+  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(pr)) return "pengurus";
+  if (/maryam|ashqaf|khusnul|baby|auladul/i.test(pr)) return "santri";
   const grp = String(p?.group || "").toLowerCase();
   const div = String(p?.divisi || "").toLowerCase();
   const nm = String(p?.name || "").toLowerCase();
-  if (/wakil pengasuh|ketua divisi|dewan guru|pimpinan|keluarga pengurus/i.test(`${grp} ${div}`)) {
+  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|dewan\s+guru|pimpinan|keluarga\s+pengurus/i.test(`${grp} ${div}`)) {
     return "pengurus";
   }
   if (/pengurus/i.test(grp)) {
@@ -304,6 +342,15 @@ export function inferPatientRole(p) {
 
 // Classify patient into the 4 standard Raker Units + Pengurus (Slide 12)
 export function classifyRakerUnit(p) {
+  const pr = p?.pondokRole || "";
+  if (pr === "Khusnul Khotimah") return "Khusnul Khotimah";
+  if (pr === "Wakil Pengasuh" || pr === "Wakil Wakil Pengasuh" || pr === "Ketua Divisi" || pr === "Pengurus" || pr === "Keluarga / Umum") {
+    return "Pengurus & Pimpinan";
+  }
+  if (pr === "Maryam College" || pr === "Maryam Kids") return "Maryam College";
+  if (pr === "Ashqaf" || pr === "Ashqaf Junior") return "Ashqaf Millenial";
+  if (pr === "Baby Tahfidz" || pr === "Auladul Jannah & SD") return "Baby, Auladul & SD";
+
   const txt = `${p.group || ""} ${p.divisi || ""} ${p.name || ""}`.toLowerCase();
   const gender = inferPatientGender(p);
   const role = inferPatientRole(p);
@@ -523,6 +570,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     const pHari = getPeriodHariKe(p);
     const pKeluhan = getPeriodKeluhan(p);
     const pPenanganan = getPeriodPenanganan(p);
+    const pondokRole = inferPondokRole(p);
 
     unitCounts[unit].patients.push({
       id: p.id,
@@ -531,6 +579,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       divisi: p.divisi || p.group || "-",
       gender,
       roleType,
+      pondokRole,
       status: p.status || "aktif",
       triage: p.triage || "hijau",
       hariKe: pHari,
