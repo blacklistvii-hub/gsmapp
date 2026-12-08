@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=23" />
+  <link rel="stylesheet" href="styles.css?v=24" />
 </head>
 <body>
 
@@ -305,6 +305,24 @@
             <div id="rakerComplaintsChart" class="div-bars"></div>
             <div id="rakerPreventiveBox" class="preventive-box"></div>
           </div>
+        </div>
+
+        <!-- MODUL FREKUENSI SAKIT & RIWAYAT KAMBUH -->
+        <div class="card-block" id="rakerSecFreq">
+          <div class="card-block-head">
+            <div>
+              <h3>🔁 Data Frekuensi Sakit &amp; Pasien Kambuh Berulang</h3>
+              <p class="muted-sm">Membedakan <strong>Jumlah Orang Unik</strong> vs <strong>Total Kejadian (Episode)</strong> agar jelas siapa yang baru 1x sakit dan siapa yang kambuh berkali-kali (jeda ≥ 3 hari sehat = episode baru)</p>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="badge-soft" id="rakerFreqBadge">0 org • 0 kejadian</span>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('freq')" title="Cetak PDF khusus Data Frekuensi Sakit">🖨️ PDF Frekuensi</button>
+            </div>
+          </div>
+          <div id="rakerFreqKpiGrid" class="freq-kpi-grid"></div>
+          <div id="rakerFreqSvgChart" class="raker-chart-box"></div>
+          <div id="rakerFreqFilterBar" class="unit-detail-filters no-print" style="margin-bottom:10px;"></div>
+          <div id="rakerFreqList" class="freq-list"></div>
         </div>
 
         <!-- MODUL 5: REKAP 4 PILAR PENANGANAN + RASIO HERBAL VS KIMIA (SLIDE 3, 6, 15) -->
@@ -1293,7 +1311,7 @@
 
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
-  <script src="year2026-archive.js?v=20"></script>
-  <script type="module" src="app.js?v=23"></script>
+  <script src="year2026-archive.js?v=24"></script>
+  <script type="module" src="app.js?v=24"></script>
 </body>
 </html>

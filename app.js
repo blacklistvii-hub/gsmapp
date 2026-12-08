@@ -38,8 +38,8 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=23";
-import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=23";
+} from "./raker.js?v=24";
+import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=24";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
 
@@ -129,6 +129,7 @@ const state = {
   rakerUnitStatusFilter: "semua",
   rakerUnitGenderFilter: "semua",
   rakerUnitRoleFilter: "semua",
+  rakerFreqFilter: "semua",
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -912,65 +913,96 @@ function populateCpptSelector() {
 
 function getRakerMergedDataset() {
   const arch = window.GSM_ARCHIVE_2026;
-  if (!arch || !Array.isArray(arch.patients)) {
-    return { patients: state.patients, dailyReports: state.dailyReports };
+  const hasArch = arch && Array.isArray(arch.patients);
+
+  // 1. Deduplicate Cloud Firestore patients themselves by updated canonicalKey
+  //    (e.g., merges legacy "Habib Aji" + "Habib Fakhrurrazi", "Celfia" + "Celvia" into 1 unique person)
+  const cloudByKey = new Map();
+  const idRemap = new Map();
+  const sortedCloud = [...state.patients].sort((a, b) => {
+    const editA = (a.pondokRole || a.gender || a.roleType) ? 1 : 0;
+    const editB = (b.pondokRole || b.gender || b.roleType) ? 1 : 0;
+    if (editA !== editB) return editB - editA;
+    return (b.lastSeen || "").localeCompare(a.lastSeen || "");
+  });
+
+  const mergedPatients = [];
+  const cloudById = new Map();
+  sortedCloud.forEach(p => {
+    const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+    if (k && cloudByKey.has(k)) {
+      const primary = cloudByKey.get(k);
+      idRemap.set(p.id, primary.id);
+    } else {
+      if (k) cloudByKey.set(k, p);
+      cloudById.set(p.id, p);
+      idRemap.set(p.id, p.id);
+      mergedPatients.push(p);
+    }
+  });
+
+  if (hasArch) {
+    arch.patients.forEach(ap => {
+      const k = canonicalKey(ap.name, ap.group, ap.divisi) || ap.key;
+      const hit = cloudById.get(ap.id) || (k ? cloudByKey.get(k) : null);
+      if (hit) {
+        idRemap.set(ap.id, hit.id);
+      } else {
+        idRemap.set(ap.id, ap.id);
+        mergedPatients.push({ ...ap, _fromArchive2026: true });
+      }
+    });
   }
 
-  // Merge patients: Cloud Firestore wins on id or canonicalKey (preserving manual Gender/Role & latest checkins)
-  const cloudById = new Map();
-  const cloudByKey = new Map();
-  state.patients.forEach(p => {
-    cloudById.set(p.id, p);
-    const k = p.key || canonicalKey(p.name, p.group, p.divisi);
-    if (k) cloudByKey.set(k, p);
-  });
-
-  const mergedPatients = [...state.patients];
-  const archIdToMergedId = new Map();
-
-  arch.patients.forEach(ap => {
-    const k = ap.key || canonicalKey(ap.name, ap.group, ap.divisi);
-    const hit = cloudById.get(ap.id) || (k ? cloudByKey.get(k) : null);
-    if (hit) {
-      archIdToMergedId.set(ap.id, hit.id);
+  // 2. Merge dailyReports by ISO date with unified canonical patientIds
+  const mergeEntryInto = (bucket, mPid, e, preferIncoming) => {
+    const ex = bucket[mPid];
+    if (!ex) {
+      bucket[mPid] = { ...e, patientId: mPid, shifts: [...(e.shifts || ["Pagi"])] };
     } else {
-      archIdToMergedId.set(ap.id, ap.id);
-      mergedPatients.push({ ...ap, _fromArchive2026: true });
+      bucket[mPid] = {
+        ...(preferIncoming ? ex : e),
+        ...(preferIncoming ? e : ex),
+        patientId: mPid,
+        shifts: Array.from(new Set([...(ex.shifts || []), ...(e.shifts || [])])),
+        hariKe: Math.max(ex.hariKe || 0, e.hariKe || 0) || 1
+      };
     }
-  });
+  };
 
-  // Merge dailyReports by ISO date: Cloud entries override archive entries on same date+patient
   const dayMap = new Map();
-  (arch.dailyReports || []).forEach(d => {
-    const remapped = {};
-    for (const [origPid, e] of Object.entries(d.entries || {})) {
-      const mPid = archIdToMergedId.get(origPid) || origPid;
-      remapped[mPid] = { ...e, patientId: mPid };
-    }
-    dayMap.set(d.date, {
-      date: d.date,
-      day: d.day,
-      shifts: [...(d.shifts || [])],
-      entries: remapped,
-      totalSakit: Object.keys(remapped).length
+  if (hasArch) {
+    (arch.dailyReports || []).forEach(d => {
+      const remapped = {};
+      for (const [origPid, e] of Object.entries(d.entries || {})) {
+        const mPid = idRemap.get(origPid) || origPid;
+        mergeEntryInto(remapped, mPid, e, false);
+      }
+      dayMap.set(d.date, {
+        date: d.date,
+        day: d.day,
+        shifts: [...(d.shifts || [])],
+        entries: remapped,
+        totalSakit: Object.keys(remapped).length
+      });
     });
-  });
+  }
 
   state.dailyReports.forEach(cd => {
     const ex = dayMap.get(cd.date);
-    if (!ex) {
-      dayMap.set(cd.date, cd);
-    } else {
-      const entries = { ...ex.entries, ...(cd.entries || {}) };
-      const shifts = Array.from(new Set([...(ex.shifts || []), ...(cd.shifts || [])]));
-      dayMap.set(cd.date, {
-        date: cd.date,
-        day: cd.day || ex.day,
-        shifts,
-        entries,
-        totalSakit: Object.keys(entries).length
-      });
+    const entries = ex ? { ...ex.entries } : {};
+    for (const [origPid, e] of Object.entries(cd.entries || {})) {
+      const mPid = idRemap.get(origPid) || origPid;
+      mergeEntryInto(entries, mPid, e, true);
     }
+    const shifts = Array.from(new Set([...(ex?.shifts || []), ...(cd.shifts || [])]));
+    dayMap.set(cd.date, {
+      date: cd.date,
+      day: cd.day || ex?.day || parseInt(cd.date.slice(8, 10), 10),
+      shifts,
+      entries,
+      totalSakit: Object.keys(entries).length
+    });
   });
 
   return {
@@ -1352,6 +1384,38 @@ function buildUnitGroupedBarSvg(a, cmp3) {
   `;
 }
 
+function buildFreqDistSvg(freq) {
+  const buckets = freq.buckets || [];
+  const total = Math.max(1, freq.totalUniquePatients || 1);
+  const maxC = Math.max(2, ...buckets.map(b => b.count));
+  const W = 540, H = 148, padL = 28, padR = 16, padT = 22, padB = 32;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const colW = plotW / buckets.length;
+  const barW = Math.min(58, colW * 0.56);
+
+  const bars = buckets.map((b, i) => {
+    const cx = padL + colW * i + colW / 2;
+    const h = b.count > 0 ? Math.max(6, (b.count / maxC) * plotH) : 3;
+    const x = cx - barW / 2;
+    const y = padT + plotH - h;
+    const pct = Math.round((b.count / total) * 100);
+    return `
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="6" fill="${b.color}" opacity="${b.count > 0 ? "0.92" : "0.25"}"/>
+      <text x="${cx.toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="${b.color}" font-family="JetBrains Mono">${b.count} org (${pct}%)</text>
+      <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">${esc(b.label)}</text>
+    `;
+  }).join("");
+
+  return `
+    <div class="raker-chart-title">📊 Distribusi Frekuensi Sakit per Orang (1x vs Kambuh Berulang)</div>
+    <svg class="raker-svg-bar" viewBox="0 0 ${W} ${H}" role="img" aria-label="Diagram Distribusi Frekuensi Sakit">
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#CBD5E1"/>
+      ${bars}
+    </svg>
+  `;
+}
+
 function buildFourPillarsSvg(pt) {
   const items = [
     { name: "🌿 Herbal (Alami)", val: pt.herbal || 0, color: "#059669" },
@@ -1554,7 +1618,8 @@ function renderRekap() {
           <div class="unit-name">${esc(unitName)}</div>
           ${roleTag}
         </div>
-        <div class="unit-num" style="color:${u.color}">${u.total}</div>
+        <div class="unit-num" style="color:${u.color}">${u.total} <span class="unit-num-sub">org</span></div>
+        <div class="unit-meta">🔁 ${u.episodes} kejadian${u.repeatCount > 0 ? ` • ${u.repeatCount} kambuh` : ""}</div>
         <div class="unit-meta">✅ ${u.sembuh} sembuh • ⏳ ${u.aktif} aktif</div>
         <div class="unit-gender-meta">
           <span class="ug-male">♂️ ${u.laki} L</span>
@@ -1582,7 +1647,8 @@ function renderRekap() {
               <tr>
                 <th>Bulan</th>
                 <th class="num-col">Hari Lapor</th>
-                <th class="num-col">Pasien</th>
+                <th class="num-col">Orang Unik</th>
+                <th class="num-col">Kejadian</th>
                 <th class="num-col">Sesi Cek</th>
                 <th class="num-col">♂️ L</th>
                 <th class="num-col">♀️ P</th>
@@ -1598,6 +1664,7 @@ function renderRekap() {
                   <td><strong>${esc(ym.shortLabel)}</strong></td>
                   <td class="mono num-col">${ym.daysCount}</td>
                   <td class="mono num-col"><strong>${ym.totalPatients}</strong></td>
+                  <td class="mono num-col">${ym.totalEpisodes}</td>
                   <td class="mono num-col">${ym.totalChecks}</td>
                   <td class="mono num-col">${ym.laki}</td>
                   <td class="mono num-col">${ym.perempuan}</td>
@@ -1611,6 +1678,7 @@ function renderRekap() {
                 <td>TOTAL UNIK 2026</td>
                 <td class="mono num-col">${a.monthDays.length}</td>
                 <td class="mono num-col">${a.totalPatients}</td>
+                <td class="mono num-col">${a.frequencyStats.totalEpisodes}</td>
                 <td class="mono num-col">${a.totalDailyCheckInstances}</td>
                 <td class="mono num-col">${a.totalLaki}</td>
                 <td class="mono num-col">${a.totalPerempuan}</td>
@@ -1827,9 +1895,15 @@ function renderRekap() {
     ? nonZeroComp.map(c => {
         const prevC = mPrev1.source === "cloud" ? (mPrev1.complaintMap?.[c.key] ?? 0) : null;
         const dHtml = prevC != null ? ` ${fmtDelta(c.count, prevC, { invertGood: true })}` : "";
+        const epNote = c.episodeCount > c.count
+          ? ` • <strong style="color:#0F766E;">${c.episodeCount} kejadian</strong>${c.repeatPatients > 0 ? ` <span class="pill pill-repeat">🔁 ${c.repeatPatients} kambuh</span>` : ""}`
+          : ` • ${c.episodeCount} kejadian`;
         return `
           <div class="div-bar-item">
-            <div class="div-bar-top"><span>${esc(c.key)}</span><span class="mono">${c.count} kasus${dHtml}</span></div>
+            <div class="div-bar-top">
+              <span>${esc(c.key)}</span>
+              <span class="mono"><strong>${c.count} org unik</strong>${epNote}${dHtml}</span>
+            </div>
             <div class="div-bar-bg"><div class="div-bar-fill" style="width:${Math.round((c.count / maxC) * 100)}%"></div></div>
           </div>
         `;
@@ -1839,9 +1913,12 @@ function renderRekap() {
   const top1 = nonZeroComp[0]?.key || "-";
   document.getElementById("rakerPreventiveBox").innerHTML = `
     <strong>🛡️ Rekomendasi Intervensi Preventif (Slide 16):</strong><br/>
-    Keluhan terbanyak bulan ini adalah <strong>${esc(top1)}</strong>${a.clusterCount > 0 ? ` disertai <strong>${a.clusterCount} kasus klaster nyamuk (Chikungunya/Waspada DBD)</strong>` : ""}.
+    Keluhan terbanyak periode ini adalah <strong>${esc(top1)}</strong>${nonZeroComp[0] ? ` (${nonZeroComp[0].count} orang unik / ${nonZeroComp[0].episodeCount} kejadian)` : ""}${a.clusterCount > 0 ? ` disertai <strong>${a.clusterCount} kasus klaster nyamuk (Chikungunya/Waspada DBD)</strong>` : ""}.
     Prioritas bulan depan: PSN 3M Plus lingkungan asrama, proteksi anti-nyamuk, pemantauan hidrasi min. 2L/hari &amp; olahraga/berjemur rutin.
   `;
+
+  // MODUL FREKUENSI SAKIT & RIWAYAT KAMBUH (Anti-Bingung: Orang Unik vs Episode Berulang)
+  renderRakerFrequencyModule(a);
 
   // MODUL 5: Rekap 4 Pilar Penanganan + Rasio Herbal vs Obat Kimia (Slide 3, 6, 15) + Tren 3 Bulan
   const pt = a.pillarTotals;
@@ -2183,6 +2260,7 @@ function renderRakerUnitDetail(analytics) {
                 <div class="unit-p-badges">
                   ${triageBadge(p)}
                   <span class="pill pill-hari">Hari ke-${p.hariKe}</span>
+                  ${p.episodeCount >= 2 ? `<span class="pill pill-repeat">🔁 ${p.episodeCount}x sakit</span>` : ""}
                 </div>
                 <div class="unit-p-meta">
                   ${p.suhu ? `S ${esc(p.suhu)}°C` : ""}${p.suhu && p.tensi ? " • " : ""}${p.tensi ? `TD ${esc(p.tensi)}` : ""}
@@ -2217,6 +2295,109 @@ function selectRakerUnit(unitName) {
 
 function setRakerUnitFilter(flt) {
   state.rakerUnitStatusFilter = flt;
+  renderRekap();
+}
+
+function renderRakerFrequencyModule(a) {
+  const fs = a.frequencyStats;
+  if (!fs) return;
+  const badgeEl = document.getElementById("rakerFreqBadge");
+  if (badgeEl) badgeEl.textContent = `${fs.totalUniquePatients} org • ${fs.totalEpisodes} kejadian`;
+
+  const kpiEl = document.getElementById("rakerFreqKpiGrid");
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="freq-kpi-card">
+        <div class="freq-kpi-val" style="color:#059669;">${fs.totalUniquePatients}</div>
+        <div class="freq-kpi-lbl">Orang Unik</div>
+        <div class="freq-kpi-sub">1 nama = 1 orang (duplikat digabung)</div>
+      </div>
+      <div class="freq-kpi-card">
+        <div class="freq-kpi-val" style="color:#0284C7;">${fs.totalEpisodes}</div>
+        <div class="freq-kpi-lbl">Total Kejadian (Episode)</div>
+        <div class="freq-kpi-sub">Rata-rata ${fs.avgEpisodesPerPatient}x sakit / orang</div>
+      </div>
+      <div class="freq-kpi-card">
+        <div class="freq-kpi-val" style="color:#D97706;">${fs.repeatCount} <span style="font-size:13px;font-weight:700;">(${fs.repeatPct}%)</span></div>
+        <div class="freq-kpi-lbl">Sakit Berulang (≥ 2x)</div>
+        <div class="freq-kpi-sub">Nama sama sakit berkali-kali</div>
+      </div>
+      <div class="freq-kpi-card">
+        <div class="freq-kpi-val" style="color:#047857;">${fs.onceCount}</div>
+        <div class="freq-kpi-lbl">Sakit 1x Saja</div>
+        <div class="freq-kpi-sub">Tidak berulang pada periode ini</div>
+      </div>
+    `;
+  }
+
+  const svgEl = document.getElementById("rakerFreqSvgChart");
+  if (svgEl) svgEl.innerHTML = buildFreqDistSvg(fs);
+
+  const flt = state.rakerFreqFilter || "semua";
+  const highThresh = a.isFullYear ? 5 : 3;
+  const highCount = fs.ranking.filter(r => r.episodeCount >= highThresh).length;
+  const fltWrap = document.getElementById("rakerFreqFilterBar");
+  if (fltWrap) {
+    fltWrap.innerHTML = `
+      <button type="button" class="chip ${flt === "semua" ? "active" : ""}" onclick="app.setRakerFreqFilter('semua')">Semua (${fs.ranking.length})</button>
+      <button type="button" class="chip ${flt === "kambuh" ? "active" : ""}" onclick="app.setRakerFreqFilter('kambuh')">🔁 Kambuh ≥ 2x (${fs.repeatCount})</button>
+      <button type="button" class="chip ${flt === "sering" ? "active" : ""}" onclick="app.setRakerFreqFilter('sering')">🔥 Sering ≥ ${highThresh}x (${highCount})</button>
+    `;
+  }
+
+  let rows = fs.ranking;
+  if (flt === "kambuh") rows = rows.filter(r => r.episodeCount >= 2);
+  else if (flt === "sering") rows = rows.filter(r => r.episodeCount >= highThresh);
+
+  const limit = flt === "semua" ? 20 : 40;
+  const shown = rows.slice(0, limit);
+  const shortM = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
+  const fmtEpDate = (iso) => {
+    if (!iso || iso.length < 10) return "-";
+    const m = parseInt(iso.slice(5, 7), 10) - 1;
+    const d = parseInt(iso.slice(8, 10), 10);
+    return `${d} ${shortM[m] || ""}`;
+  };
+
+  const listEl = document.getElementById("rakerFreqList");
+  if (listEl) {
+    listEl.innerHTML = shown.length
+      ? shown.map((r, idx) => {
+          const epPreview = r.episodes.slice(-5).reverse();
+          const moreCnt = Math.max(0, r.episodes.length - epPreview.length);
+          const freqPillCls = r.episodeCount >= highThresh
+            ? "pill-merah"
+            : r.episodeCount >= 2 ? "pill-repeat" : "pill-sembuh";
+          return `
+            <div class="freq-row" onclick="app.openCppt('${esc(r.id)}')">
+              <div class="freq-row-main">
+                <div class="freq-row-head">
+                  <span class="unit-p-idx">${idx + 1}.</span>
+                  <strong>${esc(r.name)}</strong>
+                  <span class="pill pill-pondok">🏛️ ${esc(r.pondokRole)}</span>
+                  <span class="pill ${r.gender === "L" ? "pill-male" : "pill-female"}">${r.gender === "L" ? "♂️ L" : "♀️ P"}</span>
+                </div>
+                <div class="freq-ep-chips">
+                  ${epPreview.map(ep => {
+                    const kShort = String(ep.primaryKeluhan || "-").split(/[;,]/)[0].trim().slice(0, 26);
+                    return `<span class="freq-ep-chip"><strong>${fmtEpDate(ep.startDate)}</strong>: ${esc(kShort)}</span>`;
+                  }).join("")}
+                  ${moreCnt > 0 ? `<span class="freq-ep-chip is-more">+${moreCnt} episode lainnya</span>` : ""}
+                </div>
+              </div>
+              <div class="freq-row-right">
+                <span class="pill ${freqPillCls}">🔁 ${r.episodeCount}x sakit</span>
+                <div class="muted-sm mono" style="margin-top:3px;">${r.totalDaysReported} hari lapor</div>
+              </div>
+            </div>
+          `;
+        }).join("") + (rows.length > limit ? `<div class="muted-sm" style="text-align:center;padding:8px;">Menampilkan ${limit} teratas dari ${rows.length} pasien. Gunakan filter di atas untuk menyaring.</div>` : "")
+      : `<div class="empty-state" style="padding:18px;">Tidak ada pasien yang memenuhi filter frekuensi ini pada ${esc(a.monthLabel)}.</div>`;
+  }
+}
+
+function setRakerFreqFilter(flt) {
+  state.rakerFreqFilter = flt;
   renderRekap();
 }
 
@@ -2502,7 +2683,7 @@ async function applyVerifiedFisioToCloud() {
 }
 
 function printRakerPdf(scope = "all") {
-  const validScopes = ["all", "p1", "p2", "trend", "p3", "p4", "p5", "p6"];
+  const validScopes = ["all", "p1", "p2", "trend", "p3", "p4", "freq", "p5", "p6"];
   const sc = validScopes.includes(scope) ? scope : "all";
   const monthLabel = formatMonthId(state.selectedRakerMonth).toUpperCase();
   const titles = {
@@ -2512,6 +2693,7 @@ function printRakerPdf(scope = "all") {
     trend: `TREN PASIEN SAKIT HARIAN — ${monthLabel}`,
     p3: `3. DATA SAKIT TERLAMA — ${monthLabel}`,
     p4: `4. DATA SAKIT TERBANYAK & KLASTER — ${monthLabel}`,
+    freq: `DATA FREKUENSI SAKIT & RIWAYAT KAMBUH — ${monthLabel}`,
     p5: `5. REKAP 4 PILAR PENANGANAN — ${monthLabel}`,
     p6: `6. SLIDE "JIKA..." — ESTIMASI NILAI LAYANAN GSM — ${monthLabel}`
   };
@@ -2538,13 +2720,14 @@ function exportRakerCsv() {
   const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
   const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, state.selectedRakerMonth);
   const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
+  const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Frekuensi Sakit (Episode)", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
+  const freqById = new Map((a.frequencyStats?.ranking || []).map(r => [r.id, r.episodeCount]));
   const rows = a.monthPatients.map(p => {
     const c = p.latestCheckin || {};
     const jk = inferPatientGender(p) === "L" ? "Laki-laki" : "Perempuan";
     const peran = inferPatientRole(p) === "pengurus" ? "Pengurus" : "Santri";
     return [
-      p.id, p.name, jk, peran, inferPondokRole(p), classifyRakerUnit(p), p.divisi, p.firstSeen, p.lastSeen,
+      p.id, p.name, jk, peran, inferPondokRole(p), classifyRakerUnit(p), p.divisi, freqById.get(p.id) || 1, p.firstSeen, p.lastSeen,
       p.currentHariKe, p.status, p.triage, c.keluhan || "", c.penanganan || "",
       c.suhu ?? "", c.sistolik ? `${c.sistolik}/${c.diastolik}` : "", c.nadi ?? "", c.hasilBerobat || ""
     ].map(csvEsc).join(",");
@@ -3394,7 +3577,7 @@ window.app = {
   loginWithGoogle, logout, copyPendingEmail,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, selectRekapDate,
-  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, updatePatientMeta, setKpiView, selectKpiMember,
+  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,

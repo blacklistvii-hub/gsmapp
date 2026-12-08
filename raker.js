@@ -253,8 +253,9 @@ export const HISTORICAL_RAKER_BASELINES = {
 const KNOWN_MALE_NAMES = new Set([
   "harif", "arif", "rasyid", "rasid", "al fath", "alfath", "hasan", "husein", "husain", "husen",
   "ghoni", "azmi", "aidan", "hameed", "hamid", "al fatih", "alfatih", "al farizi", "alfarizi",
-  "sophan", "syam", "nasril", "hendy", "hendi", "aji", "habib aji", "fakhrurrazi", "habib fakhrurrazi",
-  "adam", "anton", "arkan", "zamhur", "arham", "bandi", "musyafa", "ayah bg syam", "ayah bang syam", "fariz"
+  "sophan", "syam", "nasril", "hendy", "hendi", "aji", "habib", "habib aji", "fakhrurrazi", "habib fakhrurrazi",
+  "adam", "anton", "arkan", "zamhur", "arham", "bandi", "musyafa", "ayah bg syam", "ayah bang syam", "fariz",
+  "komeni", "komeny", "imam komeny", "imam komeni", "rafi", "zaki", "iman", "wendy", "zukhrufi"
 ]);
 
 const KNOWN_FEMALE_NAMES = new Set([
@@ -364,6 +365,13 @@ export function classifyRakerUnit(p) {
   return inferPatientGender(p) === "L" ? "Ashqaf Millenial" : "Maryam College";
 }
 
+function daysBetweenIso(isoA, isoB) {
+  if (!isoA || !isoB || isoA.length < 10 || isoB.length < 10) return 0;
+  const [y1, m1, d1] = isoA.slice(0, 10).split("-").map(Number);
+  const [y2, m2, d2] = isoB.slice(0, 10).split("-").map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
 // Compute complete Raker analytics for a selected YYYY-MM month OR "2026-ALL" (full year 2026)
 export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   const isFullYear = monthId === "2026-ALL";
@@ -389,6 +397,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
           shiftsCount: 0,
           keluhanSamples: [],
           penangananSamples: [],
+          dayRecords: [],
           maxHariKe: 0,
           lastDate: "",
           lastKeluhan: "",
@@ -399,6 +408,12 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       const rec = patientDayMap.get(e.patientId);
       rec.daysCount += 1;
       rec.shiftsCount += shCount;
+      rec.dayRecords.push({
+        date: d.date,
+        keluhan: e.keluhan || "",
+        hariKe: e.hariKe || 0,
+        shiftsCount: shCount
+      });
       if (e.keluhan) {
         rec.keluhanSamples.push(e.keluhan);
         rec.lastKeluhan = e.keluhan;
@@ -475,7 +490,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     "Ketua Divisi": "#047857",
     "Pengurus": "#4F46E5"
   };
-  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, laki: 0, perempuan: 0, pengurus: 0, santri: 0, color: unitColors[u], patients: [] }]));
+  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, episodes: 0, repeatCount: 0, aktif: 0, sembuh: 0, laki: 0, perempuan: 0, pengurus: 0, santri: 0, color: unitColors[u], patients: [] }]));
 
   // Longest Illness (Slide 13)
   const longestList = [...monthPatients]
@@ -492,16 +507,16 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       triage: p.triage
     }));
 
-  // Top Complaints / Diseases (Slide 14)
+  // Top Complaints / Diseases (Slide 14) — tracks BOTH unique people AND total illness episodes!
   const complaintBuckets = [
-    { key: "Demam / Meriang", re: /demam|meriang|panas|menggigil/i, count: 0 },
-    { key: "Batuk, Pilek & Flu (ISPA)", re: /batuk|pilek|bapil|flu|sesak|nafas\s*berat|tenggorokan/i, count: 0 },
-    { key: "Pusing & Migrain", re: /pusing|migren|migrain|sakit kepala|ngambang/i, count: 0 },
-    { key: "Lambung, Mual & Muntah", re: /lambung|maag|mual|muntah|sakit perut|diare|mencret/i, count: 0 },
-    { key: "Nyeri Sendi / Chikungunya / Ruam", re: /chikungunya|nyeri sendi|ngilu|ruam|campak|mimisan/i, count: 0 },
-    { key: "Luka, Otot, Keseleo & Pasca Laka", re: /luka|sobek|melepuh|keseleo|terkilir|otot|kaku|laka|memar|retak/i, count: 0 },
-    { key: "Gigi, THT & Mata", re: /gigi|gusi|telinga|tht|mata/i, count: 0 },
-    { key: "Sakit Kuning / Kronis Lainnya", re: /kuning|asam urat|kolesterol|hipertensi|tensi/i, count: 0 }
+    { key: "Demam / Meriang", re: /demam|meriang|panas|menggigil/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Batuk, Pilek & Flu (ISPA)", re: /batuk|pilek|bapil|flu|sesak|nafas\s*berat|tenggorokan/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Pusing & Migrain", re: /pusing|migren|migrain|sakit kepala|ngambang/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Lambung, Mual & Muntah", re: /lambung|maag|mual|muntah|sakit perut|diare|mencret/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Nyeri Sendi / Chikungunya / Ruam", re: /chikungunya|nyeri sendi|ngilu|ruam|campak|mimisan/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Luka, Otot, Keseleo & Pasca Laka", re: /luka|sobek|melepuh|keseleo|terkilir|otot|kaku|laka|memar|retak/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Gigi, THT & Mata", re: /gigi|gusi|telinga|tht|mata/i, count: 0, episodeCount: 0, repeatPatients: 0 },
+    { key: "Sakit Kuning / Kronis Lainnya", re: /kuning|asam urat|kolesterol|hipertensi|tensi/i, count: 0, episodeCount: 0, repeatPatients: 0 }
   ];
 
   // 4 Pillars of Treatment (Slide 6 & 15) + Cost Avoidance auto-counters (Slide 25)
@@ -555,12 +570,76 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     "Sakit Kuning / Kronis Lainnya": "Kronis/Kuning"
   };
 
+  const freqRanking = [];
+  let totalEpisodesAll = 0;
+
+  // Build episode list from sorted dayRecords (gap >= 3 days without report = new distinct episode!)
+  function buildEpisodes(p, recDay) {
+    const latest = p.latestCheckin || {};
+    const rows = (recDay?.dayRecords || []).slice().sort((x, y) => x.date.localeCompare(y.date));
+    if (!rows.length) {
+      const k = latest.keluhan || "-";
+      return [{
+        startDate: p.firstSeen || p.lastSeen || "",
+        endDate: p.lastSeen || p.firstSeen || "",
+        daysReported: 1,
+        maxHariKe: p.currentHariKe || 1,
+        keluhanCombined: `${k} ${latest.hasilBerobat || ""}`.trim(),
+        primaryKeluhan: k
+      }];
+    }
+    const eps = [];
+    let cur = null;
+    for (const r of rows) {
+      const gap = cur ? daysBetweenIso(cur.endDate, r.date) : 999;
+      if (!cur || gap >= 3) {
+        if (cur) eps.push(cur);
+        cur = {
+          startDate: r.date,
+          endDate: r.date,
+          daysReported: 1,
+          maxHariKe: r.hariKe || 1,
+          keluhanSamples: r.keluhan && r.keluhan !== "-" ? [r.keluhan] : []
+        };
+      } else {
+        if (r.date !== cur.endDate) cur.daysReported += 1;
+        cur.endDate = r.date;
+        if (r.hariKe > cur.maxHariKe) cur.maxHariKe = r.hariKe;
+        if (r.keluhan && r.keluhan !== "-") cur.keluhanSamples.push(r.keluhan);
+      }
+    }
+    if (cur) eps.push(cur);
+
+    return eps.map(ep => {
+      const uniqK = Array.from(new Set(ep.keluhanSamples));
+      const combined = uniqK.join(" ");
+      // Pick cleanest concise complaint label for this episode
+      const primary = uniqK.find(x => x && x !== "-") || latest.keluhan || "-";
+      return {
+        startDate: ep.startDate,
+        endDate: ep.endDate,
+        daysReported: ep.daysReported,
+        maxHariKe: ep.maxHariKe,
+        keluhanCombined: combined || (latest.keluhan || ""),
+        primaryKeluhan: primary
+      };
+    });
+  }
+
   monthPatients.forEach(p => {
     const unit = classifyRakerUnit(p);
     const gender = inferPatientGender(p);
     const roleType = inferPatientRole(p);
 
+    const latest = p.latestCheckin || {};
+    const recDay = patientDayMap.get(p.id);
+    const episodes = buildEpisodes(p, recDay);
+    const epCount = episodes.length;
+    totalEpisodesAll += epCount;
+
     unitCounts[unit].total += 1;
+    unitCounts[unit].episodes += epCount;
+    if (epCount >= 2) unitCounts[unit].repeatCount += 1;
     if (p.status === "aktif") unitCounts[unit].aktif += 1;
     else unitCounts[unit].sembuh += 1;
 
@@ -572,8 +651,6 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
 
     if (p.isCluster) clusterCount += 1;
 
-    const latest = p.latestCheckin || {};
-    const recDay = patientDayMap.get(p.id);
     const pHari = getPeriodHariKe(p);
     const pKeluhan = getPeriodKeluhan(p);
     const pPenanganan = getPeriodPenanganan(p);
@@ -590,6 +667,8 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       status: p.status || "aktif",
       triage: p.triage || "hijau",
       hariKe: pHari,
+      episodeCount: epCount,
+      episodes,
       keluhan: pKeluhan,
       penanganan: pPenanganan,
       suhu: recDay?.lastSuhu ?? latest.suhu ?? "",
@@ -598,15 +677,38 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       isCluster: !!p.isCluster,
       daysCount: recDay?.daysCount || 0
     });
-    const hasMonthSamples = recDay && recDay.keluhanSamples.length > 0;
-    const combinedKeluhan = hasMonthSamples
-      ? `${recDay.keluhanSamples.join(" ")} ${(p.lastSeen || "").startsWith(prefix) ? (latest.hasilBerobat || "") : ""}`
-      : `${latest.keluhan || ""} ${latest.hasilBerobat || ""}`;
+
+    freqRanking.push({
+      id: p.id,
+      name: p.name,
+      unit,
+      pondokRole,
+      divisi: p.divisi || p.group || "-",
+      gender,
+      roleType,
+      status: p.status || "aktif",
+      episodeCount: epCount,
+      totalDaysReported: recDay?.daysCount || 1,
+      maxHariKe: pHari,
+      lastSeen: recDay?.lastDate || p.lastSeen || "",
+      episodes
+    });
+
+    const extraHasil = (p.lastSeen || "").startsWith(prefix) ? (latest.hasilBerobat || "") : "";
     complaintBuckets.forEach(cb => {
-      if (cb.re.test(combinedKeluhan)) {
+      let matchedEps = 0;
+      episodes.forEach((ep, idx) => {
+        const txt = idx === episodes.length - 1 ? `${ep.keluhanCombined} ${extraHasil}` : ep.keluhanCombined;
+        if (cb.re.test(txt)) matchedEps += 1;
+      });
+      if (matchedEps > 0) {
         cb.count += 1;
+        cb.episodeCount += matchedEps;
+        if (matchedEps >= 2) cb.repeatPatients += 1;
         const sl = shortComplaintLabel[cb.key] || cb.key;
-        unitComplaintCounts[unit][sl] = (unitComplaintCounts[unit][sl] || 0) + 1;
+        if (!unitComplaintCounts[unit][sl]) unitComplaintCounts[unit][sl] = { people: 0, episodes: 0 };
+        unitComplaintCounts[unit][sl].people += 1;
+        unitComplaintCounts[unit][sl].episodes += matchedEps;
       }
     });
 
@@ -623,6 +725,39 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     const ptg = latest.petugas || "Tim GSM";
     staffCounts.set(ptg, (staffCounts.get(ptg) || 0) + (patientDayMap.get(p.id)?.shiftsCount || 1));
   });
+
+  // Frequency distribution stats (Distribusi Frekuensi Sakit & Kambuh)
+  freqRanking.sort((a, b) =>
+    b.episodeCount - a.episodeCount ||
+    b.totalDaysReported - a.totalDaysReported ||
+    a.name.localeCompare(b.name)
+  );
+  const onceCount = freqRanking.filter(x => x.episodeCount === 1).length;
+  const twiceCount = freqRanking.filter(x => x.episodeCount === 2).length;
+  const threeFourCount = freqRanking.filter(x => x.episodeCount >= 3 && x.episodeCount <= 4).length;
+  const fivePlusCount = freqRanking.filter(x => x.episodeCount >= 5).length;
+  const repeatCount = freqRanking.filter(x => x.episodeCount >= 2).length;
+  const repeatPct = monthPatients.length ? Math.round((repeatCount / monthPatients.length) * 100) : 0;
+  const avgEpisodesPerPatient = monthPatients.length
+    ? Math.round((totalEpisodesAll / monthPatients.length) * 10) / 10
+    : 0;
+
+  const frequencyStats = {
+    totalUniquePatients: monthPatients.length,
+    totalEpisodes: totalEpisodesAll,
+    avgEpisodesPerPatient,
+    onceCount,
+    repeatCount,
+    repeatPct,
+    frequentCount: isFullYear ? fivePlusCount : (threeFourCount + fivePlusCount),
+    buckets: [
+      { key: "1x", label: "1x Sakit", count: onceCount, color: "#059669" },
+      { key: "2x", label: "2x Kambuh", count: twiceCount, color: "#0284C7" },
+      { key: "3-4x", label: "3–4x Sakit", count: threeFourCount, color: "#D97706" },
+      { key: "5x+", label: "≥ 5x Sering", count: fivePlusCount, color: "#DC2626" }
+    ],
+    ranking: freqRanking
+  };
 
   // Sort patients inside each unit: aktif first (merah -> kuning -> hijau, longest duration), then sembuh
   const triageRank = { merah: 0, kuning: 1, hijau: 2, sembuh: 3 };
@@ -657,9 +792,9 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   const unitTopComplaints = Object.fromEntries(
     unitOrder.map(u => {
       const top = Object.entries(unitComplaintCounts[u])
-        .sort((x, y) => y[1] - x[1])
+        .sort((x, y) => y[1].people - x[1].people || y[1].episodes - x[1].episodes)
         .slice(0, 2)
-        .map(([k, v]) => `${k} (${v} org)`);
+        .map(([k, v]) => v.episodes > v.people ? `${k} (${v.people} org / ${v.episodes}x)` : `${k} (${v.people} org)`);
       return [u, top];
     })
   );
@@ -671,12 +806,14 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     for (let m = 1; m <= 12; m++) {
       const ym = `2026-${String(m).padStart(2, "0")}`;
       const ma = computeMonthlyRakerAnalytics(patients, dailyReports, ym);
-      const topC = ma.topComplaints[0]?.count > 0 ? `${shortComplaintLabel[ma.topComplaints[0].key] || ma.topComplaints[0].key} (${ma.topComplaints[0].count})` : "—";
+      const topC = ma.topComplaints[0]?.count > 0 ? `${shortComplaintLabel[ma.topComplaints[0].key] || ma.topComplaints[0].key} (${ma.topComplaints[0].count} org)` : "—";
       yearlyMonths.push({
         ym,
         shortLabel: formatShortMonth(ym),
         daysCount: ma.monthDays.length,
         totalPatients: ma.totalPatients,
+        totalEpisodes: ma.frequencyStats.totalEpisodes,
+        repeatCount: ma.frequencyStats.repeatCount,
         totalChecks: ma.totalDailyCheckInstances,
         laki: ma.totalLaki,
         perempuan: ma.totalPerempuan,
@@ -712,7 +849,8 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     unitOrder,
     unitTopComplaints,
     longestList,
-    topComplaints: complaintBuckets.sort((a, b) => b.count - a.count),
+    topComplaints: complaintBuckets.sort((a, b) => b.count - a.count || b.episodeCount - a.episodeCount),
+    frequencyStats,
     pillars,
     pillarTotals: { herbal: herbalTotal, obat: obatTotal, terapi: terapiTotal, medis: medisTotal, alamiRatioPct },
     staffActivity: Array.from(staffCounts.entries()).sort((a, b) => b[1] - a[1]),

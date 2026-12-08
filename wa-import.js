@@ -21,7 +21,7 @@ const MONTHS_MAP = {
 
 const PREFERRED_NAMES = {
   dita: "Kak Dita",
-  raudah: "Kak Raudah",
+  raudah: "Kak Raudah (Ms. Raudhah)",
   yulia: "Kak Yulia",
   dede: "Kak Dede",
   mita: "Kak Mita",
@@ -32,7 +32,31 @@ const PREFERRED_NAMES = {
   "ayah bg syam": "Ayah Bg Syam",
   ghoni: "Ghoni",
   roya: "Roya",
-  khanza: "Khanza"
+  khanza: "Khanza",
+  "habib fakhrurrazi": "Habib Fakhrurrazi (Habib Aji)",
+  "nurul pratiwi": "Ust. Nurul Pratiwi (Kak Uul)",
+  "imam komeny": "Imam Komeny (Bg Komeni)",
+  zumriyah: "Kak Zum (Zumriyah)",
+  avanza: "Avanza (Panja)",
+  nurhaliza: "Nurhaliza (Liza)",
+  hermayanti: "Hermayanti (Yanti)",
+  "al farizi": "Al Farizi",
+  "al fatih": "Al Fatih",
+  atirah: "Atirah",
+  celfia: "Celfia",
+  meysa: "Kak Meysa",
+  riska: "Kak Riska",
+  siska: "Kak Siska",
+  raya: "Raya",
+  syakinah: "Syakinah",
+  syifaullinnas: "Syifaullinnas",
+  "ummi waliyyah": "Ummi Waliyyah",
+  "oma sukarti": "Oma Sukarti",
+  hana: "Hana",
+  mika: "Mika",
+  cinta: "Cinta",
+  resti: "Kak Resti",
+  aliska: "Aliska"
 };
 
 export function normalizeDivisi(d) {
@@ -53,6 +77,9 @@ function cleanName(rawName) {
   let s = String(rawName || "")
     .replace(/\*/g, "")
     .replace(/^nama\s*[:;.\-]\s*/i, "")
+    .replace(/\bkeluhan\s*[:;].*$/i, "")
+    .replace(/\bpenanganan\s*[:;].*$/i, "")
+    .replace(/\bketerangan\s*[:;].*$/i, "")
     .replace(/📌.*$/u, "")
     .replace(/\(.*?\)/g, "")
     .replace(/\(.*$/g, "")
@@ -69,7 +96,9 @@ function cleanName(rawName) {
 export function canonicalKey(name, group = "", divisi = "") {
   const k = String(name || "")
     .toLowerCase()
-    .replace(/^(kak|kk|ka|ustadzah|ustadz|ust|bg|bang|mbak|mba|adek|dek|ade|miss)\s+/g, "")
+    .replace(/\bkeluhan\s*[:;].*$/i, "")
+    .replace(/\(.*?\)/g, " ")
+    .replace(/^(kaka|kak|kk|ka|ustadzah|ustadz|ust\.?|bg|bang|mbak|mba|adek|dek|ade|miss|ms\.?)\s+/g, "")
     .replace(/[^a-z0-9\s]/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -81,15 +110,17 @@ export function canonicalKey(name, group = "", divisi = "") {
 
   const aliases = {
     elsya: "elsya", elsa: "elsya", elsha: "elsya",
-    raudah: "raudah", raudhah: "raudah", raudhoh: "raudah",
+    raudah: "raudah", raudhah: "raudah", raudhoh: "raudah", "ms raudhah": "raudah", "ms raudah": "raudah",
     salsabila: "salsabila", salsa: "salsabila",
     lathifah: "lathifah", latifah: "lathifah",
     alfath: "alfath", "al fath": "alfath", alfat: "alfath",
+    "al fatih": "al fatih", alfatih: "al fatih",
+    "al farizi": "al farizi", alfarizi: "al farizi",
     "ayah bg syam": "ayah bg syam", "ayah bang syam": "ayah bg syam", "ayah syam": "ayah bg syam",
     husein: "husein", husain: "husein", husen: "husein",
     laila: "laila", layla: "laila",
     rasyid: "rasyid", rasid: "rasyid",
-    celfia: "celfia", selfia: "celfia", celfi: "celfia",
+    celfia: "celfia", selfia: "celfia", celfi: "celfia", celvia: "celfia",
     harif: "harif", arif: "harif",
     muza: "muza", muzza: "muza",
     nazma: "nazma", najma: "nazma",
@@ -99,7 +130,27 @@ export function canonicalKey(name, group = "", divisi = "") {
     ghoni: "ghoni", ghoniy: "ghoni",
     roya: "roya", royya: "roya",
     khanza: "khanza", khansa: "khanza",
-    fia: "luthfia", luthfia: "luthfia"
+    fia: "luthfia", luthfia: "luthfia",
+    "habib aji": "habib fakhrurrazi", "habib fakhrurrazi": "habib fakhrurrazi", "habib fahrurrazi": "habib fakhrurrazi", "habib razi": "habib fakhrurrazi",
+    "nurul pratiwi": "nurul pratiwi", uul: "nurul pratiwi", ul: "nurul pratiwi",
+    komeni: "imam komeny", komeny: "imam komeny", "imam komeny": "imam komeny", "imam komeni": "imam komeny",
+    zum: "zumriyah", zumriyah: "zumriyah",
+    avanza: "avanza", panja: "avanza",
+    nurhaliza: "nurhaliza", liza: "nurhaliza",
+    hermayanti: "hermayanti", yanti: "hermayanti",
+    atira: "atirah", atirah: "atirah",
+    meysa: "meysa", "kaka meysa": "meysa",
+    risca: "riska", riska: "riska",
+    sisca: "siska", siska: "siska",
+    raya: "raya", rayya: "raya",
+    syakina: "syakinah", syakinah: "syakinah",
+    syifaulinnas: "syifaullinnas", syifaullinnas: "syifaullinnas",
+    "umi waliyyah": "ummi waliyyah", "ummi waliyyah": "ummi waliyyah", "umi waliyya": "ummi waliyyah", "ummi waliyya": "ummi waliyyah",
+    oma: "oma sukarti", "oma sukarti": "oma sukarti",
+    hana: "hana", hanna: "hana", "hana khumairoh": "hana",
+    mika: "mika", mikha: "mika",
+    cinta: "cinta", "cinta p2": "cinta",
+    resti: "resti", aliska: "aliska"
   };
   return aliases[k] || k;
 }
@@ -234,8 +285,14 @@ function parseReportBody(body) {
     const pm = cleanLine.match(/^(\d{1,2})\.\s+(.+)$/);
     if (pm && !fieldRe.test(rawLine)) {
       const candidate = pm[2].trim();
-      if (candidate.length <= 65 && !/^(nama tertera|boleh beraktivitas|pendataan|masuk mihrab)/i.test(candidate)) {
+      if (
+        candidate.length <= 65 &&
+        !/^(nama tertera|boleh beraktivitas|pendataan|masuk mihrab|tgl\.?\s*\d|tanggal\s*\d|hari\s+(?:senin|selasa|rabu|kamis|jum|sabtu|ahad|minggu))/i.test(candidate)
+      ) {
         if (current) entries.push(current);
+        // Capture inline Keluhan if written on the same line as Name (e.g. "Aliska Keluhan: demam")
+        const inlineKeluhanMatch = candidate.match(/\bkeluhan\s*[:;]\s*(.+)$/i);
+        const inlineKeluhan = inlineKeluhanMatch ? inlineKeluhanMatch[1].trim() : "";
         const locationNote = /istirahat di rumah/i.test(candidate) ? "Istirahat di rumah"
           : /rawat inap/i.test(candidate) ? "Rawat Inap RS"
           : /observasi/i.test(candidate) ? "Observasi" : "";
@@ -253,7 +310,7 @@ function parseReportBody(body) {
           group: grp,
           divisi: div || "Umum",
           locationNote,
-          keluhan: "",
+          keluhan: inlineKeluhan,
           penanganan: "",
           keterangan: "",
           suhuRaw: "",

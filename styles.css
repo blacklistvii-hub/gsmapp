@@ -1929,6 +1929,7 @@ button, select, input, textarea {
   body.raker-print-p1 #rakerSec2,
   body.raker-print-p1 #rakerSecTrend,
   body.raker-print-p1 #rakerSec34Wrap,
+  body.raker-print-p1 #rakerSecFreq,
   body.raker-print-p1 #rakerSec5,
   body.raker-print-p1 #rakerSec6 { display: none !important; }
   body.raker-print-p1 #rakerSec1 { break-inside: auto; page-break-inside: auto; }
@@ -1937,6 +1938,7 @@ button, select, input, textarea {
   body.raker-print-p2 #rakerSec1,
   body.raker-print-p2 #rakerSecTrend,
   body.raker-print-p2 #rakerSec34Wrap,
+  body.raker-print-p2 #rakerSecFreq,
   body.raker-print-p2 #rakerSec5,
   body.raker-print-p2 #rakerSec6 { display: none !important; }
   body.raker-print-p2 #rakerSec2 { break-inside: auto; page-break-inside: auto; }
@@ -1948,6 +1950,7 @@ button, select, input, textarea {
   body.raker-print-trend #rakerSec1,
   body.raker-print-trend #rakerSec2,
   body.raker-print-trend #rakerSec34Wrap,
+  body.raker-print-trend #rakerSecFreq,
   body.raker-print-trend #rakerSec5,
   body.raker-print-trend #rakerSec6 { display: none !important; }
 
@@ -1956,6 +1959,7 @@ button, select, input, textarea {
   body.raker-print-p3 #rakerSec2,
   body.raker-print-p3 #rakerSecTrend,
   body.raker-print-p3 #rakerSec4,
+  body.raker-print-p3 #rakerSecFreq,
   body.raker-print-p3 #rakerSec5,
   body.raker-print-p3 #rakerSec6 { display: none !important; }
   body.raker-print-p3 #rakerSec34Wrap { grid-template-columns: 1fr !important; }
@@ -1965,15 +1969,27 @@ button, select, input, textarea {
   body.raker-print-p4 #rakerSec2,
   body.raker-print-p4 #rakerSecTrend,
   body.raker-print-p4 #rakerSec3,
+  body.raker-print-p4 #rakerSecFreq,
   body.raker-print-p4 #rakerSec5,
   body.raker-print-p4 #rakerSec6 { display: none !important; }
   body.raker-print-p4 #rakerSec34Wrap { grid-template-columns: 1fr !important; }
+
+  body.raker-print-freq #monthlyStatsGrid,
+  body.raker-print-freq #rakerSec1,
+  body.raker-print-freq #rakerSec2,
+  body.raker-print-freq #rakerSecTrend,
+  body.raker-print-freq #rakerSec34Wrap,
+  body.raker-print-freq #rakerSec5,
+  body.raker-print-freq #rakerSec6 { display: none !important; }
+  body.raker-print-freq #rakerSecFreq { break-inside: auto; page-break-inside: auto; }
+  body.raker-print-freq .freq-row { break-inside: avoid; page-break-inside: avoid; }
 
   body.raker-print-p5 #monthlyStatsGrid,
   body.raker-print-p5 #rakerSec1,
   body.raker-print-p5 #rakerSec2,
   body.raker-print-p5 #rakerSecTrend,
   body.raker-print-p5 #rakerSec34Wrap,
+  body.raker-print-p5 #rakerSecFreq,
   body.raker-print-p5 #rakerSec6 { display: none !important; }
   body.raker-print-p5 #rakerSec5 { break-inside: auto; page-break-inside: auto; }
   body.raker-print-p5 .pillars-grid { grid-template-columns: repeat(2, 1fr) !important; }
@@ -1983,7 +1999,106 @@ button, select, input, textarea {
   body.raker-print-p6 #rakerSec2,
   body.raker-print-p6 #rakerSecTrend,
   body.raker-print-p6 #rakerSec34Wrap,
+  body.raker-print-p6 #rakerSecFreq,
   body.raker-print-p6 #rakerSec5 { display: none !important; }
+}
+
+/* ==================== FREKUENSI SAKIT & EPISODE KAMBUH ==================== */
+.unit-num-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-left: 1px;
+}
+.pill-repeat {
+  background: #FEF3C7;
+  color: #B45309;
+  border: 1px solid #FDE68A;
+  font-weight: 700;
+}
+.freq-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+@media (min-width: 640px) { .freq-kpi-grid { grid-template-columns: repeat(4, 1fr); } }
+.freq-kpi-card {
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.freq-kpi-val {
+  font-size: 22px;
+  font-weight: 800;
+  font-family: "JetBrains Mono", monospace;
+  line-height: 1.15;
+}
+.freq-kpi-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-top: 3px;
+}
+.freq-kpi-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.freq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.freq-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+.freq-row:hover {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-xs);
+}
+.freq-row-main { flex: 1; min-width: 0; }
+.freq-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 13px;
+}
+.freq-ep-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.freq-ep-chip {
+  font-size: 11px;
+  background: #F1F5F9;
+  color: #334155;
+  border: 1px solid #E2E8F0;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.freq-ep-chip.is-more {
+  background: #ECFDF5;
+  color: #047857;
+  border-color: #A7F3D0;
+  font-weight: 600;
+}
+.freq-row-right {
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* ==================== WHATSAPP IMPORT PREVIEW ==================== */
