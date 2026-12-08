@@ -311,11 +311,11 @@
         <div class="card-block" id="rakerSecFreq">
           <div class="card-block-head">
             <div>
-              <h3>🔁 Data Frekuensi Sakit &amp; Pasien Kambuh Berulang</h3>
-              <p class="muted-sm">Membedakan <strong>Jumlah Orang Unik</strong> vs <strong>Total Kejadian (Episode)</strong> agar jelas siapa yang baru 1x sakit dan siapa yang kambuh berkali-kali (jeda ≥ 3 hari sehat = episode baru)</p>
+              <h3>🔁 Data Frekuensi Sakit &amp; Pasien Kambuh</h3>
+              <p class="muted-sm">Membedakan jumlah <strong>Pasien (Orang)</strong> vs <strong>Total Kali Sakit</strong> — jika sudah sehat ≥ 3 hari lalu sakit lagi dihitung sebagai sakit berulang</p>
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <span class="badge-soft" id="rakerFreqBadge">0 org • 0 kejadian</span>
+              <span class="badge-soft" id="rakerFreqBadge">0 pasien • 0× sakit</span>
               <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('freq')" title="Cetak PDF khusus Data Frekuensi Sakit">🖨️ PDF Frekuensi</button>
             </div>
           </div>
@@ -1312,6 +1312,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=24"></script>
+  <script type="module" src="app.js?v=25"></script>
 </body>
 </html>

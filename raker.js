@@ -752,9 +752,9 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     frequentCount: isFullYear ? fivePlusCount : (threeFourCount + fivePlusCount),
     buckets: [
       { key: "1x", label: "1x Sakit", count: onceCount, color: "#059669" },
-      { key: "2x", label: "2x Kambuh", count: twiceCount, color: "#0284C7" },
+      { key: "2x", label: "2x Sakit", count: twiceCount, color: "#0284C7" },
       { key: "3-4x", label: "3–4x Sakit", count: threeFourCount, color: "#D97706" },
-      { key: "5x+", label: "≥ 5x Sering", count: fivePlusCount, color: "#DC2626" }
+      { key: "5x+", label: "≥ 5x Sakit", count: fivePlusCount, color: "#DC2626" }
     ],
     ranking: freqRanking
   };

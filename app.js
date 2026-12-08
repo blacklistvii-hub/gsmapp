@@ -38,7 +38,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=24";
+} from "./raker.js?v=25";
 import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=24";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
@@ -1619,7 +1619,7 @@ function renderRekap() {
           ${roleTag}
         </div>
         <div class="unit-num" style="color:${u.color}">${u.total} <span class="unit-num-sub">org</span></div>
-        <div class="unit-meta">🔁 ${u.episodes} kejadian${u.repeatCount > 0 ? ` • ${u.repeatCount} kambuh` : ""}</div>
+        <div class="unit-meta">🔁 ${u.episodes}× sakit${u.repeatCount > 0 ? ` • ${u.repeatCount} kambuh` : ""}</div>
         <div class="unit-meta">✅ ${u.sembuh} sembuh • ⏳ ${u.aktif} aktif</div>
         <div class="unit-gender-meta">
           <span class="ug-male">♂️ ${u.laki} L</span>
@@ -1647,8 +1647,8 @@ function renderRekap() {
               <tr>
                 <th>Bulan</th>
                 <th class="num-col">Hari Lapor</th>
-                <th class="num-col">Orang Unik</th>
-                <th class="num-col">Kejadian</th>
+                <th class="num-col">Pasien</th>
+                <th class="num-col">Kali Sakit</th>
                 <th class="num-col">Sesi Cek</th>
                 <th class="num-col">♂️ L</th>
                 <th class="num-col">♀️ P</th>
@@ -1675,7 +1675,7 @@ function renderRekap() {
                 </tr>
               `).join("")}
               <tr style="background:#ECFDF5;font-weight:800;">
-                <td>TOTAL UNIK 2026</td>
+                <td>TOTAL 2026</td>
                 <td class="mono num-col">${a.monthDays.length}</td>
                 <td class="mono num-col">${a.totalPatients}</td>
                 <td class="mono num-col">${a.frequencyStats.totalEpisodes}</td>
@@ -1896,13 +1896,13 @@ function renderRekap() {
         const prevC = mPrev1.source === "cloud" ? (mPrev1.complaintMap?.[c.key] ?? 0) : null;
         const dHtml = prevC != null ? ` ${fmtDelta(c.count, prevC, { invertGood: true })}` : "";
         const epNote = c.episodeCount > c.count
-          ? ` • <strong style="color:#0F766E;">${c.episodeCount} kejadian</strong>${c.repeatPatients > 0 ? ` <span class="pill pill-repeat">🔁 ${c.repeatPatients} kambuh</span>` : ""}`
-          : ` • ${c.episodeCount} kejadian`;
+          ? ` • <strong style="color:#0F766E;">${c.episodeCount}× sakit</strong>${c.repeatPatients > 0 ? ` <span class="pill pill-repeat">🔁 ${c.repeatPatients} kambuh</span>` : ""}`
+          : "";
         return `
           <div class="div-bar-item">
             <div class="div-bar-top">
               <span>${esc(c.key)}</span>
-              <span class="mono"><strong>${c.count} org unik</strong>${epNote}${dHtml}</span>
+              <span class="mono"><strong>${c.count} orang</strong>${epNote}${dHtml}</span>
             </div>
             <div class="div-bar-bg"><div class="div-bar-fill" style="width:${Math.round((c.count / maxC) * 100)}%"></div></div>
           </div>
@@ -1913,7 +1913,7 @@ function renderRekap() {
   const top1 = nonZeroComp[0]?.key || "-";
   document.getElementById("rakerPreventiveBox").innerHTML = `
     <strong>🛡️ Rekomendasi Intervensi Preventif (Slide 16):</strong><br/>
-    Keluhan terbanyak periode ini adalah <strong>${esc(top1)}</strong>${nonZeroComp[0] ? ` (${nonZeroComp[0].count} orang unik / ${nonZeroComp[0].episodeCount} kejadian)` : ""}${a.clusterCount > 0 ? ` disertai <strong>${a.clusterCount} kasus klaster nyamuk (Chikungunya/Waspada DBD)</strong>` : ""}.
+    Keluhan terbanyak periode ini adalah <strong>${esc(top1)}</strong>${nonZeroComp[0] ? ` (${nonZeroComp[0].count} orang / ${nonZeroComp[0].episodeCount}× sakit)` : ""}${a.clusterCount > 0 ? ` disertai <strong>${a.clusterCount} kasus klaster nyamuk (Chikungunya/Waspada DBD)</strong>` : ""}.
     Prioritas bulan depan: PSN 3M Plus lingkungan asrama, proteksi anti-nyamuk, pemantauan hidrasi min. 2L/hari &amp; olahraga/berjemur rutin.
   `;
 
@@ -2302,29 +2302,34 @@ function renderRakerFrequencyModule(a) {
   const fs = a.frequencyStats;
   if (!fs) return;
   const badgeEl = document.getElementById("rakerFreqBadge");
-  if (badgeEl) badgeEl.textContent = `${fs.totalUniquePatients} org • ${fs.totalEpisodes} kejadian`;
+  if (badgeEl) badgeEl.textContent = `${fs.totalUniquePatients} pasien • ${fs.totalEpisodes}× sakit`;
+
+  const repeatParts = (fs.buckets || [])
+    .filter(b => b.key !== "1x" && b.count > 0)
+    .map(b => `${b.count} org (${b.key})`);
+  const repeatDetail = repeatParts.length ? repeatParts.join(" + ") : "Belum ada pasien kambuh";
 
   const kpiEl = document.getElementById("rakerFreqKpiGrid");
   if (kpiEl) {
     kpiEl.innerHTML = `
       <div class="freq-kpi-card">
         <div class="freq-kpi-val" style="color:#059669;">${fs.totalUniquePatients}</div>
-        <div class="freq-kpi-lbl">Orang Unik</div>
-        <div class="freq-kpi-sub">1 nama = 1 orang (duplikat digabung)</div>
+        <div class="freq-kpi-lbl">Total Pasien</div>
+        <div class="freq-kpi-sub">Jumlah santri &amp; pengurus sakit</div>
       </div>
       <div class="freq-kpi-card">
         <div class="freq-kpi-val" style="color:#0284C7;">${fs.totalEpisodes}</div>
-        <div class="freq-kpi-lbl">Total Kejadian (Episode)</div>
-        <div class="freq-kpi-sub">Rata-rata ${fs.avgEpisodesPerPatient}x sakit / orang</div>
+        <div class="freq-kpi-lbl">Total Kali Sakit</div>
+        <div class="freq-kpi-sub">Rata-rata ${fs.avgEpisodesPerPatient}× sakit per pasien</div>
       </div>
       <div class="freq-kpi-card">
         <div class="freq-kpi-val" style="color:#D97706;">${fs.repeatCount} <span style="font-size:13px;font-weight:700;">(${fs.repeatPct}%)</span></div>
-        <div class="freq-kpi-lbl">Sakit Berulang (≥ 2x)</div>
-        <div class="freq-kpi-sub">Nama sama sakit berkali-kali</div>
+        <div class="freq-kpi-lbl">Sakit Berulang (≥ 2×)</div>
+        <div class="freq-kpi-sub">${esc(repeatDetail)}</div>
       </div>
       <div class="freq-kpi-card">
         <div class="freq-kpi-val" style="color:#047857;">${fs.onceCount}</div>
-        <div class="freq-kpi-lbl">Sakit 1x Saja</div>
+        <div class="freq-kpi-lbl">Sakit 1× Saja</div>
         <div class="freq-kpi-sub">Tidak berulang pada periode ini</div>
       </div>
     `;
@@ -2382,7 +2387,7 @@ function renderRakerFrequencyModule(a) {
                     const kShort = String(ep.primaryKeluhan || "-").split(/[;,]/)[0].trim().slice(0, 26);
                     return `<span class="freq-ep-chip"><strong>${fmtEpDate(ep.startDate)}</strong>: ${esc(kShort)}</span>`;
                   }).join("")}
-                  ${moreCnt > 0 ? `<span class="freq-ep-chip is-more">+${moreCnt} episode lainnya</span>` : ""}
+                  ${moreCnt > 0 ? `<span class="freq-ep-chip is-more">+${moreCnt} riwayat lainnya</span>` : ""}
                 </div>
               </div>
               <div class="freq-row-right">
@@ -2720,7 +2725,7 @@ function exportRakerCsv() {
   const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
   const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, state.selectedRakerMonth);
   const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Frekuensi Sakit (Episode)", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
+  const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Frekuensi Sakit (Kali)", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
   const freqById = new Map((a.frequencyStats?.ranking || []).map(r => [r.id, r.episodeCount]));
   const rows = a.monthPatients.map(p => {
     const c = p.latestCheckin || {};
