@@ -42,6 +42,7 @@ import {
 import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=24";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
+import { createP3aiController } from "./p3ai-ui.js?v=27";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -170,6 +171,14 @@ const kpiCtrl = createKpiController({
   onKpiChanged: () => {
     if (state.currentTab === "rekap") renderRekap();
   }
+});
+
+const p3aiCtrl = createP3aiController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot,
+  getState: () => state,
+  isAdmin,
+  showToast,
+  closeModal
 });
 
 function addDaysIso(iso, deltaDays) {
@@ -312,6 +321,7 @@ function cleanupListeners() {
   state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = null;
   financeCtrl.cleanup();
   kpiCtrl.cleanup();
+  p3aiCtrl.cleanup();
 }
 
 async function handleSignedInUser(user) {
@@ -443,6 +453,9 @@ function startRealtimeListeners() {
 
   // 6. Self-Service Daily KPI Checklist Listeners (kpiMembers, kpiLogs)
   kpiCtrl.startListeners();
+
+  // 7. P3AI Kalimantan Barat Listeners (p3aiCashflow)
+  p3aiCtrl.startListeners();
 }
 
 function subscribeCpptCheckins(patientId) {
@@ -3482,6 +3495,7 @@ function switchTab(tab) {
   if (tab === "cppt") renderCppt();
   if (tab === "rekap") renderRekap();
   if (tab === "finance") financeCtrl.render();
+  if (tab === "p3ai") p3aiCtrl.render();
   if (tab === "wa") renderWaReport();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -3574,6 +3588,7 @@ function refreshAll() {
   if (state.currentTab === "cppt") renderCppt();
   if (state.currentTab === "rekap") renderRekap();
   if (state.currentTab === "finance") financeCtrl.render();
+  if (state.currentTab === "p3ai") p3aiCtrl.render();
   if (state.currentTab === "wa") renderWaReport();
 }
 
@@ -3651,7 +3666,22 @@ window.app = {
   submitKpiPhotoEvidence: (e) => kpiCtrl.submitPhotoEvidence(e),
   previewKpiEvidencePhoto: (evId) => kpiCtrl.previewEvidencePhoto(evId),
   openKpiMemberLinkModal: () => kpiCtrl.openMemberLinkModal(),
-  saveKpiMemberLinks: (e) => kpiCtrl.saveMemberLinksToCloud(e)
+  saveKpiMemberLinks: (e) => kpiCtrl.saveMemberLinksToCloud(e),
+  // P3AI Kalimantan Barat API
+  setP3aiSubTab: (t) => p3aiCtrl.setSubTab(t),
+  selectP3aiMonth: (m) => p3aiCtrl.selectMonth(m),
+  setP3aiFlowFilter: (f) => p3aiCtrl.setFlowFilter(f),
+  setP3aiDaerahFilter: (d) => p3aiCtrl.setDaerahFilter(d),
+  setP3aiSearch: (q) => p3aiCtrl.setSearch(q),
+  openP3aiTxModal: (id) => p3aiCtrl.openTxModal(id),
+  onP3aiFlowTypeChange: () => p3aiCtrl.onFlowTypeChange(),
+  submitP3aiTx: (e) => p3aiCtrl.submitTx(e),
+  toggleP3aiNota: (id) => p3aiCtrl.toggleNota(id),
+  deleteP3aiTx: (id) => p3aiCtrl.deleteTx(id),
+  seedP3aiInitialData: () => p3aiCtrl.seedInitialData(),
+  copyP3aiWaReport: () => p3aiCtrl.copyWaReport(),
+  exportP3aiCsv: () => p3aiCtrl.exportCsv(),
+  printP3aiPdf: () => p3aiCtrl.printPdf()
 };
 
 // Bootstrap Auth Listener

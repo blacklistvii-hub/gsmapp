@@ -551,6 +551,34 @@ service cloud.firestore {
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
 
+    function isValidP3aiCashflow(data, txId) {
+      return txId.size() >= 1 && txId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'date', 'monthId', 'flowType', 'category', 'daerah',
+               'description', 'amount', 'hasNota', 'note',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'flowType', 'category', 'daerah',
+               'description', 'amount', 'hasNota', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == txId &&
+             data.date is string && data.date.size() == 10 &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.flowType in ['masuk', 'keluar'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.daerah is string && data.daerah.size() >= 1 && data.daerah.size() <= 80 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+             data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+             data.hasNota is bool &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -728,6 +756,20 @@ service cloud.firestore {
       allow update: if (isAdmin() || ('memberId' in resource.data && isKpiMemberOwner(resource.data.memberId))) &&
                        isValidKpiEvidence(request.resource.data, evidenceId) &&
                        areImmutableFieldsUnchanged(['id', 'monthId', 'memberId', 'taskId', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 13. P3AI Kalimantan Barat — Cashflow Monitor Organisasi (admin write, authorized staff read)
+    match /p3aiCashflow/{txId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isAdmin() &&
+                       isValidP3aiCashflow(request.resource.data, txId);
+
+      allow update: if isAdmin() &&
+                       isValidP3aiCashflow(request.resource.data, txId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
 
       allow delete: if isAdmin();
     }

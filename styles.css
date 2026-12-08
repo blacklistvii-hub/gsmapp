@@ -1118,7 +1118,7 @@ button, select, input, textarea {
 }
 .btn-full { width: 100%; }
 
-/* Bottom Navigation — FIXED 5-column responsive dock */
+/* Bottom Navigation — FIXED 6-column responsive dock */
 .bottom-nav {
   position: fixed;
   bottom: 0;
@@ -1132,10 +1132,13 @@ button, select, input, textarea {
   border-top: 1px solid var(--border);
   box-shadow: 0 -6px 24px rgba(2, 44, 34, 0.07);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
-  padding: 7px 8px calc(8px + env(safe-area-inset-bottom));
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  padding: 7px 6px calc(8px + env(safe-area-inset-bottom));
   z-index: 45;
+}
+@media (max-width: 420px) {
+  .bottom-nav .nav-item { font-size: 10px; padding: 6px 2px; }
 }
 @media (min-width: 1060px) {
   .bottom-nav {
@@ -2395,6 +2398,75 @@ button, select, input, textarea {
   }
   body.printing-finance.print-scope-cashflow .fin-cf-grid { grid-template-columns: repeat(3, 1fr) !important; gap: 12px !important; }
   body.printing-finance.print-scope-cashflow .fin-cf-col { break-inside: avoid; page-break-inside: avoid; }
+
+  /* Scope: P3AI KALIMANTAN BARAT PRINT */
+  body.printing-p3ai .view { display: none !important; }
+  body.printing-p3ai #view-p3ai { display: block !important; }
+  body.printing-p3ai #view-p3ai .p3ai-print-header { display: block !important; }
+  body.printing-p3ai #p3aiPanelCashflow { display: block !important; }
+  body.printing-p3ai #p3aiPanelAnggota,
+  body.printing-p3ai #p3aiPanelJobdesc { display: none !important; }
+}
+
+/* ==================== P3AI KALIMANTAN BARAT MODULE ==================== */
+.p3ai-flow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.p3ai-flow-pill.is-in {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
+}
+.p3ai-flow-pill.is-out {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FECACA;
+}
+.p3ai-chip-in { border-color: #A7F3D0 !important; background: #ECFDF5 !important; }
+.p3ai-chip-out { border-color: #FECACA !important; background: #FEF2F2 !important; }
+.p3ai-regions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .p3ai-regions-grid { grid-template-columns: repeat(3, 1fr); }
+}
+@media (min-width: 900px) {
+  .p3ai-regions-grid { grid-template-columns: repeat(4, 1fr); }
+}
+.p3ai-region-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.p3ai-region-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #ECFDF5;
+  color: #059669;
+  border: 1px solid #A7F3D0;
+  font-size: 11px;
+  font-weight: 800;
+  font-family: "JetBrains Mono", monospace;
+  flex-shrink: 0;
 }
 
 /* ==================== CASHFLOW GSM 3-KOLOM (SLIDE RAKER) ==================== */
