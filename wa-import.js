@@ -189,15 +189,16 @@ function parseReportBody(body) {
   let current = null;
 
   const groupPatterns = [
-    { re: /^WAKIL PENGASUH/i, val: "Wakil Pengasuh" },
-    { re: /^KETUA DIVISI/i, val: "Ketua Divisi" },
+    { re: /^WAKIL\s+WAKIL\s+PENGASUH/i, val: "Wakil Wakil Pengasuh" },
+    { re: /^WAKIL\s+PENGASUH/i, val: "Wakil Pengasuh" },
+    { re: /^KETUA\s+DIVISI/i, val: "Ketua Divisi" },
     { re: /^PENGURUS/i, val: "Pengurus" },
     { re: /^SANTRI\s*\/?\s*SANTRIWATI/i, val: "Santri/Santriwati" },
     { re: /^SANTRIWATI\b/i, val: "Santri/Santriwati" },
     { re: /^SANTRI\b/i, val: "Santri/Santriwati" },
-    { re: /^BABY TAHFIDZ/i, val: "Baby Tahfidz" },
+    { re: /^BABY\s+TAHFIDZ/i, val: "Baby Tahfidz" },
     { re: /^(?:HUSNUL|KHUSNUL)\s+KH[AO]TIMAH/i, val: "Khusnul Khotimah" },
-    { re: /^DEWAN GURU/i, val: "Dewan Guru" }
+    { re: /^DEWAN\s+GURU/i, val: "Dewan Guru" }
   ];
 
   const fieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+awal|\s+hari\s+ini)?|penanganan(?:\s+yg\s+telah\s+diberikan)?|keterangan|keterancgan|suhu|tensi|perkembangan|perkembangn|catatan|note|hasil berobat|hasil lab|asam urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
@@ -220,8 +221,9 @@ function parseReportBody(body) {
 
     if (/^[▶▶️]/.test(rawLine)) {
       const divTxt = normalizeDivisi(rawLine.replace(/[▶▶️*]/g, "").replace(/^divisi\s*:\s*/i, "Div. ").trim());
-      if (/^wakil pengasuh/i.test(divTxt)) { currentGroup = "Wakil Pengasuh"; currentDivisi = divTxt; }
-      else if (/^ketua divisi/i.test(divTxt)) { currentGroup = "Ketua Divisi"; currentDivisi = divTxt; }
+      if (/^wakil\s+wakil\s+pengasuh/i.test(divTxt)) { currentGroup = "Wakil Wakil Pengasuh"; currentDivisi = divTxt; }
+      else if (/^wakil\s+pengasuh/i.test(divTxt)) { currentGroup = "Wakil Pengasuh"; currentDivisi = divTxt; }
+      else if (/^ketua\s+divisi/i.test(divTxt)) { currentGroup = "Ketua Divisi"; currentDivisi = divTxt; }
       else if (/^pengurus$/i.test(divTxt)) { currentGroup = "Pengurus"; currentDivisi = "Pengurus"; }
       else if (/^(?:sd|baby|bbt|auladul)/i.test(divTxt)) { currentGroup = "Baby Tahfidz"; currentDivisi = divTxt; }
       else if (/^(?:husnul|khusnul)\s+kh/i.test(divTxt)) { currentGroup = "Khusnul Khotimah"; currentDivisi = "Husnul Khatimah"; }
@@ -650,8 +652,11 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
           id: rec.id,
           key: rec.key.slice(0, 100),
           name: rec.name.slice(0, 100),
-          group: (rec.group || "Umum").slice(0, 60),
+          group: (ex?.pondokRole || rec.group || "Umum").slice(0, 60),
           divisi: (rec.divisi || "Umum").slice(0, 80),
+          ...(ex?.gender ? { gender: ex.gender } : {}),
+          ...(ex?.roleType ? { roleType: ex.roleType } : {}),
+          ...(ex?.pondokRole ? { pondokRole: ex.pondokRole } : {}),
           firstSeen,
           lastSeen: lastImp.date,
           triage: ev.triage,

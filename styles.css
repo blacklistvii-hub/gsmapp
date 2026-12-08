@@ -1401,7 +1401,7 @@ button, select, input, textarea {
   grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
-@media (min-width: 640px) { .unit-chart-grid { grid-template-columns: repeat(5, 1fr); } }
+@media (min-width: 640px) { .unit-chart-grid { grid-template-columns: repeat(4, 1fr); } }
 .unit-card {
   display: flex;
   flex-direction: column;
@@ -1940,7 +1940,7 @@ button, select, input, textarea {
   body.raker-print-p2 #rakerSec5,
   body.raker-print-p2 #rakerSec6 { display: none !important; }
   body.raker-print-p2 #rakerSec2 { break-inside: auto; page-break-inside: auto; }
-  body.raker-print-p2 .unit-chart-grid { grid-template-columns: repeat(5, 1fr) !important; }
+  body.raker-print-p2 .unit-chart-grid { grid-template-columns: repeat(4, 1fr) !important; }
   body.raker-print-p2 .unit-patient-list { max-height: none !important; overflow: visible !important; }
   body.raker-print-p2 .unit-p-row { break-inside: avoid; page-break-inside: avoid; }
 

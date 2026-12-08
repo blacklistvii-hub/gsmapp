@@ -193,14 +193,17 @@ export const HISTORICAL_RAKER_BASELINES = {
       "Maryam College": 13,
       "Ashqaf Millenial": 3,
       "Baby, Auladul & SD": 5,
-      "Pengurus & Pimpinan": null,
-      "Khusnul Khotimah": 1
+      "Khusnul Khotimah": 1,
+      "Wakil Pengasuh": null,
+      "Wakil Wakil Pengasuh": null,
+      "Ketua Divisi": null,
+      "Pengurus": null
     },
     unitTopComplaints: {
       "Ashqaf Millenial": ["Maag (2 org)"],
       "Maryam College": ["Pusing (7 org)"]
     },
-    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 34, unit: "Pengurus & Pimpinan" },
+    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 34, unit: "Ketua Divisi" },
     kpiScores: {},
     jikaTotal: null
   },
@@ -210,14 +213,17 @@ export const HISTORICAL_RAKER_BASELINES = {
       "Maryam College": 21,
       "Ashqaf Millenial": 2,
       "Baby, Auladul & SD": 3,
-      "Pengurus & Pimpinan": null,
-      "Khusnul Khotimah": 3
+      "Khusnul Khotimah": 3,
+      "Wakil Pengasuh": null,
+      "Wakil Wakil Pengasuh": null,
+      "Ketua Divisi": null,
+      "Pengurus": null
     },
     unitTopComplaints: {
       "Ashqaf Millenial": ["Demam (1 org)", "Pusing (1 org)"],
       "Maryam College": ["Demam (12 org)"]
     },
-    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 47, unit: "Pengurus & Pimpinan" },
+    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 47, unit: "Ketua Divisi" },
     kpiScores: { sazkia: 76.5, malika: 79.6, arifah: 80.1 },
     jikaTotal: null
   },
@@ -227,14 +233,17 @@ export const HISTORICAL_RAKER_BASELINES = {
       "Maryam College": 16,
       "Ashqaf Millenial": 6,
       "Baby, Auladul & SD": 4,
-      "Pengurus & Pimpinan": null,
-      "Khusnul Khotimah": 2
+      "Khusnul Khotimah": 2,
+      "Wakil Pengasuh": null,
+      "Wakil Wakil Pengasuh": null,
+      "Ketua Divisi": null,
+      "Pengurus": null
     },
     unitTopComplaints: {
       "Ashqaf Millenial": ["Demam (4 org)"],
       "Maryam College": ["Demam (14 org)"]
     },
-    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 78, unit: "Pengurus & Pimpinan" },
+    topLongest: { name: "Sakit Kuning (Kak Dita)", hariKe: 78, unit: "Ketua Divisi" },
     kpiScores: { syam: 76.1, sazkia: 68.1, malika: 73.2, arifah: 76.4, adam: 83.2 },
     jikaTotal: 15836000
   }
@@ -303,7 +312,8 @@ export const PONDOK_ROLES = [
 export function inferPondokRole(p) {
   if (p?.pondokRole && PONDOK_ROLES.includes(p.pondokRole)) return p.pondokRole;
   const grp = String(p?.group || "").trim();
-  if (PONDOK_ROLES.includes(grp)) return grp;
+  const explicitSantri = p?.roleType === "santri";
+  if (PONDOK_ROLES.includes(grp) && !(explicitSantri && /pengurus|wakil|ketua\s+divisi/i.test(grp))) return grp;
   const txt = `${grp} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
   if (/wakil\s+wakil\s+pengasuh|wwp\b/i.test(txt)) return "Wakil Wakil Pengasuh";
   if (/wakil\s+pengasuh/i.test(txt)) return "Wakil Pengasuh";
@@ -328,7 +338,7 @@ export function inferPatientRole(p) {
   const grp = String(p?.group || "").toLowerCase();
   const div = String(p?.divisi || "").toLowerCase();
   const nm = String(p?.name || "").toLowerCase();
-  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|dewan\s+guru|pimpinan|keluarga\s+pengurus/i.test(`${grp} ${div}`)) {
+  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|dewan\s+guru|keluarga\s+pengurus/i.test(`${grp} ${div}`)) {
     return "pengurus";
   }
   if (/pengurus/i.test(grp)) {
@@ -340,33 +350,18 @@ export function inferPatientRole(p) {
   return "santri";
 }
 
-// Classify patient into the 4 standard Raker Units + Pengurus (Slide 12)
+// Classify patient into 8 Raker Units & Struktur Pondok (without "Pimpinan")
 export function classifyRakerUnit(p) {
-  const pr = p?.pondokRole || "";
+  const pr = inferPondokRole(p);
   if (pr === "Khusnul Khotimah") return "Khusnul Khotimah";
-  if (pr === "Wakil Pengasuh" || pr === "Wakil Wakil Pengasuh" || pr === "Ketua Divisi" || pr === "Pengurus" || pr === "Keluarga / Umum") {
-    return "Pengurus & Pimpinan";
-  }
+  if (pr === "Wakil Pengasuh") return "Wakil Pengasuh";
+  if (pr === "Wakil Wakil Pengasuh") return "Wakil Wakil Pengasuh";
+  if (pr === "Ketua Divisi") return "Ketua Divisi";
+  if (pr === "Pengurus" || pr === "Keluarga / Umum") return "Pengurus";
+  if (pr === "Baby Tahfidz" || pr === "Auladul Jannah & SD") return "Baby, Auladul & SD";
   if (pr === "Maryam College" || pr === "Maryam Kids") return "Maryam College";
   if (pr === "Ashqaf" || pr === "Ashqaf Junior") return "Ashqaf Millenial";
-  if (pr === "Baby Tahfidz" || pr === "Auladul Jannah & SD") return "Baby, Auladul & SD";
-
-  const txt = `${p.group || ""} ${p.divisi || ""} ${p.name || ""}`.toLowerCase();
-  const gender = inferPatientGender(p);
-  const role = inferPatientRole(p);
-  if (/khusnul|husnul\s*khotimah|husnul\s*khatimah|uti\s+|oma\s+|jiddah|lansia|\bbu\s+rini\b/i.test(txt)) {
-    return "Khusnul Khotimah";
-  }
-  if (role === "pengurus") {
-    return "Pengurus & Pimpinan";
-  }
-  if (/baby|bbt|auladul|aulaadul|baitullah|\bsd\b/i.test(txt)) {
-    return "Baby, Auladul & SD";
-  }
-  if (/maryam/i.test(txt) || gender === "P") {
-    return "Maryam College";
-  }
-  return "Ashqaf Millenial";
+  return inferPatientGender(p) === "L" ? "Ashqaf Millenial" : "Maryam College";
 }
 
 // Compute complete Raker analytics for a selected YYYY-MM month OR "2026-ALL" (full year 2026)
@@ -459,14 +454,26 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     ? Math.round((acuteDurations.reduce((a, b) => a + b, 0) / acuteDurations.length) * 10) / 10
     : 0;
 
-  // Unit Breakdown (Slide 12)
-  const unitOrder = ["Maryam College", "Ashqaf Millenial", "Baby, Auladul & SD", "Pengurus & Pimpinan", "Khusnul Khotimah"];
+  // Unit Breakdown (Slide 12 — 4 Unit Santri/Lansia + 4 Kategori Struktur Pondok)
+  const unitOrder = [
+    "Maryam College",
+    "Ashqaf Millenial",
+    "Baby, Auladul & SD",
+    "Khusnul Khotimah",
+    "Wakil Pengasuh",
+    "Wakil Wakil Pengasuh",
+    "Ketua Divisi",
+    "Pengurus"
+  ];
   const unitColors = {
     "Maryam College": "#0F766E",
     "Ashqaf Millenial": "#0284C7",
     "Baby, Auladul & SD": "#7C3AED",
-    "Pengurus & Pimpinan": "#D97706",
-    "Khusnul Khotimah": "#DB2777"
+    "Khusnul Khotimah": "#DB2777",
+    "Wakil Pengasuh": "#B45309",
+    "Wakil Wakil Pengasuh": "#C2410C",
+    "Ketua Divisi": "#047857",
+    "Pengurus": "#4F46E5"
   };
   const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, aktif: 0, sembuh: 0, laki: 0, perempuan: 0, pengurus: 0, santri: 0, color: unitColors[u], patients: [] }]));
 

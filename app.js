@@ -38,8 +38,8 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=22";
-import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=20";
+} from "./raker.js?v=23";
+import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=23";
 import { createFinanceController } from "./finance-ui.js?v=15";
 import { createKpiController } from "./kpi-ui.js?v=14";
 
@@ -720,7 +720,7 @@ function renderDashboard() {
   document.getElementById("shiftDateHeading").textContent = `${formatFullDayDateId(state.todayIso)} • Shift ${state.currentShift}`;
   document.getElementById("shiftWindowMeta").textContent =
     (state.currentShift === "Pagi" ? "Jam Cek: 06.00–09.00 WIB" : "Jam Cek: 18.00–21.00 WIB") +
-    (!canWriteClinical() ? " • 👔 Mode Pantau Pimpinan (Read-Only)" : " • ☁️ Sinkron Real-Time 5 HP");
+    (!canWriteClinical() ? " • 👔 Mode Pantau (Read-Only)" : " • ☁️ Sinkron Real-Time 5 HP");
   document.getElementById("btnAddPatientTop").classList.toggle("hidden", !canWriteClinical());
 
   // Shift Progress
@@ -1241,8 +1241,11 @@ function buildUnitGroupedBarSvg(a, cmp3) {
     "Maryam College": "Maryam",
     "Ashqaf Millenial": "Ashqaf",
     "Baby, Auladul & SD": "Baby/SD",
-    "Pengurus & Pimpinan": "Pengurus",
-    "Khusnul Khotimah": "Khusnul K."
+    "Khusnul Khotimah": "Khusnul K.",
+    "Wakil Pengasuh": "Wkl Pngsh",
+    "Wakil Wakil Pengasuh": "WWP",
+    "Ketua Divisi": "Ketua Div.",
+    "Pengurus": "Pengurus"
   };
 
   if (a.isFullYear) {
@@ -1286,7 +1289,7 @@ function buildUnitGroupedBarSvg(a, cmp3) {
     `;
   }
 
-  // Monthly Mode: 3-Month Grouped Bar Chart (M-2, M-1, M) across 5 units
+  // Monthly Mode: 3-Month Grouped Bar Chart (M-2, M-1, M) across all 8 units
   const [s2, s1, s0] = cmp3.snapshots;
   const cols = ["#94A3B8", "#38BDF8", "#059669"];
   const labels = [s2.shortLabel, s1.shortLabel, s0.shortLabel];
@@ -1296,11 +1299,11 @@ function buildUnitGroupedBarSvg(a, cmp3) {
     a.unitCounts[u].total ?? 0
   ]);
   const maxV = Math.max(4, ...valsPerUnit.flat());
-  const W = 640, H = 200, padL = 34, padR = 16, padT = 24, padB = 34;
+  const W = 760, H = 205, padL = 32, padR = 14, padT = 24, padB = 34;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const grpW = plotW / units.length;
-  const barW = 20, gap = 5;
+  const barW = 14, gap = 3;
 
   const gridLines = [0, 0.25, 0.5, 0.75, 1].map(f => {
     const y = padT + plotH * (1 - f);
@@ -1535,8 +1538,9 @@ function renderRekap() {
     const u = a.unitCounts[unitName];
     const isSel = state.selectedRakerUnit === unitName;
     const safeArg = esc(unitName.replace(/'/g, "\\'"));
-    const roleTag = unitName === "Pengurus & Pimpinan"
-      ? `<span class="unit-role-tag is-pengurus">👔 Pengurus</span>`
+    const isStrukturUnit = ["Wakil Pengasuh", "Wakil Wakil Pengasuh", "Ketua Divisi", "Pengurus"].includes(unitName);
+    const roleTag = isStrukturUnit
+      ? `<span class="unit-role-tag is-pengurus">👔 ${unitName === "Pengurus" ? "Pengurus" : "Struktur"}</span>`
       : `<span class="unit-role-tag is-santri">🎓 Santri</span>`;
     const v2 = mPrev2.unitTotals?.[unitName];
     const v1 = mPrev1.unitTotals?.[unitName];
@@ -2225,13 +2229,14 @@ async function updatePatientMeta(patientId, field, value) {
   if (!canWriteClinical()) return;
   if (field !== "gender" && field !== "roleType" && field !== "pondokRole") return;
   try {
+    const nowIso = new Date().toISOString();
     const patch = {
       [field]: value,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       updatedBy: state.profile.email
     };
     if (field === "pondokRole") {
-      patch.group = value;
+      patch.group = String(value).slice(0, 60);
       const isPengurusRole = /wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(value);
       patch.roleType = isPengurusRole ? "pengurus" : "santri";
       if (value === "Maryam College" || value === "Maryam Kids") patch.gender = "P";
@@ -2243,10 +2248,39 @@ async function updatePatientMeta(patientId, field, value) {
     } else {
       const arch = window.GSM_ARCHIVE_2026?.patients?.find(x => x.id === patientId);
       if (arch) {
-        const { _fromArchive2026, ...cleanArch } = arch;
-        await setDoc(doc(db, "patients", patientId), { ...cleanArch, ...patch }, { merge: true });
+        const statusVal = arch.status === "sembuh" ? "sembuh" : "aktif";
+        const triageVal = statusVal === "sembuh"
+          ? "sembuh"
+          : (["merah", "kuning", "hijau"].includes(arch.triage) ? arch.triage : "kuning");
+        const trendVal = ["membaik", "stabil", "waspada"].includes(arch.trend) ? arch.trend : "stabil";
+        const firstSeen = (typeof arch.firstSeen === "string" && arch.firstSeen.length === 10) ? arch.firstSeen : state.todayIso;
+        const lastSeen = (typeof arch.lastSeen === "string" && arch.lastSeen.length === 10) ? arch.lastSeen : firstSeen;
+        const promotedDoc = {
+          id: patientId,
+          key: String(arch.key || "").slice(0, 100),
+          name: String(arch.name || "Pasien").slice(0, 100),
+          group: String(patch.group || arch.group || "Umum").slice(0, 60),
+          divisi: String(arch.divisi || "").slice(0, 80),
+          firstSeen,
+          lastSeen,
+          triage: triageVal,
+          status: statusVal,
+          trend: trendVal,
+          flags: Array.isArray(arch.flags) ? arch.flags.slice(0, 20) : [],
+          currentHariKe: Math.max(1, Math.min(3650, parseInt(arch.currentHariKe, 10) || 1)),
+          dischargedDate: (typeof arch.dischargedDate === "string" && arch.dischargedDate.length === 10) ? arch.dischargedDate : null,
+          isCluster: Boolean(arch.isCluster),
+          checkinCount: Math.max(0, Math.min(10000, parseInt(arch.checkinCount, 10) || 0)),
+          latestCheckin: arch.latestCheckin && typeof arch.latestCheckin === "object" ? arch.latestCheckin : null,
+          ...(arch.gender === "L" || arch.gender === "P" ? { gender: arch.gender } : {}),
+          ...(arch.roleType === "pengurus" || arch.roleType === "santri" ? { roleType: arch.roleType } : {}),
+          ...(arch.pondokRole ? { pondokRole: String(arch.pondokRole).slice(0, 60) } : {}),
+          ...patch
+        };
+        await setDoc(doc(db, "patients", patientId), promotedDoc);
+        Object.assign(arch, patch);
       } else {
-        await setDoc(doc(db, "patients", patientId), patch, { merge: true });
+        throw new Error("Data pasien tidak ditemukan.");
       }
     }
     const msg = field === "gender"
@@ -2882,6 +2916,9 @@ async function submitCheckin(e) {
       name: p.name,
       group: p.group,
       divisi: p.divisi,
+      ...(p.gender ? { gender: p.gender } : {}),
+      ...(p.roleType ? { roleType: p.roleType } : {}),
+      ...(p.pondokRole ? { pondokRole: p.pondokRole } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage,
@@ -3136,6 +3173,9 @@ async function submitDischarge(e) {
       name: p.name,
       group: p.group,
       divisi: p.divisi,
+      ...(p.gender ? { gender: p.gender } : {}),
+      ...(p.roleType ? { roleType: p.roleType } : {}),
+      ...(p.pondokRole ? { pondokRole: p.pondokRole } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage: "sembuh",
@@ -3176,7 +3216,7 @@ function openStaffModal() {
   const roleDesc = {
     admin: "🛡️ Admin GSM (Akses Penuh + Kelola Petugas)",
     petugas: "🩺 Petugas GSM (Input Cek Harian & Pasien)",
-    pimpinan: "👔 Pimpinan / Atasan (Mode Pantau Saja)"
+    pimpinan: "👔 Pengawas / Wakil Pengasuh (Mode Pantau Saja)"
   }[state.profile?.role] || "";
   document.getElementById("profileRoleText").textContent = roleDesc;
   document.getElementById("adminStaffSection").classList.toggle("hidden", !isAdmin());
@@ -3192,7 +3232,7 @@ function renderAllowedUsersList() {
     return;
   }
   el.innerHTML = state.allowedUsers.map(u => {
-    const badge = { admin: "🛡️ Admin", petugas: "🩺 Petugas", pimpinan: "👔 Pimpinan" }[u.role] || u.role;
+    const badge = { admin: "🛡️ Admin", petugas: "🩺 Petugas", pimpinan: "👔 Pengawas" }[u.role] || u.role;
     const isSelf = u.email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
     return `
       <div class="au-row">

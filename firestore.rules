@@ -1,0 +1,738 @@
+rules_version = '2';
+
+// ===============================================================
+// GSM Care — Cloud Firestore Security Rules (Low-Expression Hardened)
+// Project: gsmapp-f1c14 (Standard Edition, default database)
+// Institution: Ashqaf & Maryam College — Griya Sehat Maryam (Tim GSM)
+// ===============================================================
+//
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Authentication:
+//   - Google Sign-In with verified email required for all access:
+//     request.auth != null && request.auth.token.email_verified == true
+//   - Bootstrap Super Admin: 'blacklistvii@gmail.com' (lowercase comparison),
+//     always treated as 'admin' even before /allowedUsers/blacklistvii@gmail.com exists.
+//
+// Collection: /allowedUsers/{emailDocId}
+// Document ID: lowercase email address (5..120 chars, e.g., 'malika@gmail.com')
+// Fields:
+//   - email: string (required, immutable on update, must equal emailDocId)
+//   - name: string (required, 1..100 chars)
+//   - role: string (required, enum: 'admin' | 'petugas' | 'pimpinan')
+//   - active: bool (required)
+//   - addedAt: timestamp | string (required, 1..64 chars if string)
+//   - addedBy: string (required, 1..120 chars)
+//
+// Collection: /patients/{patientId}
+// Document ID: patient ID string (1..64 chars, e.g., 'GSM-2611-02')
+// Fields:
+//   - id: string (required, immutable on update, must equal patientId)
+//   - name: string (required, 1..100 chars)
+//   - group: string (required, 1..60 chars)
+//   - divisi: string (required, 0..80 chars)
+//   - firstSeen: string (required, immutable on update, 10 chars YYYY-MM-DD)
+//   - lastSeen: string (required, 10 chars YYYY-MM-DD)
+//   - triage: string (required, enum: 'merah' | 'kuning' | 'hijau' | 'sembuh')
+//   - status: string (required, enum: 'aktif' | 'sembuh', consistent with triage)
+//   - trend: string (required, enum: 'membaik' | 'stabil' | 'waspada')
+//   - flags: list (required, size <= 20)
+//   - currentHariKe: int (required, 1..3650)
+//   - isCluster: bool (required)
+//   - checkinCount: int (required, 0..10000)
+//   - updatedBy: string (required, 1..120 chars)
+//   - key: string (optional, 0..100 chars)
+//   - gender: string (optional, enum: 'L' | 'P')
+//   - roleType: string (optional, enum: 'pengurus' | 'santri')
+//   - pondokRole: string (optional, 1..60 chars)
+//   - dischargedDate: string (10 chars YYYY-MM-DD) | null (optional)
+//   - latestCheckin: map (size <= 25) | null (optional, denormalized snapshot)
+//   - lastShiftChecked: map (size <= 10) | null (optional, denormalized shift audit)
+//   - updatedAt: timestamp | string (optional, 1..64 chars if string)
+//
+// Subcollection: /patients/{patientId}/checkins/{checkinId}
+// Document ID: checkin ID string (1..100 chars, e.g., '2026-11-28_Pagi')
+// Fields:
+//   - id: string (required, immutable on update, must equal checkinId)
+//   - date: string (required, immutable on update, 10 chars YYYY-MM-DD)
+//   - shift: string (required, immutable on update, enum: 'Pagi' | 'Malam')
+//   - time: string (required, 1..20 chars)
+//   - petugas: string (required, 1..100 chars)
+//   - keluhan: string (required, 1..500 chars)
+//   - penanganan: string (required, 0..500 chars)
+//   - ttvVerified: bool (required)
+//   - hariKe: int (1..3650) | null (optional)
+//   - keterangan: string (optional, 0..300 chars)
+//   - hasilBerobat: string (optional, 0..500 chars)
+//   - perkembangan: string (optional, 0..500 chars)
+//   - catatan: string (optional, 0..500 chars)
+//   - locationNote: string (optional, 0..120 chars)
+//   - suhu: number (30..45) | null (optional)
+//   - sistolik: int (40..300) | null (optional)
+//   - diastolik: int (20..200) | null (optional)
+//   - nadi: int (20..250) | null (optional)
+//   - rr: int (5..80) | null (optional)
+//   - spo2: int (50..100) | null (optional)
+//   - asamUrat: number (0..30) | null (optional)
+//   - createdBy: string (optional, 1..120 chars; preserved or writer email on update)
+//   - updatedAt: timestamp | string (optional, 1..64 chars if string)
+//
+// Collection: /dailyReports/{isoDate}
+// Document ID: ISO date string (10 chars YYYY-MM-DD)
+// Fields:
+//   - date: string (required, immutable on update, must equal isoDate)
+//   - day: int (required, immutable on update, 1..31)
+//   - totalSakit: int (optional, 0..5000)
+//   - shifts: list (optional, size <= 2)
+//   - entries: map (optional, size <= 500, supports merge:true concurrent updates)
+//   - updatedAt: timestamp | string (optional, 1..64 chars if string)
+//   - updatedBy: string (optional, 1..120 chars)
+//
+// Collection: /appConfig/{docId}
+// Document ID: config document ID (1..64 chars, e.g., 'meta')
+// Fields: Admin-only bounded configuration map (1..24 keys, strictly whitelisted)
+//
+// Collection: /monthlyRaker/{monthId}
+// Document ID: YYYY-MM string (7 chars, e.g., '2026-11')
+// Fields:
+//   - monthId: string (required, immutable on update, must equal monthId, YYYY-MM)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//   - kpiTeam: list (optional, size <= 30, staff KPI & Zona Amal Sholeh entries)
+//   - jikaMetrics: list (optional, size <= 20, Slide "Jika..." cost-avoidance items)
+//   - notes: string (optional, 0..2000 chars, executive Raker notes / action items)
+//
+// Collection: /financeCatalog/{itemId}
+// Document ID: catalog item ID string (1..80 chars, e.g., 'terapi-internal')
+// Fields:
+//   - id: string (required, immutable on update, must equal itemId)
+//   - name: string (required, 1..120 chars)
+//   - category: string (required, enum: 'Jasa' | 'Produk')
+//   - modalBucket: string (required, enum: 'jasa' | 'produk')
+//   - telegramPos: int (required, 1..8)
+//   - modal: number (required, 0..100000000)
+//   - sellPrice: number (required, 0..100000000)
+//   - unitLabel: string (optional, 0..40 chars)
+//   - active: bool (required)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//
+// Collection: /financeSales/{saleId}
+// Document ID: sale record ID string (1..80 chars)
+// Fields:
+//   - id: string (required, immutable on update, must equal saleId)
+//   - date: string (required, 10 chars YYYY-MM-DD)
+//   - monthId: string (required, 7 chars YYYY-MM, matches ^[0-9]{4}-[0-9]{2}$)
+//   - category: string (required, enum: 'Jasa' | 'Produk')
+//   - modalBucket: string (required, enum: 'jasa' | 'produk')
+//   - telegramPos: int (required, 1..8)
+//   - itemName: string (required, 1..140 chars)
+//   - qty: number (required, > 0 && <= 100000)
+//   - omzet: number (required, 0..1000000000)
+//   - modalUnit: number (required, 0..100000000)
+//   - totalModal: number (required, 0..1000000000)
+//   - profitKotor: number (required, -1000000000..1000000000)
+//   - note: string (optional, 0..300 chars)
+//   - source: string (optional, enum: 'manual' | 'telegram' | 'import')
+//   - createdBy: string (required, immutable on update, 1..120 chars)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//
+// Collection: /financeExpenses/{expenseId}
+// Document ID: expense record ID string (1..80 chars)
+// Fields:
+//   - id: string (required, immutable on update, must equal expenseId)
+//   - date: string (required, 10 chars YYYY-MM-DD)
+//   - monthId: string (required, 7 chars YYYY-MM, matches ^[0-9]{4}-[0-9]{2}$)
+//   - type: string (required, enum: 'jasa_bhp' | 'operasional')
+//   - description: string (required, 1..200 chars)
+//   - hasNota: bool (required)
+//   - amount: number (required, 0..1000000000)
+//   - note: string (optional, 0..300 chars)
+//   - createdBy: string (required, immutable on update, 1..120 chars)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//
+// Collection: /kpiMembers/{memberId}
+// Document ID: KPI member ID string (1..40 chars, e.g., 'syam', 'mita', 'arifah')
+// Fields:
+//   - id: string (required, immutable on update, must equal memberId)
+//   - name: string (required, 1..100 chars)
+//   - bidang: string (optional, 0..100 chars)
+//   - email: string (required, 0..120 chars, lowercase; '' if unlinked)
+//   - customTargets: map (optional, size <= 120, optional monthly target overrides)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//
+// Collection: /kpiLogs/{logId}
+// Document ID: "{monthId}_{memberId}" string (9..60 chars, e.g., '2026-12_syam')
+// Fields:
+//   - id: string (required, immutable on update, must equal logId and monthId + '_' + memberId)
+//   - monthId: string (required, immutable on update, 7 chars YYYY-MM, matches ^[0-9]{4}-[0-9]{2}$)
+//   - memberId: string (required, immutable on update, 1..40 chars)
+//   - entries: map (required, size <= 31, daily KPI checklist entries keyed by day)
+//   - notes: string (optional, 0..1000 chars)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//
+// Collection: /kpiEvidence/{evidenceId}
+// Document ID: evidence ID string (1..80 chars)
+// Fields:
+//   - id: string (required, immutable on update, must equal evidenceId)
+//   - monthId: string (required, immutable on update, 7 chars YYYY-MM, matches ^[0-9]{4}-[0-9]{2}$)
+//   - memberId: string (required, immutable on update, 1..40 chars)
+//   - taskId: string (required, immutable on update, 1..60 chars)
+//   - date: string (required, 10 chars YYYY-MM-DD)
+//   - title: string (required, 1..200 chars)
+//   - participants: list (required, 1..30 items)
+//   - photoDataUrl: string (optional, <= 250000 chars, compressed base64 photo proof)
+//   - createdBy: string (required, immutable on update, 1..120 chars)
+//   - updatedAt: timestamp | string (required, 1..64 chars if string)
+//   - updatedBy: string (required, 1..120 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & RBAC Helper Functions (Low-Expression)
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrapAdmin() {
+      return isAuthenticated() && userEmail() == 'blacklistvii@gmail.com';
+    }
+
+    function hasActiveRole(allowedRoles) {
+      let path = /databases/$(database)/documents/allowedUsers/$(userEmail());
+      return isAuthenticated() &&
+             exists(path) &&
+             get(path).data.active == true &&
+             get(path).data.role in allowedRoles;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || hasActiveRole(['admin']);
+    }
+
+    function isClinicalWriter() {
+      return isBootstrapAdmin() || hasActiveRole(['admin', 'petugas']);
+    }
+
+    function isAuthorizedReader() {
+      return isBootstrapAdmin() || hasActiveRole(['admin', 'petugas', 'pimpinan']);
+    }
+
+    function isFinanceViewer() {
+      return isBootstrapAdmin() || hasActiveRole(['admin', 'pimpinan']);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isKpiMemberOwner(memberId) {
+      let p = /databases/$(database)/documents/kpiMembers/$(memberId);
+      return isClinicalWriter() &&
+             memberId is string && memberId.size() >= 1 && memberId.size() <= 40 &&
+             exists(p) &&
+             get(p).data.email is string &&
+             get(p).data.email != '' &&
+             get(p).data.email == userEmail();
+    }
+
+    // ===============================================================
+    // Domain Validators (Inline & < 200 expressions each; called on BOTH create & update)
+    // ===============================================================
+
+    function isValidAllowedUser(data, emailDocId) {
+      return data.keys().hasOnly(['email', 'name', 'role', 'active', 'addedAt', 'addedBy']) &&
+             data.keys().hasAll(['email', 'name', 'role', 'active', 'addedAt', 'addedBy']) &&
+             emailDocId.size() >= 5 && emailDocId.size() <= 120 &&
+             emailDocId == emailDocId.lower() &&
+             emailDocId.matches("^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$") &&
+             data.email == emailDocId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.role in ['admin', 'petugas', 'pimpinan'] &&
+             data.active is bool &&
+             (data.addedAt is timestamp || (data.addedAt is string && data.addedAt.size() >= 1 && data.addedAt.size() <= 64)) &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 120;
+    }
+
+    function isValidPatient(data, patientId) {
+      return data.keys().hasOnly([
+               'id', 'key', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
+               'triage', 'status', 'trend', 'flags', 'currentHariKe', 'isCluster',
+               'checkinCount', 'updatedBy', 'dischargedDate', 'latestCheckin',
+               'lastShiftChecked', 'updatedAt', 'gender', 'roleType', 'pondokRole'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
+               'triage', 'status', 'trend', 'flags', 'currentHariKe', 'isCluster',
+               'checkinCount', 'updatedBy'
+             ]) &&
+             patientId.size() >= 1 && patientId.size() <= 64 &&
+             data.id == patientId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.group is string && data.group.size() >= 1 && data.group.size() <= 60 &&
+             data.divisi is string && data.divisi.size() <= 80 &&
+             data.firstSeen is string && data.firstSeen.size() == 10 &&
+             data.lastSeen is string && data.lastSeen.size() == 10 &&
+             data.triage in ['merah', 'kuning', 'hijau', 'sembuh'] &&
+             data.status in ['aktif', 'sembuh'] &&
+             ((data.status == 'sembuh' && data.triage == 'sembuh') ||
+              (data.status == 'aktif' && data.triage != 'sembuh')) &&
+             data.trend in ['membaik', 'stabil', 'waspada'] &&
+             data.flags is list && data.flags.size() <= 20 &&
+             data.currentHariKe is int && data.currentHariKe >= 1 && data.currentHariKe <= 3650 &&
+             data.isCluster is bool &&
+             data.checkinCount is int && data.checkinCount >= 0 && data.checkinCount <= 10000 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120 &&
+             (!('key' in data) || (data.key is string && data.key.size() <= 100)) &&
+             (!('gender' in data) || data.gender in ['L', 'P']) &&
+             (!('roleType' in data) || data.roleType in ['pengurus', 'santri']) &&
+             (!('pondokRole' in data) || (data.pondokRole is string && data.pondokRole.size() >= 1 && data.pondokRole.size() <= 60)) &&
+             (!('dischargedDate' in data) || data.dischargedDate == null ||
+               (data.dischargedDate is string && data.dischargedDate.size() == 10)) &&
+             (!('latestCheckin' in data) || data.latestCheckin == null ||
+               (data.latestCheckin is map && data.latestCheckin.size() <= 25)) &&
+             (!('lastShiftChecked' in data) || data.lastShiftChecked == null ||
+               (data.lastShiftChecked is map && data.lastShiftChecked.size() <= 10)) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64));
+    }
+
+    function isValidCheckin(data, checkinId) {
+      return data.keys().hasOnly([
+               'id', 'date', 'shift', 'time', 'petugas', 'hariKe',
+               'keluhan', 'penanganan', 'keterangan', 'hasilBerobat',
+               'perkembangan', 'catatan', 'locationNote',
+               'suhu', 'sistolik', 'diastolik', 'nadi', 'rr', 'spo2', 'asamUrat',
+               'ttvVerified', 'createdBy', 'updatedAt'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'shift', 'time', 'petugas',
+               'keluhan', 'penanganan', 'ttvVerified'
+             ]) &&
+             checkinId.size() >= 1 && checkinId.size() <= 100 &&
+             data.id == checkinId &&
+             data.date is string && data.date.size() == 10 &&
+             data.shift in ['Pagi', 'Malam'] &&
+             data.time is string && data.time.size() >= 1 && data.time.size() <= 20 &&
+             data.petugas is string && data.petugas.size() >= 1 && data.petugas.size() <= 100 &&
+             data.keluhan is string && data.keluhan.size() >= 1 && data.keluhan.size() <= 500 &&
+             data.penanganan is string && data.penanganan.size() <= 500 &&
+             data.ttvVerified is bool &&
+             (!('keterangan' in data) || (data.keterangan is string && data.keterangan.size() <= 300)) &&
+             (!('hasilBerobat' in data) || (data.hasilBerobat is string && data.hasilBerobat.size() <= 500)) &&
+             (!('perkembangan' in data) || (data.perkembangan is string && data.perkembangan.size() <= 500)) &&
+             (!('catatan' in data) || (data.catatan is string && data.catatan.size() <= 500)) &&
+             (!('locationNote' in data) || (data.locationNote is string && data.locationNote.size() <= 120)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120)) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             (!('hariKe' in data) || data.hariKe == null || (data.hariKe is int && data.hariKe >= 1 && data.hariKe <= 3650)) &&
+             (!('suhu' in data) || data.suhu == null || (data.suhu is number && data.suhu >= 30 && data.suhu <= 45)) &&
+             (!('sistolik' in data) || data.sistolik == null || (data.sistolik is int && data.sistolik >= 40 && data.sistolik <= 300)) &&
+             (!('diastolik' in data) || data.diastolik == null || (data.diastolik is int && data.diastolik >= 20 && data.diastolik <= 200)) &&
+             (!('nadi' in data) || data.nadi == null || (data.nadi is int && data.nadi >= 20 && data.nadi <= 250)) &&
+             (!('rr' in data) || data.rr == null || (data.rr is int && data.rr >= 5 && data.rr <= 80)) &&
+             (!('spo2' in data) || data.spo2 == null || (data.spo2 is int && data.spo2 >= 50 && data.spo2 <= 100)) &&
+             (!('asamUrat' in data) || data.asamUrat == null || (data.asamUrat is number && data.asamUrat >= 0 && data.asamUrat <= 30));
+    }
+
+    function isValidDailyReport(data, isoDate) {
+      return isoDate.size() == 10 &&
+             data.keys().hasOnly([
+               'date', 'day', 'totalSakit', 'shifts', 'entries', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll(['date', 'day']) &&
+             data.date == isoDate &&
+             data.day is int && data.day >= 1 && data.day <= 31 &&
+             (!('totalSakit' in data) || (data.totalSakit is int && data.totalSakit >= 0 && data.totalSakit <= 5000)) &&
+             (!('shifts' in data) || (data.shifts is list && data.shifts.size() <= 2)) &&
+             (!('entries' in data) || (data.entries is map && data.entries.size() <= 500)) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120));
+    }
+
+    function isValidAppConfig(data, docId) {
+      return docId.size() >= 1 && docId.size() <= 64 &&
+             data.size() >= 1 && data.size() <= 24 &&
+             data.keys().hasOnly([
+               'institution', 'institutionName', 'unit', 'period',
+               'snapshotDate', 'snapshotShift', 'totalReportsImported',
+               'generatedAt', 'novemberSeeded', 'seededAt', 'seededBy',
+               'staffNames', 'staffList', 'schemaVersion', 'seedVersion',
+               'version', 'totalPatients', 'totalCheckins',
+               'nextPatientSeq', 'patientCounter', 'updatedAt', 'updatedBy'
+             ]) &&
+             (!('institution' in data) || (data.institution is string && data.institution.size() <= 150)) &&
+             (!('unit' in data) || (data.unit is string && data.unit.size() <= 150)) &&
+             (!('novemberSeeded' in data) || data.novemberSeeded is bool) &&
+             (!('seededAt' in data) || data.seededAt is timestamp || (data.seededAt is string && data.seededAt.size() <= 64)) &&
+             (!('seededBy' in data) || (data.seededBy is string && data.seededBy.size() <= 120)) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120));
+    }
+
+    function isValidMonthlyRaker(data, monthId) {
+      return monthId is string &&
+             monthId.size() == 7 &&
+             monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.keys().hasOnly([
+               'monthId', 'kpiTeam', 'jikaMetrics', 'notes', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll(['monthId', 'updatedAt', 'updatedBy']) &&
+             data.monthId == monthId &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120 &&
+             (!('kpiTeam' in data) || (data.kpiTeam is list && data.kpiTeam.size() <= 30)) &&
+             (!('jikaMetrics' in data) || (data.jikaMetrics is list && data.jikaMetrics.size() <= 20)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000));
+    }
+
+    function isValidFinanceCatalog(data, itemId) {
+      return itemId.size() >= 1 && itemId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'name', 'category', 'modalBucket', 'telegramPos',
+               'modal', 'sellPrice', 'unitLabel', 'active', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'name', 'category', 'modalBucket', 'telegramPos',
+               'modal', 'sellPrice', 'active', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == itemId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category in ['Jasa', 'Produk'] &&
+             data.modalBucket in ['jasa', 'produk'] &&
+             data.telegramPos is int && data.telegramPos >= 1 && data.telegramPos <= 8 &&
+             data.modal is number && data.modal >= 0 && data.modal <= 100000000 &&
+             data.sellPrice is number && data.sellPrice >= 0 && data.sellPrice <= 100000000 &&
+             (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() <= 40)) &&
+             data.active is bool &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidFinanceSale(data, saleId) {
+      return saleId.size() >= 1 && saleId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'date', 'monthId', 'category', 'modalBucket', 'telegramPos',
+               'itemName', 'qty', 'omzet', 'modalUnit', 'totalModal', 'profitKotor',
+               'note', 'source', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'category', 'modalBucket', 'telegramPos',
+               'itemName', 'qty', 'omzet', 'modalUnit', 'totalModal', 'profitKotor',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == saleId &&
+             data.date is string && data.date.size() == 10 &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.category in ['Jasa', 'Produk'] &&
+             data.modalBucket in ['jasa', 'produk'] &&
+             data.telegramPos is int && data.telegramPos >= 1 && data.telegramPos <= 8 &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 140 &&
+             data.qty is number && data.qty > 0 && data.qty <= 100000 &&
+             data.omzet is number && data.omzet >= 0 && data.omzet <= 1000000000 &&
+             data.modalUnit is number && data.modalUnit >= 0 && data.modalUnit <= 100000000 &&
+             data.totalModal is number && data.totalModal >= 0 && data.totalModal <= 1000000000 &&
+             data.profitKotor is number && data.profitKotor >= -1000000000 && data.profitKotor <= 1000000000 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+             (!('source' in data) || data.source in ['manual', 'telegram', 'import']) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidFinanceExpense(data, expenseId) {
+      return expenseId.size() >= 1 && expenseId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'date', 'monthId', 'type', 'description', 'hasNota',
+               'amount', 'note', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'type', 'description', 'hasNota',
+               'amount', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == expenseId &&
+             data.date is string && data.date.size() == 10 &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.type in ['jasa_bhp', 'operasional'] &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.hasNota is bool &&
+             data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidKpiMember(data, memberId) {
+      return data.keys().hasOnly([
+               'id', 'name', 'bidang', 'email', 'customTargets', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll(['id', 'name', 'email', 'updatedAt', 'updatedBy']) &&
+             memberId.size() >= 1 && memberId.size() <= 40 &&
+             data.id == memberId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             (!('bidang' in data) || (data.bidang is string && data.bidang.size() <= 100)) &&
+             data.email is string && data.email.size() <= 120 && data.email == data.email.lower() &&
+             (!('customTargets' in data) || (data.customTargets is map && data.customTargets.size() <= 120)) &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidKpiLog(data, logId) {
+      return data.keys().hasOnly([
+               'id', 'monthId', 'memberId', 'entries', 'notes', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll(['id', 'monthId', 'memberId', 'entries', 'updatedAt', 'updatedBy']) &&
+             logId.size() >= 9 && logId.size() <= 60 &&
+             data.id == logId &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 40 &&
+             data.id == data.monthId + '_' + data.memberId &&
+             data.entries is map && data.entries.size() <= 31 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidKpiEvidence(data, evidenceId) {
+      return data.keys().hasOnly([
+               'id', 'monthId', 'memberId', 'taskId', 'date', 'title',
+               'participants', 'photoDataUrl', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'monthId', 'memberId', 'taskId', 'date', 'title',
+               'participants', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             evidenceId.size() >= 1 && evidenceId.size() <= 80 &&
+             data.id == evidenceId &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 40 &&
+             data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 60 &&
+             data.date is string && data.date.size() == 10 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.participants is list && data.participants.size() >= 1 && data.participants.size() <= 30 &&
+             (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Staff & Pengurus Whitelist (contains email PII — strict self-read / admin-only list)
+    match /allowedUsers/{emailDocId} {
+      allow get: if (isAuthenticated() && userEmail() == emailDocId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       (emailDocId != 'blacklistvii@gmail.com' || isBootstrapAdmin()) &&
+                       isValidAllowedUser(request.resource.data, emailDocId);
+
+      allow update: if isAdmin() &&
+                       (emailDocId != 'blacklistvii@gmail.com' || isBootstrapAdmin()) &&
+                       isValidAllowedUser(request.resource.data, emailDocId) &&
+                       areImmutableFieldsUnchanged(['email']);
+
+      allow delete: if isAdmin() &&
+                       (emailDocId != 'blacklistvii@gmail.com' || isBootstrapAdmin());
+    }
+
+    // 2. Clinical Patient Records (private medical PII)
+    match /patients/{patientId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidPatient(request.resource.data, patientId);
+
+      allow update: if isClinicalWriter() &&
+                       isValidPatient(request.resource.data, patientId) &&
+                       areImmutableFieldsUnchanged(['id', 'firstSeen']);
+
+      allow delete: if isAdmin();
+
+      // 3. Longitudinal CPPT Check-ins Subcollection
+      match /checkins/{checkinId} {
+        allow read: if isAuthorizedReader();
+
+        allow create: if isClinicalWriter() &&
+                         patientId.size() >= 1 && patientId.size() <= 64 &&
+                         isValidCheckin(request.resource.data, checkinId);
+
+        allow update: if isClinicalWriter() &&
+                         patientId.size() >= 1 && patientId.size() <= 64 &&
+                         isValidCheckin(request.resource.data, checkinId) &&
+                         areImmutableFieldsUnchanged(['id', 'date', 'shift']) &&
+                         (!('createdBy' in resource.data) ||
+                          !('createdBy' in request.resource.data) ||
+                          request.resource.data.createdBy == resource.data.createdBy ||
+                          request.resource.data.createdBy == userEmail());
+
+        allow delete: if isAdmin();
+      }
+    }
+
+    // 4. Daily Reports (supports concurrent multi-phone merge:true updates on entries map)
+    match /dailyReports/{isoDate} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidDailyReport(request.resource.data, isoDate);
+
+      allow update: if isClinicalWriter() &&
+                       isValidDailyReport(request.resource.data, isoDate) &&
+                       areImmutableFieldsUnchanged(['date', 'day']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 5. Application Configuration & Seed Metadata
+    match /appConfig/{docId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isAdmin() &&
+                       isValidAppConfig(request.resource.data, docId);
+
+      allow update: if isAdmin() &&
+                       isValidAppConfig(request.resource.data, docId);
+
+      allow delete: if isAdmin();
+    }
+
+    // 6. Monthly Raker Dashboard (KPIs, Zona Amal Sholeh, Slide "Jika..." metrics)
+    match /monthlyRaker/{monthId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isAdmin() &&
+                       isValidMonthlyRaker(request.resource.data, monthId);
+
+      allow update: if isAdmin() &&
+                       isValidMonthlyRaker(request.resource.data, monthId) &&
+                       areImmutableFieldsUnchanged(['monthId']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 7. Finance GSM — Master Legenda Price Catalog (admin-managed, readable by all authorized staff)
+    match /financeCatalog/{itemId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isAdmin() &&
+                       isValidFinanceCatalog(request.resource.data, itemId);
+
+      allow update: if isAdmin() &&
+                       isValidFinanceCatalog(request.resource.data, itemId) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 8. Finance GSM — Daily Sales & Service Revenue Rows (petugas can create; admin manages updates/deletes)
+    match /financeSales/{saleId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidFinanceSale(request.resource.data, saleId);
+
+      allow update: if isAdmin() &&
+                       isValidFinanceSale(request.resource.data, saleId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 9. Finance GSM — Expenses (Modal Jasa & BHP + Operasional; strictly admin & struktur viewer read, admin write)
+    match /financeExpenses/{expenseId} {
+      allow read: if isFinanceViewer();
+
+      allow create: if isAdmin() &&
+                       isValidFinanceExpense(request.resource.data, expenseId);
+
+      allow update: if isAdmin() &&
+                       isValidFinanceExpense(request.resource.data, expenseId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 10. Daily KPI Checklist — Member Directory & Email Mapping (admin-managed, readable by authorized staff)
+    match /kpiMembers/{memberId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isAdmin() &&
+                       isValidKpiMember(request.resource.data, memberId);
+
+      allow update: if isAdmin() &&
+                       isValidKpiMember(request.resource.data, memberId) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 11. Daily KPI Checklist — Monthly Self-Service Logs per Member (self-service for linked owner, full control for admin)
+    match /kpiLogs/{logId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if (isAdmin() || ('memberId' in request.resource.data && isKpiMemberOwner(request.resource.data.memberId))) &&
+                       isValidKpiLog(request.resource.data, logId);
+
+      allow update: if (isAdmin() || ('memberId' in resource.data && isKpiMemberOwner(resource.data.memberId))) &&
+                       isValidKpiLog(request.resource.data, logId) &&
+                       areImmutableFieldsUnchanged(['id', 'monthId', 'memberId']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 12. Daily KPI Checklist — Photo Evidence (compressed photo proof readable by all authorized staff)
+    match /kpiEvidence/{evidenceId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if (isAdmin() || ('memberId' in request.resource.data && isKpiMemberOwner(request.resource.data.memberId))) &&
+                       isValidKpiEvidence(request.resource.data, evidenceId);
+
+      allow update: if (isAdmin() || ('memberId' in resource.data && isKpiMemberOwner(resource.data.memberId))) &&
+                       isValidKpiEvidence(request.resource.data, evidenceId) &&
+                       areImmutableFieldsUnchanged(['id', 'monthId', 'memberId', 'taskId', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Default Deny — block all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
