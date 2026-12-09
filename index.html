@@ -379,8 +379,8 @@
           <div class="card-block">
             <div class="card-block-head">
               <div>
-                <h3>⚡ Upload / Paste Data Pengecekan Pasien</h3>
-                <p class="muted-sm">Paste teks ringkas petugas (<code>Data Pengecekan Pasien</code> / blok <code>Nama : ...</code>) — sistem otomatis melengkapi Divisi, Struktur Pondok, Keluhan Awal &amp; Penanganan dari Cloud</p>
+                <h3>Langkah 1 — Paste / Upload Data Pengecekan Pasien</h3>
+                <p class="muted-sm">Tempel teks hasil cek petugas di bawah ini (atau pilih <code>.txt</code>). Laporan resmi hanya memuat nama yang ada di teks ini (tidak mencampur nama lain secara otomatis).</p>
               </div>
               <label class="btn-sm btn-sm-primary" style="cursor:pointer;">
                 📂 Upload .txt
@@ -389,13 +389,10 @@
             </div>
             <textarea id="waQuickRawInput" class="wa-quick-textarea" rows="7" placeholder="Paste di sini contoh:&#10;Data Pengecekan Pasien&#10;Rabu, 09 Desember 2026&#10;&#10;Nama : kak Luthfia&#10;Keluhan Pagi: tangan masih ngilu&#10;Tensi Pagi: 104/63 (71)&#10;Suhu Pagi: 36, 2&#10;Perkembangan Pagi: kaki ngilu nya sudah berkurang" oninput="app.processWaQuickCheck()"></textarea>
 
-            <label class="toggle-row" style="margin-top:8px;">
-              <input type="checkbox" id="optWaIncludeOtherActive" checked onchange="app.processWaQuickCheck()" />
-              <span>Sertakan juga pasien aktif lain di Cloud yang sedang istirahat di rumah / kontrol RS</span>
-            </label>
+            <div id="waExtraActiveWrap" class="hidden" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;"></div>
 
             <div class="wa-quick-btn-row">
-              <button type="button" class="btn-primary" onclick="app.processWaQuickCheck(true)">✨ Susun Laporan &amp; Crosscheck Dokter</button>
+              <button type="button" class="btn-primary" onclick="app.processWaQuickCheck(true)">✨ Langkah 2: Susun Laporan &amp; Crosscheck Dokter</button>
               <button type="button" class="btn-secondary hidden" id="btnSaveWaQuickCloud" onclick="app.saveWaQuickToCloud()">☁️ Simpan Cek Shift ke Cloud (CPPT)</button>
               <button type="button" class="btn-secondary" onclick="app.clearWaQuickCheck()">🗑️ Bersihkan</button>
             </div>
@@ -405,7 +402,7 @@
           <div id="waDoctorCrosscheck" class="wa-crosscheck-card hidden"></div>
 
           <div class="wa-actions">
-            <button type="button" class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Salin Laporan Siap WA</button>
+            <button type="button" class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Langkah 3: Salin Laporan Siap WA</button>
             <button type="button" class="btn-whatsapp btn-full" onclick="app.openWhatsApp()">📤 Kirim ke WhatsApp</button>
           </div>
 
@@ -1530,6 +1527,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=28"></script>
+  <script type="module" src="app.js?v=29"></script>
 </body>
 </html>

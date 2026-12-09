@@ -1024,7 +1024,8 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
 export function composeOfficialPengasuhReport({
   quickReport,
   mergedPatients = [],
-  includeOtherActive = true,
+  includeOtherActive = false,
+  selectedExtraIds = null,
   inferPondokRoleFn = null
 }) {
   const isoDate = quickReport?.isoDate || new Date().toISOString().slice(0, 10);
@@ -1097,7 +1098,7 @@ export function composeOfficialPengasuhReport({
 
     // Determine whether this is a continuing episode or brand-new acute onset
     const daysSinceLast = (dbP?.lastSeen && dbP.lastSeen.length === 10) ? daysBetweenIso(dbP.lastSeen, isoDate) : 999;
-    const isOngoing = Boolean(dbP && !e.isNewOnset && daysSinceLast >= 0 && daysSinceLast <= 10);
+    const isOngoing = Boolean(dbP && !e.isNewOnset && ((dbP.status === "aktif" && daysSinceLast >= 0 && daysSinceLast <= 30) || (daysSinceLast >= 0 && daysSinceLast <= 14)));
     const hariKe = isOngoing
       ? Math.max(1, (dbP.currentHariKe || 1) + Math.max(0, daysSinceLast))
       : 1;
@@ -1164,13 +1165,17 @@ export function composeOfficialPengasuhReport({
     });
   }
 
-  // Optionally append other active live Cloud patients not in the quick check paste (e.g., resting at home / hospital follow-up)
+  // Optionally append ONLY explicitly selected (or resting/RS) active Cloud patients not in quick check paste
   let otherActiveCount = 0;
-  if (includeOtherActive) {
+  const extraAllowedSet = Array.isArray(selectedExtraIds) ? new Set(selectedExtraIds) : null;
+  if (includeOtherActive || (extraAllowedSet && extraAllowedSet.size > 0)) {
     const liveActive = mergedPatients.filter(p => !p._fromArchive2026 && p.status === "aktif");
     for (const p of liveActive) {
       const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
       if (!k || includedKeys.has(k)) continue;
+      if (extraAllowedSet) {
+        if (!extraAllowedSet.has(p.id)) continue;
+      }
       includedKeys.add(k);
       otherActiveCount += 1;
 

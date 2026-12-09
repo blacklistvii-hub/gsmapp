@@ -45,7 +45,7 @@ import {
   canonicalKey,
   parseQuickCheckText,
   composeOfficialPengasuhReport
-} from "./wa-import.js?v=28";
+} from "./wa-import.js?v=29";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -139,6 +139,7 @@ const state = {
   rakerFreqFilter: "semua",
   waMode: "pengasuh", // 'pengasuh' | 'rs'
   waLastQuickParsed: null,
+  waSelectedExtraIds: [],
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -3038,13 +3039,53 @@ function clearWaQuickCheck() {
   const rawEl = document.getElementById("waQuickRawInput");
   if (rawEl) rawEl.value = "";
   state.waLastQuickParsed = null;
+  state.waSelectedExtraIds = [];
   processWaQuickCheck(true);
   showToast("🗑️ Input cek cepat dibersihkan");
 }
 
+function toggleWaExtraPatient(patientId) {
+  const idx = state.waSelectedExtraIds.indexOf(patientId);
+  if (idx >= 0) state.waSelectedExtraIds.splice(idx, 1);
+  else state.waSelectedExtraIds.push(patientId);
+  processWaQuickCheck(true);
+}
+
+function renderWaExtraPicker(quick, mergedPts) {
+  const wrap = document.getElementById("waExtraActiveWrap");
+  if (!wrap) return;
+  if (!quick || !quick.entries || quick.entries.length === 0) {
+    wrap.classList.add("hidden");
+    wrap.innerHTML = "";
+    return;
+  }
+  const checkedKeys = new Set(quick.entries.map(e => e.key));
+  const candidates = mergedPts
+    .filter(p => !p._fromArchive2026 && p.status === "aktif")
+    .filter(p => !checkedKeys.has(canonicalKey(p.name, p.group, p.divisi) || p.key))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  if (!candidates.length) {
+    wrap.classList.add("hidden");
+    wrap.innerHTML = "";
+    return;
+  }
+  wrap.classList.remove("hidden");
+  wrap.innerHTML = `
+    <div style="font-size:12px;font-weight:700;color:#065F46;margin-bottom:6px;">
+      ➕ Tambah Pasien Aktif Lain (Opsional — hanya yang dicentang yang ikut masuk laporan, misal istirahat di rumah / kontrol RS):
+    </div>
+    <div class="wa-cc-chips">
+      ${candidates.map(p => {
+        const sel = state.waSelectedExtraIds.includes(p.id);
+        return `<button type="button" class="chip ${sel ? "active" : ""}" onclick="app.toggleWaExtraPatient('${esc(p.id)}')">${sel ? "☑️" : "⬜"} ${esc(p.name)}</button>`;
+      }).join("")}
+    </div>
+  `;
+}
+
 function processWaQuickCheck(forceOverwriteText = false) {
   const rawTxt = document.getElementById("waQuickRawInput")?.value || "";
-  const includeOther = document.getElementById("optWaIncludeOtherActive")?.checked ?? true;
   const { patients: mergedPts } = getRakerMergedDataset();
 
   const quick = rawTxt.trim()
@@ -3057,10 +3098,13 @@ function processWaQuickCheck(forceOverwriteText = false) {
     saveBtn.classList.toggle("hidden", !(canWriteClinical() && quick && quick.entries.length > 0));
   }
 
+  renderWaExtraPicker(quick, mergedPts);
+
   const composed = composeOfficialPengasuhReport({
     quickReport: quick || { isoDate: state.todayIso, shift: state.currentShift, entries: [], mergedDuplicates: [] },
     mergedPatients: mergedPts,
-    includeOtherActive: quick ? includeOther : true,
+    includeOtherActive: !quick,
+    selectedExtraIds: quick ? state.waSelectedExtraIds : null,
     inferPondokRoleFn: inferPondokRole
   });
 
@@ -3802,7 +3846,7 @@ window.app = {
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
-  setWaMode, handleWaQuickFile, clearWaQuickCheck, processWaQuickCheck, saveWaQuickToCloud,
+  setWaMode, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
   seedNovemberToCloud, renderDashboard, renderWaReport,
   // Finance GSM API
   selectFinanceMonth: (m) => financeCtrl.selectMonth(m),
