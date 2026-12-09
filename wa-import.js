@@ -254,10 +254,10 @@ function parseReportBody(body) {
     { re: /^DEWAN\s+GURU/i, val: "Dewan Guru" }
   ];
 
-  const fieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+awal|\s+hari\s+ini)?|penanganan(?:\s+yg\s+telah\s+diberikan)?|keterangan|keterancgan|suhu|tensi|perkembangan|perkembangn|catatan|note|hasil berobat|hasil lab|asam urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
+  const fieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+awal(?:\s*[-–]\s*kemar[ei]n)?|\s+hari\s+ini|\s+pagi|\s+malam|\s+siang|\s+sore)?|penanganan(?:\s+awal|\s+pagi|\s+malam|\s+siang|\s+sore|\s+yg\s+telah\s+diberikan)?|keterangan|keterancgan|suhu(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|tensi(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|perkembangan(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|perkembangn|catatan(?:\s+terapi)?|note|pantangan|hasil\s+berobat|hasil\s+lab|asam\s+urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
+    const rawLine = lines[i].replace(/[\u2060\u200b\u200e\u200f]/g, "").trim();
     if (!rawLine) continue;
     if (/CATATAN PENTING DARI TIM GSM|Nama tersebut diharapkan|diharapkan untuk melakukan istirahat/i.test(rawLine)) break;
 
@@ -331,15 +331,19 @@ function parseReportBody(body) {
 
     const fm = rawLine.match(fieldRe);
     if (fm) {
-      let fk = fm[1].toLowerCase().trim();
+      let fk = fm[1].toLowerCase().replace(/\s+/g, " ").trim();
       const fv = fm[2].replace(/^\*+|\*+$/g, "").trim();
+      const isPantangan = fk === "pantangan";
       if (fk.startsWith("keluhan")) fk = "keluhan";
-      if (fk.startsWith("penanganan")) fk = "penanganan";
-      if (fk === "keterancgan") fk = "keterangan";
-      if (fk === "perkembangn") fk = "perkembangan";
-      if (fk === "note") fk = "catatan";
-      if (fk === "obat" || fk === "tindakan") fk = "penanganan";
-      if (fk === "hasil lab" || fk === "diagnosa" || fk === "diagnosis") fk = "hasil berobat";
+      else if (fk.startsWith("penanganan")) fk = "penanganan";
+      else if (fk === "keterancgan") fk = "keterangan";
+      else if (fk.startsWith("suhu")) fk = "suhu";
+      else if (fk.startsWith("tensi")) fk = "tensi";
+      else if (fk.startsWith("perkembangan") || fk === "perkembangn") fk = "perkembangan";
+      else if (fk.startsWith("catatan") || fk === "note") fk = "catatan";
+      else if (fk === "obat" || fk === "tindakan") fk = "penanganan";
+      else if (fk === "hasil lab" || fk === "diagnosa" || fk === "diagnosis") fk = "hasil berobat";
+      else if (isPantangan) fk = "catatan";
       const mapField = {
         keluhan: "keluhan", penanganan: "penanganan", keterangan: "keterangan",
         suhu: "suhuRaw", tensi: "tensiRaw", "asam urat": "asamUratRaw",
@@ -347,7 +351,10 @@ function parseReportBody(body) {
       };
       const target = mapField[fk];
       if (target) {
-        current[target] = current[target] ? `${current[target]}; ${fv}` : fv;
+        if (fv && fv !== "-") {
+          const valClean = isPantangan ? `Pantangan: ${fv}` : fv;
+          current[target] = current[target] ? `${current[target]}; ${valClean}` : valClean;
+        }
         current.lastField = target;
       }
     } else if (current.lastField && rawLine.length < 180) {
@@ -687,14 +694,21 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
       episodeStartIso = addDaysIso(ex.lastSeen, -(ex.currentHariKe - 1));
     }
 
-    rec.checkins.forEach((c, idx) => {
+    rec.checkins.forEach((c) => {
       const gap = prevDate ? daysBetweenIso(prevDate, c.date) : 999;
+      const explicitHari = (c.hariKe && c.hariKe > 1 && c.hariKe <= 3650) ? c.hariKe : null;
       if (!episodeStartIso || gap >= 3) {
-        // Start of a new episode!
-        const initOffset = (!ex && idx === 0 && c.hariKe && c.hariKe > 1 && c.hariKe <= 3650) ? (c.hariKe - 1) : 0;
+        // Start of a new episode (or gap >= 3 days since last Cloud record):
+        // ALWAYS honor explicit "Keterangan: X hari" from WA report (even for returning patients!)
+        const initOffset = explicitHari ? (explicitHari - 1) : 0;
         episodeStartIso = addDaysIso(c.date, -initOffset);
       }
-      const autoHari = Math.max(1, Math.min(3650, daysBetweenIso(episodeStartIso, c.date) + 1));
+      let autoHari = Math.max(1, Math.min(3650, daysBetweenIso(episodeStartIso, c.date) + 1));
+      // If WA explicitly states a larger ongoing day count (e.g. "12 hari" or "22 hari") while Cloud was stuck at 1, re-anchor!
+      if (explicitHari && explicitHari > autoHari) {
+        episodeStartIso = addDaysIso(c.date, -(explicitHari - 1));
+        autoHari = explicitHari;
+      }
       c.hariKe = autoHari;
       c.keterangan = `${autoHari} hari`;
       prevDate = c.date;
@@ -1108,12 +1122,17 @@ export function composeOfficialPengasuhReport({
       : 1;
 
     const stripLeakedSubfields = s => String(s || "")
-      .replace(/\s+(?:keluhan|perkembangan|tensi|suhu)\s+(?:pagi|malam)\s*:[\s\S]*$/i, "")
+      .replace(/\s+(?:keluhan|perkembangan|tensi|suhu|penanganan)\s+(?:awal|pagi|malam|siang|sore)\s*:[\s\S]*$/i, "")
       .trim();
+    const extractLeakedPenanganan = s => {
+      const m = String(s || "").match(/\bpenanganan(?:\s+awal|\s+pagi|\s+malam)?\s*:\s*([\s\S]+?)(?=\s+(?:keluhan|perkembangan|tensi|suhu|keterangan|catatan|hasil\s+berobat)\b\s*[:;]|$)/i);
+      return m ? m[1].trim() : "";
+    };
     const keluhanAwal = isOngoing ? stripLeakedSubfields(prevLc.keluhan || "") : "";
-    const penangananAwal = e.penanganan || (isOngoing ? stripLeakedSubfields(prevLc.penanganan || "") : "");
-    const hasilBerobat = e.hasilBerobat || (isOngoing ? (prevLc.hasilBerobat || "") : "");
-    const catatan = e.catatan || (isOngoing ? (prevLc.catatan || "") : "");
+    const leakedPen = isOngoing ? extractLeakedPenanganan(prevLc.keluhan || "") : "";
+    const penangananAwal = e.penanganan || (isOngoing ? (stripLeakedSubfields(prevLc.penanganan || "") || leakedPen) : "");
+    const hasilBerobat = e.hasilBerobat || (isOngoing ? stripLeakedSubfields(prevLc.hasilBerobat || "") : "");
+    const catatan = e.catatan || (isOngoing ? stripLeakedSubfields(prevLc.catatan || "") : "");
     const locationPin = e.locationNote || (isOngoing ? (prevLc.locationNote || "") : "");
 
     const v = e.vitals || parseVitals(e.suhuRaw, e.tensiRaw, e.asamUratRaw);
@@ -1187,22 +1206,29 @@ export function composeOfficialPengasuhReport({
       const lc = p.latestCheckin || {};
       const daysSince = (p.lastSeen && p.lastSeen.length === 10) ? Math.max(0, daysBetweenIso(p.lastSeen, isoDate)) : 0;
       const hariKe = Math.max(1, (p.currentHariKe || 1) + daysSince);
+      const cleanSub = s => String(s || "")
+        .replace(/\s+(?:keluhan|perkembangan|tensi|suhu|penanganan)\s+(?:awal|pagi|malam|siang|sore)\s*:[\s\S]*$/i, "")
+        .trim();
+      const leakedPenEx = (() => {
+        const m = String(lc.keluhan || "").match(/\bpenanganan(?:\s+awal|\s+pagi|\s+malam)?\s*:\s*([\s\S]+?)(?=\s+(?:keluhan|perkembangan|tensi|suhu|keterangan|catatan|hasil\s+berobat)\b\s*[:;]|$)/i);
+        return m ? m[1].trim() : "";
+      })();
       buckets[section].push({
         displayName: p.name,
         divisi: p.divisi || "Umum",
         locationPin: lc.locationNote || "",
         isOngoing: true,
         hariKe,
-        keluhanAwal: lc.keluhan || "",
+        keluhanAwal: cleanSub(lc.keluhan || ""),
         keluhanShift: "",
-        penanganan: lc.penanganan || "",
+        penanganan: cleanSub(lc.penanganan || "") || leakedPenEx,
         tensiStr: "",
         suhuStr: "",
         suhuNote: "",
-        perkembangan: lc.perkembangan || "",
-        hasilBerobat: lc.hasilBerobat || "",
-        catatan: lc.catatan || "",
-        pantangan: "",
+        perkembangan: cleanSub(lc.perkembangan || ""),
+        hasilBerobat: cleanSub(lc.hasilBerobat || ""),
+        catatan: cleanSub(lc.catatan || ""),
+        pantangan: p.pantangan || "",
         fromQuickCheck: false
       });
     }
@@ -1355,7 +1381,7 @@ export function composeDoctorSbarReport({
   }
 
   const stripLeaked = s => String(s || "")
-    .replace(/\s+(?:keluhan|perkembangan|tensi|suhu)\s+(?:pagi|malam)\s*:[\s\S]*$/i, "")
+    .replace(/\s+(?:keluhan|perkembangan|tensi|suhu|penanganan)\s+(?:awal|pagi|malam|siang|sore)\s*:[\s\S]*$/i, "")
     .trim();
 
   const items = [];

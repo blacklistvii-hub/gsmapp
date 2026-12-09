@@ -46,7 +46,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=30";
+} from "./wa-import.js?v=31";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -1259,6 +1259,9 @@ function renderCppt() {
            <select onchange="app.updatePatientMeta('${esc(p.id)}','pondokRole',this.value)">
              ${PONDOK_ROLES.map(r => `<option value="${esc(r)}" ${cpptPondokRole === r ? "selected" : ""}>🏛️ ${esc(r)}</option>`).join("")}
            </select>
+         </label>
+         <label>Hari ke-:
+           <input type="number" min="1" max="3650" value="${getEffectiveHariKe(p)}" style="width:70px;padding:4px 8px;border:1px solid #CBD5E1;border-radius:8px;font-weight:700;" onchange="app.updatePatientMeta('${esc(p.id)}','currentHariKe',this.value)" />
          </label>
        </div>`
     : "";
@@ -2852,14 +2855,29 @@ function setRakerUnitGenderFilter(gFlt) {
 
 async function updatePatientMeta(patientId, field, value) {
   if (!canWriteClinical()) return;
-  if (field !== "gender" && field !== "roleType" && field !== "pondokRole") return;
+  if (field !== "gender" && field !== "roleType" && field !== "pondokRole" && field !== "currentHariKe") return;
   try {
     const nowIso = new Date().toISOString();
+    const existingLive = state.patients.find(x => x.id === patientId);
+    let normalizedVal = value;
     const patch = {
-      [field]: value,
       updatedAt: nowIso,
       updatedBy: state.profile.email
     };
+    if (field === "currentHariKe") {
+      const hNum = Math.max(1, Math.min(3650, parseInt(value, 10) || 1));
+      normalizedVal = hNum;
+      patch.currentHariKe = hNum;
+      if (existingLive?.latestCheckin && typeof existingLive.latestCheckin === "object") {
+        patch.latestCheckin = {
+          ...existingLive.latestCheckin,
+          hariKe: hNum,
+          keterangan: `${hNum} hari`
+        };
+      }
+    } else {
+      patch[field] = value;
+    }
     if (field === "pondokRole") {
       patch.group = String(value).slice(0, 60);
       const isPengurusRole = /wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(value);
@@ -2867,7 +2885,6 @@ async function updatePatientMeta(patientId, field, value) {
       if (value === "Maryam College" || value === "Maryam Kids") patch.gender = "P";
       else if (value === "Ashqaf" || value === "Ashqaf Junior") patch.gender = "L";
     }
-    const existingLive = state.patients.find(x => x.id === patientId);
     if (existingLive) {
       await setDoc(doc(db, "patients", patientId), patch, { merge: true });
     } else {
@@ -2909,10 +2926,12 @@ async function updatePatientMeta(patientId, field, value) {
       }
     }
     const msg = field === "gender"
-      ? `✅ Jenis kelamin diperbarui (${value === "L" ? "Laki-laki" : "Perempuan"}) — sinkron ke semua tab!`
+      ? `✅ Jenis kelamin diperbarui (${normalizedVal === "L" ? "Laki-laki" : "Perempuan"}) — sinkron ke semua tab!`
       : field === "roleType"
-        ? `✅ Status peran diperbarui (${value === "pengurus" ? "Pengurus" : "Santri"}) — sinkron ke semua tab!`
-        : `✅ Peran di pondok diperbarui (${value}) — otomatis sinkron ke semua tab!`;
+        ? `✅ Status peran diperbarui (${normalizedVal === "pengurus" ? "Pengurus" : "Santri"}) — sinkron ke semua tab!`
+        : field === "currentHariKe"
+          ? `✅ Durasi sakit diperbarui ke Hari ke-${normalizedVal} — otomatis sinkron ke Lapor WA & CPPT!`
+          : `✅ Peran di pondok diperbarui (${normalizedVal}) — otomatis sinkron ke semua tab!`;
     showToast(msg);
   } catch (err) {
     console.error(err);
@@ -3640,12 +3659,16 @@ async function saveWaQuickToCloud() {
       sender: state.profile?.name || "Tim GSM",
       entries: quick.entries.map(e => {
         const hit = dbByKey.get(e.key);
+        const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, quick.isoDate) : 999;
+        const isOngoing = Boolean(hit && !e.isNewOnset && ((hit.status === "aktif" && daysSince >= 0 && daysSince <= 30) || (daysSince >= 0 && daysSince <= 14)));
+        const nextHari = isOngoing ? Math.max(1, (hit.currentHariKe || 1) + Math.max(0, daysSince)) : 1;
         return {
           ...e,
           group: hit?.pondokRole || hit?.group || e.group || "Umum",
           divisi: hit?.divisi || e.divisi || "Umum",
           keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
-          penanganan: e.penanganan || hit?.latestCheckin?.penanganan || ""
+          penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
+          keterangan: e.keterangan || `${nextHari} hari`
         };
       })
     };
@@ -3654,8 +3677,7 @@ async function saveWaQuickToCloud() {
       [enrichedReport],
       state.patients,
       state.dailyReports,
-      state.profile.email,
-      { autoDischargeMissing: false }
+      { adminEmail: state.profile.email, autoDischargeMissing: false }
     );
 
     const batch = writeBatch(db);
