@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=28" />
+  <link rel="stylesheet" href="styles.css?v=30" />
 </head>
 <body>
 
@@ -392,7 +392,8 @@
             <div id="waExtraActiveWrap" class="hidden" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;"></div>
 
             <div class="wa-quick-btn-row">
-              <button type="button" class="btn-primary" onclick="app.processWaQuickCheck(true)">✨ Langkah 2: Susun Laporan &amp; Crosscheck Dokter</button>
+              <button type="button" class="btn-primary wa-out-btn" id="btnWaOutDoctor" onclick="app.setWaOutputType('dokter')">🩺 Output 1: Crosscheck Dokter (SBAR)</button>
+              <button type="button" class="btn-secondary wa-out-btn" id="btnWaOutPengasuh" onclick="app.setWaOutputType('pengasuh')">📋 Output 2: Resmi Grup Pengasuh</button>
               <button type="button" class="btn-secondary hidden" id="btnSaveWaQuickCloud" onclick="app.saveWaQuickToCloud()">☁️ Simpan Cek Shift ke Cloud (CPPT)</button>
               <button type="button" class="btn-secondary" onclick="app.clearWaQuickCheck()">🗑️ Bersihkan</button>
             </div>
@@ -408,7 +409,7 @@
 
           <div class="wa-preview-shell">
             <div class="wa-preview-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span>📝 Draft Laporan Resmi Grup Pengasuh (Bisa Langsung Diedit Dokter / Koordinator)</span>
+              <span id="waDraftHeaderTitle">📋 Draft Laporan Resmi Grup Pengasuh (Bisa Langsung Diedit Dokter / Koordinator)</span>
               <button type="button" class="btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.3);" onclick="app.processWaQuickCheck(true)">↺ Susun Ulang</button>
             </div>
             <textarea id="waEditableReport" class="wa-edit-textarea" rows="20" spellcheck="false"></textarea>
@@ -1522,11 +1523,102 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: PROFIL MEDIS PERMANEN (RME / EMR) ==================== -->
+  <div id="modalMedicalProfile" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalMedicalProfile')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>🧬 Edit Profil Medis Permanen (RME)</h3>
+          <div class="muted-sm" id="mpModalSub">Alergi, riwayat penyakit kronis, pantangan &amp; golongan darah</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalMedicalProfile')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitMedicalProfile(event)">
+        <input type="hidden" id="mpPatientId" />
+        <div class="form-group">
+          <label>🚨 Alergi Obat / Makanan</label>
+          <input type="text" id="mpAlergi" maxlength="300" placeholder="Contoh: Alergi Amoxicillin, seafood / Tidak ada" />
+        </div>
+        <div class="form-group">
+          <label>🧬 Riwayat Penyakit Kronis / Kambuhan</label>
+          <textarea id="mpKronis" rows="2" maxlength="400" placeholder="Contoh: Asam lambung (GERD), Chikungunya kambuhan, Hipertensi, Asma"></textarea>
+        </div>
+        <div class="form-group">
+          <label>🚫 Pantangan Makanan / Aktivitas</label>
+          <textarea id="mpPantangan" rows="2" maxlength="300" placeholder="Contoh: Hindari pedas/asam, kurangi garam, tidak begadang"></textarea>
+        </div>
+        <div class="form-group">
+          <label>🩸 Golongan Darah (Opsional)</label>
+          <select id="mpGolDarah">
+            <option value="">Belum diketahui</option>
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="AB">AB</option>
+            <option value="O">O</option>
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalMedicalProfile')">Batal</button>
+          <button type="submit" id="btnSaveMedicalProfile" class="btn-primary">☁️ Simpan Profil Medis</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: INSTRUKSI / VERIFIKASI DOKTER (ORDER TERAPI) ==================== -->
+  <div id="modalDoctorOrder" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalDoctorOrder')">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3>🩺 Verifikasi &amp; Instruksi Dokter (Order Terapi)</h3>
+          <div class="muted-sm" id="doModalSub">Resep obat, dosis, tindakan lanjutan, atau instruksi rujukan resmi dokter</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalDoctorOrder')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitDoctorOrder(event)">
+        <input type="hidden" id="doPatientId" />
+        <input type="hidden" id="doCheckinId" />
+        <div class="form-group">
+          <label>Nama Dokter / Pemeriksa *</label>
+          <input type="text" id="doDoctorName" required maxlength="100" placeholder="Contoh: dr. Fulan / Dokter Konsultan GSM" />
+        </div>
+        <div class="form-group">
+          <label>Instruksi Terapi / Resep / Rencana Lanjutan *</label>
+          <textarea id="doOrderText" rows="4" required maxlength="500" placeholder="Contoh: Paracetamol 3x500mg jika suhu >=38°C, Oralit tiap muntah, cek lab darah jika hari ke-3 masih demam"></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalDoctorOrder')">Batal</button>
+          <button type="submit" id="btnSaveDoctorOrder" class="btn-primary">✅ Simpan Instruksi Dokter</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: RESUME MEDIS RUJUKAN (CETAK PDF / SALIN WA) ==================== -->
+  <div id="modalResumeMedis" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalResumeMedis')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:680px;">
+      <div class="modal-header no-print">
+        <div>
+          <h3>📄 Resume Medis Rujukan Pasien</h3>
+          <div class="muted-sm">Ringkasan 1 halaman siap cetak PDF atau kirim WA untuk rujukan Puskesmas / RS / Terapis</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalResumeMedis')">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="resumeMedisContent" class="resume-sheet"></div>
+        <div class="modal-footer no-print" style="margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="app.copyResumeMedisWa()">📋 Salin WA Rujukan</button>
+          <button type="button" class="btn-primary" onclick="app.printResumeMedisPdf()">🖨️ Cetak PDF Resume Medis</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=29"></script>
+  <script type="module" src="app.js?v=30"></script>
 </body>
 </html>

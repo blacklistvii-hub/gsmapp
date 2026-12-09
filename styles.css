@@ -2539,6 +2539,163 @@ button, select, input, textarea {
   background: #fff;
 }
 
+/* ==================== HOSPITAL EMR (CPPT PROFIL MEDIS, ORDER DOKTER, RESUME) ==================== */
+.emr-profile-box {
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: #F8FAFC;
+  border: 1.5px solid #CBD5E1;
+}
+.emr-profile-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  color: #022C22;
+}
+.emr-profile-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .emr-profile-grid { grid-template-columns: repeat(2, 1fr); }
+}
+.emr-pf-item {
+  background: #fff;
+  border: 1px solid #E2E8F0;
+  border-radius: 9px;
+  padding: 7px 10px;
+}
+.emr-pf-item.is-alergi {
+  background: #FEF2F2;
+  border-color: #FCA5A5;
+}
+.emr-pf-lbl {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.emr-pf-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0F172A;
+  margin-top: 2px;
+}
+.emr-pf-item.is-alergi .emr-pf-val { color: #B91C1C; font-weight: 800; }
+
+.emr-ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.emr-ep-row {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 9px 11px;
+}
+.emr-ep-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.emr-ep-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #334155;
+}
+.soap-doc-order {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #F0F9FF;
+  border: 1px solid #BAE6FD;
+  color: #075985;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.btn-doc-inline {
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #BAE6FD;
+  background: #E0F2FE;
+  color: #0369A1;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.resume-sheet {
+  background: #fff;
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  padding: 16px;
+  color: #0F172A;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.resume-kop {
+  text-align: center;
+  border-bottom: 2px solid #059669;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+.resume-kop-sub { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; color: #059669; }
+.resume-kop-title { font-size: 16px; font-weight: 800; color: #022C22; margin: 2px 0; }
+.resume-kop-meta { font-size: 11px; color: #475569; }
+.resume-id-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.resume-id-table th, .resume-id-table td {
+  border: 1px solid #E2E8F0;
+  padding: 5px 8px;
+  text-align: left;
+}
+.resume-id-table th {
+  background: #F8FAFC;
+  font-weight: 700;
+  width: 18%;
+  color: #475569;
+}
+.resume-sec-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #065F46;
+  margin: 10px 0 5px;
+}
+.resume-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+@media print {
+  body.printing-resume > * { display: none !important; }
+  body.printing-resume #modalResumeMedis {
+    display: block !important;
+    position: static !important;
+    background: #fff !important;
+    padding: 0 !important;
+  }
+  body.printing-resume #modalResumeMedis .modal-sheet {
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  body.printing-resume .resume-sheet { border: none !important; padding: 0 !important; }
+}
+
 /* ==================== CASHFLOW GSM 3-KOLOM (SLIDE RAKER) ==================== */
 .fin-cashflow-card {
   background: linear-gradient(155deg, #F7FEE7 0%, #ECFDF5 55%, #F0FDF4 100%);

@@ -44,8 +44,9 @@ import {
   buildMergePlan,
   canonicalKey,
   parseQuickCheckText,
-  composeOfficialPengasuhReport
-} from "./wa-import.js?v=29";
+  composeOfficialPengasuhReport,
+  composeDoctorSbarReport
+} from "./wa-import.js?v=30";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -138,6 +139,7 @@ const state = {
   rakerUnitRoleFilter: "semua",
   rakerFreqFilter: "semua",
   waMode: "pengasuh", // 'pengasuh' | 'rs'
+  waOutputType: "pengasuh", // 'dokter' (SBAR) | 'pengasuh' (Resmi Grup Pengasuh)
   waLastQuickParsed: null,
   waSelectedExtraIds: [],
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
@@ -1040,35 +1042,97 @@ function findPatientAnywhere(patientId) {
   return arch ? { ...arch, _fromArchive2026: true } : null;
 }
 
-function getArchiveCheckinsForPatient(patientId) {
+function getArchiveCheckinsForPatient(patientOrId) {
   const arch = window.GSM_ARCHIVE_2026;
   if (!arch) return [];
+  const pObj = typeof patientOrId === "object" ? patientOrId : findPatientAnywhere(patientOrId);
+  const pid = typeof patientOrId === "string" ? patientOrId : patientOrId?.id;
+  const pKey = pObj ? (canonicalKey(pObj.name, pObj.group, pObj.divisi) || pObj.key) : null;
+
+  // Match archive patient IDs that share either exact ID or canonicalKey (merges Jan-Des 2026 history into live Cloud patients!)
+  const matchedIds = new Set();
+  if (pid) matchedIds.add(pid);
+  if (pKey && Array.isArray(arch.patients)) {
+    arch.patients.forEach(ap => {
+      const ak = canonicalKey(ap.name, ap.group, ap.divisi) || ap.key;
+      if (ak && ak === pKey) matchedIds.add(ap.id);
+    });
+  }
+
   const rows = [];
   (arch.dailyReports || []).forEach(d => {
-    const e = d.entries?.[patientId];
-    if (e) {
+    if (!d?.entries) return;
+    let hit = null;
+    for (const idCandidate of matchedIds) {
+      if (d.entries[idCandidate]) { hit = d.entries[idCandidate]; break; }
+    }
+    if (hit) {
       rows.push({
-        id: `${patientId}_${d.date}`,
+        id: `arch_${pid || "p"}_${d.date}`,
         date: d.date,
-        shift: (e.shifts && e.shifts[0]) || "Pagi",
+        shift: (hit.shifts && hit.shifts[0]) || "Pagi",
         time: "-",
         petugas: "Arsip WA 2026",
-        hariKe: e.hariKe || 1,
-        keluhan: e.keluhan || "-",
-        penanganan: e.penanganan || "-",
+        hariKe: hit.hariKe || 1,
+        keluhan: hit.keluhan || "-",
+        penanganan: hit.penanganan || "-",
         perkembangan: "",
         catatan: "",
         hasilBerobat: "",
-        suhu: e.suhu ?? null,
+        suhu: hit.suhu ?? null,
         sistolik: null,
         diastolik: null,
         nadi: null,
         rr: null,
-        spo2: null
+        spo2: null,
+        _fromArchive: true
       });
     }
   });
   return rows.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function buildEmrEpisodesSummary(allChecks) {
+  if (!allChecks || !allChecks.length) return { episodes: [], allMeds: [] };
+  const sorted = [...allChecks].sort((a, b) => a.date.localeCompare(b.date));
+  const eps = [];
+  let cur = null;
+  for (const c of sorted) {
+    const gap = cur ? daysBetween(cur.endDate, c.date) : 999;
+    if (!cur || gap >= 3) {
+      if (cur) eps.push(cur);
+      cur = {
+        startDate: c.date,
+        endDate: c.date,
+        daysCount: 1,
+        keluhanSet: new Set(),
+        txSet: new Set(),
+        hasilSet: new Set(),
+        doctorOrders: []
+      };
+    } else {
+      if (c.date !== cur.endDate) cur.daysCount += 1;
+      cur.endDate = c.date;
+    }
+    if (c.keluhan && c.keluhan !== "-" && !/tidak ada keluhan/i.test(c.keluhan)) cur.keluhanSet.add(c.keluhan.trim());
+    if (c.penanganan && c.penanganan !== "-" && !/discharge/i.test(c.penanganan)) cur.txSet.add(c.penanganan.trim());
+    if (c.hasilBerobat && c.hasilBerobat !== "-") cur.hasilSet.add(c.hasilBerobat.trim());
+    if (c.doctorOrder) cur.doctorOrders.push(`${c.doctorOrder}${c.doctorName ? ` (${c.doctorName})` : ""}`);
+  }
+  if (cur) eps.push(cur);
+
+  // Extract distinct short medication/therapy tags across the patient's entire history
+  const medSet = new Set();
+  eps.forEach(ep => {
+    ep.txSet.forEach(tx => {
+      tx.split(/[,;+&]+/).map(s => s.trim()).filter(s => s.length >= 3 && s.length <= 45).forEach(m => medSet.add(m));
+    });
+  });
+
+  return {
+    episodes: eps.reverse(), // newest episode first
+    allMeds: Array.from(medSet).slice(0, 14)
+  };
 }
 
 function renderCppt() {
@@ -1076,7 +1140,7 @@ function renderCppt() {
   const p = findPatientAnywhere(state.selectedCpptId);
   const wrap = document.getElementById("cpptContainer");
   if (!p) {
-    wrap.innerHTML = `<div class="empty-state">Pilih pasien di atas untuk melihat rekam CPPT harian.</div>`;
+    wrap.innerHTML = `<div class="empty-state">Pilih pasien di atas untuk melihat rekam medis (CPPT) harian.</div>`;
     return;
   }
   const isArchivedOnly = !!p._fromArchive2026;
@@ -1086,19 +1150,27 @@ function renderCppt() {
     ? `<div class="p-flags" style="margin-top:8px;">${p.flags.map(f => `<span class="flag-tag ${/Klaster/i.test(f) ? "flag-cluster" : ""}">${esc(f)}</span>`).join("")}</div>`
     : "";
 
-  const ctaHtml = !isArchivedOnly && p.status === "aktif" && canWriteClinical()
-    ? `<div class="cppt-cta-row">
-         <button class="btn-primary" onclick="app.openCheckinModal('${p.id}')">+ Cek Shift ${state.currentShift}</button>
-         <button class="btn-success" onclick="app.openDischargeModal('${p.id}')">✅ Nyatakan Sembuh</button>
-       </div>`
-    : (isArchivedOnly
-      ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">📦 <strong>Arsip Historis WA 2026</strong> — Riwayat tercatat dari ${formatDateId(p.firstSeen)} s.d. ${formatDateId(p.lastSeen)}.</div>`
-      : (p.status === "sembuh"
-        ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">✅ Pasien dinyatakan <strong>SEMBUH (Discharge)</strong> per ${formatDateId(p.dischargedDate || p.lastSeen)}.</div>`
-        : ""));
+  const ctaHtml = `
+    <div class="cppt-cta-row">
+      ${!isArchivedOnly && p.status === "aktif" && canWriteClinical() ? `<button class="btn-primary" onclick="app.openCheckinModal('${esc(p.id)}')">+ Cek Shift ${state.currentShift}</button>` : ""}
+      ${!isArchivedOnly && canWriteClinical() ? `<button class="btn-secondary" onclick="app.openDoctorOrderModal('${esc(p.id)}')">🩺 + Instruksi Dokter</button>` : ""}
+      <button class="btn-secondary" onclick="app.openResumeMedisModal('${esc(p.id)}')">📄 Resume Rujukan</button>
+      ${!isArchivedOnly && p.status === "aktif" && canWriteClinical() ? `<button class="btn-success" onclick="app.openDischargeModal('${esc(p.id)}')">✅ Nyatakan Sembuh</button>` : ""}
+    </div>
+    ${isArchivedOnly ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">📦 <strong>Arsip Historis WA 2026</strong> — Riwayat tercatat dari ${formatDateId(p.firstSeen)} s.d. ${formatDateId(p.lastSeen)}.</div>` : ""}
+    ${!isArchivedOnly && p.status === "sembuh" ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">✅ Pasien dinyatakan <strong>SEMBUH (Discharge)</strong> per ${formatDateId(p.dischargedDate || p.lastSeen)}.</div>` : ""}
+  `;
 
-  const rawChecks = isArchivedOnly ? getArchiveCheckinsForPatient(p.id) : state.cpptCheckins;
+  // Merge Archive 2026 history + Live Cloud checkins (Cloud wins on same date!)
+  const archChecks = getArchiveCheckinsForPatient(p);
+  const liveDates = new Set(state.cpptCheckins.map(c => c.date));
+  const combinedHistory = isArchivedOnly
+    ? archChecks
+    : [...archChecks.filter(ac => !liveDates.has(ac.date)), ...state.cpptCheckins].sort((a, b) => a.date.localeCompare(b.date));
+
+  const rawChecks = isArchivedOnly ? archChecks : state.cpptCheckins;
   const checks = computeAutoHariTimeline(rawChecks);
+  const emrHistory = buildEmrEpisodesSummary(combinedHistory);
   const ttvPoints = checks.filter(c => c.suhu != null || c.nadi != null);
   const chartHtml = state.cpptLoading
     ? `<div class="muted-sm">Memuat grafik tanda vital dari Cloud...</div>`
@@ -1134,6 +1206,17 @@ function renderCppt() {
           ? `<span class="muted-sm" style="margin-left:5px;" title="Dikoreksi otomatis oleh sistem berdasarkan tanggal kalender (di WA tercatat ${c.hariKe} hari)">(auto ✓)</span>`
           : "";
 
+        const docBox = c.doctorOrder
+          ? `<div class="soap-doc-order">
+               <strong>🩺 Instruksi / Verifikasi Dokter${c.doctorName ? ` (${esc(c.doctorName)})` : ""}:</strong>
+               <div>${esc(c.doctorOrder)}</div>
+             </div>`
+          : "";
+
+        const docEditBtn = !isArchivedOnly && canWriteClinical() && !c._fromArchive
+          ? `<button type="button" class="btn-doc-inline no-print" onclick="app.openDoctorOrderModal('${esc(p.id)}','${esc(c.id)}')">${c.doctorOrder ? "✏️ Edit Order Dokter" : "🩺 + Order Dokter"}</button>`
+          : "";
+
         return `
           <div class="soap-card ${idx === 0 ? "latest" : ""}">
             <div class="soap-head">
@@ -1143,12 +1226,13 @@ function renderCppt() {
                 ${hasMultipleEpisodes ? `<span class="pill pill-sembuh" style="margin-left:4px;">Ep. ${c.episodeNum}</span>` : ""}
                 ${typoHint}
               </div>
-              <div class="soap-meta">🩺 ${esc(c.petugas)} • ${esc(c.time)} WIB</div>
+              <div class="soap-meta">🩺 ${esc(c.petugas)} • ${esc(c.time)} WIB ${docEditBtn}</div>
             </div>
             <div class="soap-row"><span class="soap-letter sl-s">S</span><div>${esc(c.keluhan)}</div></div>
             <div class="soap-row"><span class="soap-letter sl-o">O</span><div>${objStr}</div></div>
             <div class="soap-row"><span class="soap-letter sl-a">A</span><div>${asesmenStr}</div></div>
             <div class="soap-row"><span class="soap-letter sl-p">P</span><div>${planStr}</div></div>
+            ${docBox}
           </div>
         `;
       }).join("");
@@ -1179,11 +1263,85 @@ function renderCppt() {
        </div>`
     : "";
 
+  // Permanent Medical Profile Card (EMR: Allergies, Chronic History, Restrictions, Blood Type)
+  const hasAlergi = Boolean(p.alergi && !/^tidak ada|-$/i.test(p.alergi.trim()));
+  const medicalProfileHtml = `
+    <div class="emr-profile-box">
+      <div class="emr-profile-head">
+        <strong>🧬 Profil Medis Permanen (Rekam Medis RS)</strong>
+        ${canWriteClinical() ? `<button type="button" class="btn-sm no-print" onclick="app.openMedicalProfileModal('${esc(p.id)}')">✏️ Edit Profil Medis</button>` : ""}
+      </div>
+      <div class="emr-profile-grid">
+        <div class="emr-pf-item ${hasAlergi ? "is-alergi" : ""}">
+          <span class="emr-pf-lbl">🚨 Alergi Obat/Makanan</span>
+          <div class="emr-pf-val">${esc(p.alergi || "Belum dicatat")}</div>
+        </div>
+        <div class="emr-pf-item">
+          <span class="emr-pf-lbl">🧬 Riwayat Kronis / Kambuhan</span>
+          <div class="emr-pf-val">${esc(p.riwayatKronis || "Belum dicatat")}</div>
+        </div>
+        <div class="emr-pf-item">
+          <span class="emr-pf-lbl">🚫 Pantangan</span>
+          <div class="emr-pf-val">${esc(p.pantangan || "Belum dicatat")}</div>
+        </div>
+        <div class="emr-pf-item">
+          <span class="emr-pf-lbl">🩸 Gol. Darah &amp; Frekuensi 2026</span>
+          <div class="emr-pf-val">${p.golDarah ? `Gol. ${esc(p.golDarah)} • ` : ""}<strong>${emrHistory.episodes.length}× sakit</strong> di 2026</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Longitudinal Past Episodes & Medication History Card (Jan-Des 2026 + Cloud)
+  const historyCardHtml = `
+    <div class="card-block">
+      <div class="card-block-head">
+        <div>
+          <h3>📚 Riwayat Sakit &amp; Terapi Dahulu–Sekarang (2026)</h3>
+          <p class="muted-sm">Gabungan otomatis arsip WA 2026 + catatan Cloud — memudahkan dokter melihat pola kambuh &amp; obat yang pernah dipakai</p>
+        </div>
+        <span class="badge-soft">${emrHistory.episodes.length}× Sakit • ${combinedHistory.length} Catatan</span>
+      </div>
+      ${emrHistory.allMeds.length ? `
+        <div style="margin-bottom:10px;">
+          <div class="muted-sm" style="font-weight:700;margin-bottom:5px;">💊 Obat / Herbal / Terapi yang Pernah Diberikan:</div>
+          <div class="wa-cc-chips">${emrHistory.allMeds.map(m => `<span class="pill pill-hari">${esc(m)}</span>`).join("")}</div>
+        </div>
+      ` : ""}
+      <div class="emr-ep-list">
+        ${emrHistory.episodes.length
+          ? emrHistory.episodes.map((ep, idx) => {
+              const epNum = emrHistory.episodes.length - idx;
+              const kel = Array.from(ep.keluhanSet).slice(0, 2).join("; ") || "-";
+              const tx = Array.from(ep.txSet).slice(0, 2).join("; ") || "-";
+              const hasil = Array.from(ep.hasilSet).join("; ");
+              return `
+                <div class="emr-ep-row">
+                  <div class="emr-ep-top">
+                    <span class="pill ${idx === 0 ? "pill-kuning" : "pill-sembuh"}">Sakit ke-${epNum}</span>
+                    <strong class="mono" style="font-size:12px;">${formatDateId(ep.startDate)}${ep.endDate !== ep.startDate ? ` – ${formatDateId(ep.endDate)}` : ""}</strong>
+                    <span class="muted-sm">(${ep.daysCount} hari lapor)</span>
+                  </div>
+                  <div class="emr-ep-body">
+                    <div><strong>Keluhan:</strong> ${esc(kel).slice(0, 140)}</div>
+                    <div><strong>Penanganan:</strong> ${esc(tx).slice(0, 140)}</div>
+                    ${hasil ? `<div><strong>Hasil Lab/Dokter:</strong> ${esc(hasil).slice(0, 140)}</div>` : ""}
+                    ${ep.doctorOrders.length ? `<div style="color:#0369A1;"><strong>🩺 Order Dokter:</strong> ${esc(ep.doctorOrders[ep.doctorOrders.length - 1])}</div>` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("")
+          : `<div class="muted-sm">Belum ada riwayat episode terdahulu.</div>`
+        }
+      </div>
+    </div>
+  `;
+
   wrap.innerHTML = `
     <div class="cppt-hero">
       <div class="cppt-hero-top">
         <div>
-          <div class="cppt-id">${esc(p.id)}</div>
+          <div class="cppt-id">No. RM: ${esc(p.id)}</div>
           <div class="cppt-name">${esc(p.name)}</div>
           <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(p.divisi)} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
@@ -1194,10 +1352,13 @@ function renderCppt() {
         </div>
         <span class="pill pill-${p.triage}">${triageLabel}</span>
       </div>
+      ${medicalProfileHtml}
       ${cpptMetaEditHtml}
       ${flagsHtml}
       ${ctaHtml}
     </div>
+
+    ${historyCardHtml}
 
     <div class="card-block">
       <div class="card-block-head">
@@ -1216,6 +1377,262 @@ function renderCppt() {
     </div>
     <div class="soap-timeline">${timelineHtml}</div>
   `;
+}
+
+// ==================== EMR MODALS: PROFIL MEDIS, INSTRUKSI DOKTER & RESUME RUJUKAN ====================
+function openMedicalProfileModal(patientId) {
+  if (!canWriteClinical()) return;
+  const p = findPatientAnywhere(patientId);
+  if (!p) return;
+  document.getElementById("mpPatientId").value = p.id;
+  document.getElementById("mpModalSub").textContent = `${p.name} (RM: ${p.id}) • Tersimpan permanen di Rekam Medis Cloud`;
+  document.getElementById("mpAlergi").value = p.alergi || "";
+  document.getElementById("mpKronis").value = p.riwayatKronis || "";
+  document.getElementById("mpPantangan").value = p.pantangan || "";
+  document.getElementById("mpGolDarah").value = p.golDarah || "";
+  document.getElementById("modalMedicalProfile").classList.remove("hidden");
+}
+
+async function submitMedicalProfile(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSaveMedicalProfile");
+  btn.disabled = true;
+  try {
+    const patientId = document.getElementById("mpPatientId").value;
+    const alergi = document.getElementById("mpAlergi").value.trim().slice(0, 300);
+    const riwayatKronis = document.getElementById("mpKronis").value.trim().slice(0, 400);
+    const pantangan = document.getElementById("mpPantangan").value.trim().slice(0, 300);
+    const golDarah = document.getElementById("mpGolDarah").value.trim().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const patch = {
+      alergi,
+      riwayatKronis,
+      pantangan,
+      golDarah,
+      updatedAt: nowIso,
+      updatedBy: state.profile.email
+    };
+
+    const existingLive = state.patients.find(x => x.id === patientId);
+    if (existingLive) {
+      await setDoc(doc(db, "patients", patientId), patch, { merge: true });
+    } else {
+      const arch = window.GSM_ARCHIVE_2026?.patients?.find(x => x.id === patientId);
+      if (!arch) throw new Error("Data pasien tidak ditemukan.");
+      const statusVal = arch.status === "sembuh" ? "sembuh" : "aktif";
+      const triageVal = statusVal === "sembuh" ? "sembuh" : (["merah", "kuning", "hijau"].includes(arch.triage) ? arch.triage : "kuning");
+      const trendVal = ["membaik", "stabil", "waspada"].includes(arch.trend) ? arch.trend : "stabil";
+      const firstSeen = (typeof arch.firstSeen === "string" && arch.firstSeen.length === 10) ? arch.firstSeen : state.todayIso;
+      const lastSeen = (typeof arch.lastSeen === "string" && arch.lastSeen.length === 10) ? arch.lastSeen : firstSeen;
+      await setDoc(doc(db, "patients", patientId), {
+        id: patientId,
+        key: String(arch.key || "").slice(0, 100),
+        name: String(arch.name || "Pasien").slice(0, 100),
+        group: String(arch.group || "Umum").slice(0, 60),
+        divisi: String(arch.divisi || "").slice(0, 80),
+        firstSeen,
+        lastSeen,
+        triage: triageVal,
+        status: statusVal,
+        trend: trendVal,
+        flags: Array.isArray(arch.flags) ? arch.flags.slice(0, 20) : [],
+        currentHariKe: Math.max(1, Math.min(3650, parseInt(arch.currentHariKe, 10) || 1)),
+        dischargedDate: (typeof arch.dischargedDate === "string" && arch.dischargedDate.length === 10) ? arch.dischargedDate : null,
+        isCluster: Boolean(arch.isCluster),
+        checkinCount: Math.max(0, Math.min(10000, parseInt(arch.checkinCount, 10) || 0)),
+        latestCheckin: arch.latestCheckin && typeof arch.latestCheckin === "object" ? arch.latestCheckin : null,
+        ...(arch.gender === "L" || arch.gender === "P" ? { gender: arch.gender } : {}),
+        ...(arch.roleType === "pengurus" || arch.roleType === "santri" ? { roleType: arch.roleType } : {}),
+        ...(arch.pondokRole ? { pondokRole: String(arch.pondokRole).slice(0, 60) } : {}),
+        ...patch
+      });
+      Object.assign(arch, patch);
+    }
+    closeModal("modalMedicalProfile");
+    renderCppt();
+    showToast("✅ Profil Medis Permanen tersimpan ke Rekam Medis Cloud!");
+  } catch (err) {
+    console.error("Medical profile save error:", err);
+    showToast("❌ Gagal menyimpan profil medis: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openDoctorOrderModal(patientId, checkinId = null) {
+  if (!canWriteClinical()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) {
+    showToast("⚠️ Instruksi dokter hanya untuk pasien aktif di Cloud.");
+    return;
+  }
+  const targetCheck = checkinId
+    ? state.cpptCheckins.find(c => c.id === checkinId)
+    : (state.cpptCheckins[state.cpptCheckins.length - 1] || p.latestCheckin);
+  if (!targetCheck || !targetCheck.id) {
+    showToast("⚠️ Belum ada catatan cek shift untuk diberi instruksi dokter.");
+    return;
+  }
+  document.getElementById("doPatientId").value = p.id;
+  document.getElementById("doCheckinId").value = targetCheck.id;
+  document.getElementById("doModalSub").textContent = `${p.name} • Shift ${targetCheck.shift} (${formatDateId(targetCheck.date)})`;
+  document.getElementById("doDoctorName").value = targetCheck.doctorName || localStorage.getItem("gsm_last_doctor_name") || "Dokter GSM";
+  document.getElementById("doOrderText").value = targetCheck.doctorOrder || "";
+  document.getElementById("modalDoctorOrder").classList.remove("hidden");
+}
+
+async function submitDoctorOrder(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSaveDoctorOrder");
+  btn.disabled = true;
+  try {
+    const pid = document.getElementById("doPatientId").value;
+    const cid = document.getElementById("doCheckinId").value;
+    const doctorName = document.getElementById("doDoctorName").value.trim().slice(0, 100);
+    const doctorOrder = document.getElementById("doOrderText").value.trim().slice(0, 500);
+    if (!pid || !cid || !doctorOrder) return;
+
+    localStorage.setItem("gsm_last_doctor_name", doctorName);
+    const nowIso = new Date().toISOString();
+    const orderPatch = {
+      doctorOrder,
+      doctorName,
+      doctorVerifiedAt: nowIso,
+      updatedAt: nowIso
+    };
+
+    const p = state.patients.find(x => x.id === pid);
+    const batch = writeBatch(db);
+    batch.set(doc(db, "patients", pid, "checkins", cid), orderPatch, { merge: true });
+    if (p && p.latestCheckin && p.latestCheckin.id === cid) {
+      batch.set(doc(db, "patients", pid), {
+        latestCheckin: { ...p.latestCheckin, ...orderPatch },
+        updatedAt: nowIso,
+        updatedBy: state.profile.email
+      }, { merge: true });
+    }
+    await batch.commit();
+    closeModal("modalDoctorOrder");
+    showToast(`🩺 Instruksi ${doctorName} tersimpan di CPPT!`);
+  } catch (err) {
+    console.error("Doctor order error:", err);
+    showToast("❌ Gagal menyimpan instruksi dokter: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+let _lastResumeMedisWaText = "";
+
+function openResumeMedisModal(patientId) {
+  const p = findPatientAnywhere(patientId);
+  if (!p) return;
+  const isArchivedOnly = !!p._fromArchive2026;
+  const archChecks = getArchiveCheckinsForPatient(p);
+  const liveDates = new Set(state.cpptCheckins.map(c => c.date));
+  const combined = isArchivedOnly
+    ? archChecks
+    : [...archChecks.filter(ac => !liveDates.has(ac.date)), ...state.cpptCheckins].sort((a, b) => a.date.localeCompare(b.date));
+  const emr = buildEmrEpisodesSummary(combined);
+  const latest = p.latestCheckin || combined[combined.length - 1] || {};
+  const jk = inferPatientGender(p) === "L" ? "Laki-laki" : "Perempuan";
+  const pr = inferPondokRole(p);
+
+  const vParts = [];
+  if (latest.suhu != null) vParts.push(`Suhu: ${latest.suhu}°C`);
+  if (latest.sistolik != null) vParts.push(`TD: ${latest.sistolik}/${latest.diastolik} mmHg`);
+  if (latest.nadi != null) vParts.push(`Nadi: ${latest.nadi}x/mnt`);
+  if (latest.rr != null) vParts.push(`RR: ${latest.rr}x/mnt`);
+  if (latest.spo2 != null) vParts.push(`SpO₂: ${latest.spo2}%`);
+  const ttvStr = vParts.length ? vParts.join(" • ") : "Belum tercatat";
+
+  const contentEl = document.getElementById("resumeMedisContent");
+  if (contentEl) {
+    contentEl.innerHTML = `
+      <div class="resume-kop">
+        <div class="resume-kop-sub">GRIYA SEHAT MARYAM • PONDOK ASHQAF &amp; MARYAM COLLEGE</div>
+        <div class="resume-kop-title">RESUME MEDIS &amp; RINGKASAN RUJUKAN PASIEN</div>
+        <div class="resume-kop-meta">Dicetak: ${formatFullDayDateId(state.todayIso)} • No. Rekam Medis: <strong>${esc(p.id)}</strong></div>
+      </div>
+
+      <table class="resume-id-table">
+        <tr><th>Nama Pasien</th><td><strong>${esc(p.name)}</strong> (${jk})</td><th>Peran / Divisi</th><td>${esc(pr)} — ${esc(p.divisi)}</td></tr>
+        <tr><th>Status Pantauan</th><td>${p.status === "sembuh" ? "Sembuh" : `Aktif (Hari ke-${getEffectiveHariKe(p)})`}</td><th>Gol. Darah</th><td>${esc(p.golDarah || "-")}</td></tr>
+        <tr><th>🚨 Alergi</th><td colspan="3" style="color:${p.alergi && !/^tidak ada|-$/i.test(p.alergi) ? "#DC2626;font-weight:700;" : "inherit"}">${esc(p.alergi || "Tidak ada catatan alergi")}</td></tr>
+        <tr><th>🧬 Riwayat Kronis</th><td colspan="3">${esc(p.riwayatKronis || "-")}</td></tr>
+        <tr><th>🚫 Pantangan</th><td colspan="3">${esc(p.pantangan || "-")}</td></tr>
+      </table>
+
+      <div class="resume-sec-title">1. Kondisi Klinis &amp; Tanda Vital Terakhir (${formatDateId(latest.date || p.lastSeen)})</div>
+      <div class="resume-box">
+        <div><strong>Keluhan Utama:</strong> ${esc(latest.keluhan || "-")}</div>
+        <div><strong>Tanda Vital (TTV):</strong> ${esc(ttvStr)}</div>
+        <div><strong>Perkembangan / Asesmen:</strong> ${esc(latest.perkembangan || "-")}${latest.hasilBerobat ? ` | <strong>Hasil Lab/Dokter:</strong> ${esc(latest.hasilBerobat)}` : ""}</div>
+        <div><strong>Penanganan / Obat Diberikan:</strong> ${esc(latest.penanganan || "-")}</div>
+        ${latest.doctorOrder ? `<div style="margin-top:4px;color:#0369A1;"><strong>🩺 Instruksi Dokter GSM (${esc(latest.doctorName || "Dokter")}):</strong> ${esc(latest.doctorOrder)}</div>` : ""}
+      </div>
+
+      <div class="resume-sec-title">2. Riwayat Episode Sakit &amp; Terapi Terdahulu (2026 — Total ${emr.episodes.length}× Sakit)</div>
+      <div class="resume-box">
+        ${emr.episodes.slice(0, 6).map((ep, i) => `
+          <div style="margin-bottom:5px;padding-bottom:5px;border-bottom:1px dashed #E2E8F0;">
+            <strong>${formatDateId(ep.startDate)}${ep.endDate !== ep.startDate ? ` – ${formatDateId(ep.endDate)}` : ""} (${ep.daysCount} hr):</strong>
+            ${esc(Array.from(ep.keluhanSet).slice(0, 2).join(", ") || "-")}
+            <span style="color:#475569;"> → Terapi: ${esc(Array.from(ep.txSet).slice(0, 2).join(", ") || "-")}</span>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  // Build plain-text WA Referral Summary
+  const waLines = [
+    `*📄 RESUME MEDIS RUJUKAN — GRIYA SEHAT MARYAM*`,
+    `No. RM: \`${p.id}\` | Tgl: ${formatDateId(state.todayIso)}`,
+    ``,
+    `*Identitas:* ${p.name} (${jk}) — ${pr} / ${p.divisi}`,
+    `*🚨 Alergi:* ${p.alergi || "Tidak ada catatan"}`,
+    ...(p.riwayatKronis ? [`*🧬 Riwayat Kronis:* ${p.riwayatKronis}`] : []),
+    ...(p.pantangan ? [`*🚫 Pantangan:* ${p.pantangan}`] : []),
+    ``,
+    `*Kondisi Terakhir (${formatDateId(latest.date || p.lastSeen)}, Hari ke-${getEffectiveHariKe(p)}):*`,
+    `• Keluhan: ${latest.keluhan || "-"}`,
+    `• TTV: ${ttvStr}`,
+    `• Obat/Terapi Diberikan: ${latest.penanganan || "-"}`,
+    ...(latest.hasilBerobat ? [`• Hasil Lab/Dokter Sblmnya: ${latest.hasilBerobat}`] : []),
+    ...(latest.doctorOrder ? [`• 🩺 Instruksi Dokter GSM: ${latest.doctorOrder}`] : []),
+    ``,
+    `*Riwayat 2026 (${emr.episodes.length}× sakit):*`,
+    ...emr.episodes.slice(0, 5).map(ep => `• ${formatDateId(ep.startDate)}: ${Array.from(ep.keluhanSet).slice(0, 2).join(", ") || "-"} (${Array.from(ep.txSet).slice(0, 2).join(", ") || "-"})`)
+  ];
+  _lastResumeMedisWaText = waLines.join("\n");
+
+  document.getElementById("modalResumeMedis").classList.remove("hidden");
+}
+
+function copyResumeMedisWa() {
+  if (!_lastResumeMedisWaText) return;
+  navigator.clipboard.writeText(_lastResumeMedisWaText)
+    .then(() => showToast("📋 Resume Medis Rujukan disalin — siap kirim ke WA Dokter/RS!"))
+    .catch(() => {
+      const ta = document.createElement("textarea");
+      ta.value = _lastResumeMedisWaText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("📋 Resume Medis Rujukan disalin!");
+    });
+}
+
+function printResumeMedisPdf() {
+  document.body.classList.add("printing-resume");
+  const cleanup = () => document.body.classList.remove("printing-resume");
+  window.addEventListener("afterprint", cleanup, { once: true });
+  window.print();
+  setTimeout(cleanup, 2000);
 }
 
 function buildTtvSvgChart(points) {
@@ -3084,9 +3501,17 @@ function renderWaExtraPicker(quick, mergedPts) {
   `;
 }
 
+function setWaOutputType(outType) {
+  state.waOutputType = outType === "dokter" ? "dokter" : "pengasuh";
+  processWaQuickCheck(true);
+  showToast(state.waOutputType === "dokter"
+    ? "🩺 Format SBAR Crosscheck Dokter siap dikirim ke Dokter GSM!"
+    : "📋 Format Resmi Grup Pengasuh siap disalin!");
+}
+
 function processWaQuickCheck(forceOverwriteText = false) {
   const rawTxt = document.getElementById("waQuickRawInput")?.value || "";
-  const { patients: mergedPts } = getRakerMergedDataset();
+  const { patients: mergedPts, dailyReports: mergedDaily } = getRakerMergedDataset();
 
   const quick = rawTxt.trim()
     ? parseQuickCheckText(rawTxt, state.todayIso, state.currentShift)
@@ -3108,9 +3533,31 @@ function processWaQuickCheck(forceOverwriteText = false) {
     inferPondokRoleFn: inferPondokRole
   });
 
+  const sbarText = composeDoctorSbarReport({
+    quickReport: quick || { isoDate: state.todayIso, shift: state.currentShift, entries: [], mergedDuplicates: [] },
+    mergedPatients: mergedPts,
+    dailyReports: mergedDaily,
+    includeOtherActive: !quick,
+    selectedExtraIds: quick ? state.waSelectedExtraIds : null,
+    inferPondokRoleFn: inferPondokRole
+  });
+
+  // Update active state on the 2 Output buttons & Draft header
+  const isDocOut = state.waOutputType === "dokter";
+  const btnDoc = document.getElementById("btnWaOutDoctor");
+  const btnPng = document.getElementById("btnWaOutPengasuh");
+  if (btnDoc) { btnDoc.classList.toggle("btn-primary", isDocOut); btnDoc.classList.toggle("btn-secondary", !isDocOut); }
+  if (btnPng) { btnPng.classList.toggle("btn-primary", !isDocOut); btnPng.classList.toggle("btn-secondary", isDocOut); }
+  const hdrTitle = document.getElementById("waDraftHeaderTitle");
+  if (hdrTitle) {
+    hdrTitle.textContent = isDocOut
+      ? "🩺 Draft Output 1: Format SBAR Crosscheck Dokter (Siap Kirim ke Dokter GSM)"
+      : "📋 Draft Output 2: Laporan Resmi Grup Pengasuh (Bisa Langsung Diedit Dokter / Koordinator)";
+  }
+
   const editEl = document.getElementById("waEditableReport");
   if (editEl && (forceOverwriteText || !editEl.dataset.userEdited || rawTxt.trim().length > 0)) {
-    editEl.value = composed.text;
+    editEl.value = isDocOut ? sbarText : composed.text;
   }
 
   // Render Doctor Crosscheck Panel
@@ -3358,6 +3805,10 @@ async function submitCheckin(e) {
       ...(p.gender ? { gender: p.gender } : {}),
       ...(p.roleType ? { roleType: p.roleType } : {}),
       ...(p.pondokRole ? { pondokRole: p.pondokRole } : {}),
+      ...(p.alergi ? { alergi: p.alergi } : {}),
+      ...(p.riwayatKronis ? { riwayatKronis: p.riwayatKronis } : {}),
+      ...(p.pantangan ? { pantangan: p.pantangan } : {}),
+      ...(p.golDarah ? { golDarah: p.golDarah } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage,
@@ -3615,6 +4066,10 @@ async function submitDischarge(e) {
       ...(p.gender ? { gender: p.gender } : {}),
       ...(p.roleType ? { roleType: p.roleType } : {}),
       ...(p.pondokRole ? { pondokRole: p.pondokRole } : {}),
+      ...(p.alergi ? { alergi: p.alergi } : {}),
+      ...(p.riwayatKronis ? { riwayatKronis: p.riwayatKronis } : {}),
+      ...(p.pantangan ? { pantangan: p.pantangan } : {}),
+      ...(p.golDarah ? { golDarah: p.golDarah } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage: "sembuh",
@@ -3846,7 +4301,9 @@ window.app = {
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
-  setWaMode, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
+  setWaMode, setWaOutputType, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
+  openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
+  openResumeMedisModal, copyResumeMedisWa, printResumeMedisPdf,
   seedNovemberToCloud, renderDashboard, renderWaReport,
   // Finance GSM API
   selectFinanceMonth: (m) => financeCtrl.selectMonth(m),

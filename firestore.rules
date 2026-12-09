@@ -47,6 +47,10 @@ rules_version = '2';
 //   - gender: string (optional, enum: 'L' | 'P')
 //   - roleType: string (optional, enum: 'pengurus' | 'santri')
 //   - pondokRole: string (optional, 1..60 chars)
+//   - alergi: string (optional, 0..300 chars)
+//   - riwayatKronis: string (optional, 0..400 chars)
+//   - pantangan: string (optional, 0..300 chars)
+//   - golDarah: string (optional, 0..10 chars)
 //   - dischargedDate: string (10 chars YYYY-MM-DD) | null (optional)
 //   - latestCheckin: map (size <= 25) | null (optional, denormalized snapshot)
 //   - lastShiftChecked: map (size <= 10) | null (optional, denormalized shift audit)
@@ -77,6 +81,9 @@ rules_version = '2';
 //   - spo2: int (50..100) | null (optional)
 //   - asamUrat: number (0..30) | null (optional)
 //   - createdBy: string (optional, 1..120 chars; preserved or writer email on update)
+//   - doctorOrder: string (optional, 0..500 chars)
+//   - doctorName: string (optional, 0..100 chars)
+//   - doctorVerifiedAt: string (optional, 0..64 chars)
 //   - updatedAt: timestamp | string (optional, 1..64 chars if string)
 //
 // Collection: /dailyReports/{isoDate}
@@ -279,7 +286,8 @@ service cloud.firestore {
                'id', 'key', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
                'triage', 'status', 'trend', 'flags', 'currentHariKe', 'isCluster',
                'checkinCount', 'updatedBy', 'dischargedDate', 'latestCheckin',
-               'lastShiftChecked', 'updatedAt', 'gender', 'roleType', 'pondokRole'
+               'lastShiftChecked', 'updatedAt', 'gender', 'roleType', 'pondokRole',
+               'alergi', 'riwayatKronis', 'pantangan', 'golDarah'
              ]) &&
              data.keys().hasAll([
                'id', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
@@ -307,10 +315,14 @@ service cloud.firestore {
              (!('gender' in data) || data.gender in ['L', 'P']) &&
              (!('roleType' in data) || data.roleType in ['pengurus', 'santri']) &&
              (!('pondokRole' in data) || (data.pondokRole is string && data.pondokRole.size() >= 1 && data.pondokRole.size() <= 60)) &&
+             (!('alergi' in data) || (data.alergi is string && data.alergi.size() <= 300)) &&
+             (!('riwayatKronis' in data) || (data.riwayatKronis is string && data.riwayatKronis.size() <= 400)) &&
+             (!('pantangan' in data) || (data.pantangan is string && data.pantangan.size() <= 300)) &&
+             (!('golDarah' in data) || (data.golDarah is string && data.golDarah.size() <= 10)) &&
              (!('dischargedDate' in data) || data.dischargedDate == null ||
                (data.dischargedDate is string && data.dischargedDate.size() == 10)) &&
              (!('latestCheckin' in data) || data.latestCheckin == null ||
-               (data.latestCheckin is map && data.latestCheckin.size() <= 25)) &&
+               (data.latestCheckin is map && data.latestCheckin.size() <= 28)) &&
              (!('lastShiftChecked' in data) || data.lastShiftChecked == null ||
                (data.lastShiftChecked is map && data.lastShiftChecked.size() <= 10)) &&
              (!('updatedAt' in data) || data.updatedAt is timestamp ||
@@ -323,7 +335,7 @@ service cloud.firestore {
                'keluhan', 'penanganan', 'keterangan', 'hasilBerobat',
                'perkembangan', 'catatan', 'locationNote',
                'suhu', 'sistolik', 'diastolik', 'nadi', 'rr', 'spo2', 'asamUrat',
-               'ttvVerified', 'createdBy', 'updatedAt'
+               'ttvVerified', 'createdBy', 'doctorOrder', 'doctorName', 'doctorVerifiedAt', 'updatedAt'
              ]) &&
              data.keys().hasAll([
                'id', 'date', 'shift', 'time', 'petugas',
@@ -344,6 +356,9 @@ service cloud.firestore {
              (!('catatan' in data) || (data.catatan is string && data.catatan.size() <= 500)) &&
              (!('locationNote' in data) || (data.locationNote is string && data.locationNote.size() <= 120)) &&
              (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120)) &&
+             (!('doctorOrder' in data) || (data.doctorOrder is string && data.doctorOrder.size() <= 500)) &&
+             (!('doctorName' in data) || (data.doctorName is string && data.doctorName.size() <= 100)) &&
+             (!('doctorVerifiedAt' in data) || (data.doctorVerifiedAt is string && data.doctorVerifiedAt.size() <= 64)) &&
              (!('updatedAt' in data) || data.updatedAt is timestamp ||
                (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
              (!('hariKe' in data) || data.hariKe == null || (data.hariKe is int && data.hariKe >= 1 && data.hariKe <= 3650)) &&
