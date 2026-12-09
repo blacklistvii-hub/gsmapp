@@ -47,6 +47,18 @@ import {
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
 } from "./wa-import.js?v=31";
+import {
+  KELUHAN_QUICK_TAGS,
+  TINDAKAN_CATEGORIES,
+  PERKEMBANGAN_QUICK_TAGS,
+  cleanMedicalText,
+  computeEwsNews2,
+  inferTindakanTags,
+  getPatientTodayShifts,
+  buildDailyAppWaPengasuh,
+  buildDailyAppDoctorSbar,
+  computeTreatmentAndReferralStats
+} from "./clinical-rs.js?v=32";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -138,10 +150,14 @@ const state = {
   rakerUnitGenderFilter: "semua",
   rakerUnitRoleFilter: "semua",
   rakerFreqFilter: "semua",
-  waMode: "pengasuh", // 'pengasuh' | 'rs'
+  waMode: "app", // 'app' (Otomatis Input Aplikasi) | 'pengasuh' (Paste Teks) | 'rs'
+  waAppVersion: "pengasuh", // 'dokter' | 'pengasuh'
+  dailyWaModalVersion: "pengasuh",
   waOutputType: "pengasuh", // 'dokter' (SBAR) | 'pengasuh' (Resmi Grup Pengasuh)
   waLastQuickParsed: null,
   waSelectedExtraIds: [],
+  ciSelectedTindakanTags: [],
+  ciSelectedKeluhanTags: [],
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -748,14 +764,38 @@ function renderDashboard() {
     (!canWriteClinical() ? " • 👔 Mode Pantau (Read-Only)" : " • ☁️ Sinkron Real-Time 5 HP");
   document.getElementById("btnAddPatientTop").classList.toggle("hidden", !canWriteClinical());
 
-  // Shift Progress
-  const checkedShift = active.filter(isCheckedThisShift);
-  const ttvVerifiedCount = checkedShift.filter(p => p.lastShiftChecked?.ttvVerified).length;
+  // Shift Progress (Dual Pagi + Malam Hospital Rounding)
+  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  let pagiDone = 0;
+  let malamDone = 0;
+  active.forEach(p => {
+    const sh = getPatientTodayShifts(p, todayRep, state.todayIso);
+    if (sh.pagi) pagiDone += 1;
+    if (sh.malam) malamDone += 1;
+  });
+
+  const checkedShift = active.filter(p => {
+    const sh = getPatientTodayShifts(p, todayRep, state.todayIso);
+    return state.currentShift === "Pagi" ? Boolean(sh.pagi) : Boolean(sh.malam);
+  });
+  const ttvVerifiedCount = checkedShift.filter(p => {
+    const sh = getPatientTodayShifts(p, todayRep, state.todayIso);
+    const cur = state.currentShift === "Pagi" ? sh.pagi : sh.malam;
+    return Boolean(cur && (cur.suhu != null || cur.sistolik != null || cur.nadi != null));
+  }).length;
   const pct = active.length ? Math.round((checkedShift.length / active.length) * 100) : 0;
 
-  document.getElementById("progressTitle").textContent = `Progress Pengecekan Shift ${state.currentShift} (${formatDateId(state.todayIso)})`;
+  document.getElementById("progressTitle").textContent = `Visit Harian RS — Shift ${state.currentShift} (${formatDateId(state.todayIso)})`;
   document.getElementById("progressPct").textContent = `${checkedShift.length}/${active.length} (${pct}%)`;
   document.getElementById("progressFill").style.width = `${pct}%`;
+
+  const dualEl = document.getElementById("progressDualShifts");
+  if (dualEl) {
+    dualEl.innerHTML = `
+      <span class="dual-shift-pill ${pagiDone === active.length && active.length > 0 ? "is-done" : ""}">☀️ Shift Pagi: <strong>${pagiDone}/${active.length}</strong></span>
+      <span class="dual-shift-pill ${malamDone === active.length && active.length > 0 ? "is-done" : ""}">🌙 Shift Malam: <strong>${malamDone}/${active.length}</strong></span>
+    `;
+  }
 
   const missingTtvCount = checkedShift.length - ttvVerifiedCount;
   const notCheckedYet = active.length - checkedShift.length;
@@ -829,11 +869,13 @@ function renderDashboard() {
 }
 
 function renderPatientCard(p) {
-  const latest = p.latestCheckin || {};
-  const checkedNow = isCheckedThisShift(p);
+  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  const todayShifts = getPatientTodayShifts(p, todayRep, state.todayIso);
+  const latest = todayShifts.malam || todayShifts.pagi || p.latestCheckin || {};
   const hariKe = getEffectiveHariKe(p);
   const triageLabel = { merah: "🔴 Merah", kuning: "🟡 Kuning", hijau: "🟢 Hijau", sembuh: "✅ Sembuh" }[p.triage] || "🟡";
   const trendIcon = { membaik: "⬆️ Membaik", stabil: "➡️ Stabil", waspada: "⬇️ Waspada" }[p.trend] || "";
+  const ews = computeEwsNews2(latest);
 
   const vChips = [];
   if (latest.suhu != null) {
@@ -850,19 +892,10 @@ function renderPatientCard(p) {
   }
   if (latest.rr != null) vChips.push(`<span class="vital-chip ${latest.rr >= 24 ? "abnormal" : ""}">RR ${latest.rr}/m</span>`);
   if (latest.spo2 != null) vChips.push(`<span class="vital-chip ${latest.spo2 < 95 ? "abnormal" : ""}">SpO2 ${latest.spo2}%</span>`);
+  if (latest.kesadaran && latest.kesadaran !== "Sadar") vChips.push(`<span class="vital-chip abnormal">${esc(latest.kesadaran)}</span>`);
+  if (latest.nyeri != null && latest.nyeri > 0) vChips.push(`<span class="vital-chip ${latest.nyeri >= 7 ? "abnormal" : ""}">Nyeri ${latest.nyeri}/10</span>`);
   if (vChips.length === 0 && p.status === "aktif") {
     vChips.push(`<span class="vital-chip missing">⚠️ TTV belum diukur</span>`);
-  }
-
-  let auditHtml = "";
-  if (p.status === "sembuh") {
-    auditHtml = `✅ Sembuh: <strong>${formatDateId(p.dischargedDate || p.lastSeen)}</strong> • ${p.checkinCount || 0}x cek`;
-  } else if (checkedNow && p.lastShiftChecked?.ttvVerified) {
-    auditHtml = `<span class="pill pill-verified">✅ Dicek ${esc(p.lastShiftChecked.time)} • ${esc(p.lastShiftChecked.petugas)}</span>`;
-  } else if (checkedNow) {
-    auditHtml = `<span class="pill pill-pending">⚠️ Dicek ${esc(p.lastShiftChecked.time)}, lengkapi TTV</span>`;
-  } else {
-    auditHtml = `<span class="pill pill-pending">⏳ Belum cek Shift ${state.currentShift} (terakhir ${formatDateId(p.lastSeen)})</span>`;
   }
 
   const flagsHtml = p.status === "aktif" && (p.flags || []).length
@@ -880,34 +913,66 @@ function renderPatientCard(p) {
     : `<span class="pill pill-santri">🎓 Santri</span>`;
   const pondokPill = `<span class="pill pill-pondok">🏛️ ${esc(pondokRole)}</span>`;
 
+  // Hospital Dual-Shift Rounding Strip (Pagi + Malam side by side)
+  const fmtShiftSlot = (shiftName, snap) => {
+    const ico = shiftName === "Pagi" ? "☀️" : "🌙";
+    if (snap) {
+      const ttvBrief = [snap.suhu != null ? `${snap.suhu}°C` : "", snap.sistolik ? `${snap.sistolik}/${snap.diastolik}` : ""].filter(Boolean).join(" • ");
+      return `
+        <div class="rs-shift-slot is-done">
+          <div class="rs-shift-slot-top">
+            <span>${ico} <strong>${shiftName}</strong> ✅ ${esc(snap.time || "")}</span>
+            ${canWriteClinical() ? `<button type="button" class="rs-slot-btn" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">✏️ Edit</button>` : ""}
+          </div>
+          <div class="rs-shift-slot-body">${esc(snap.keluhan || "-").slice(0, 65)}${ttvBrief ? ` <span class="mono">(${ttvBrief})</span>` : ""}</div>
+        </div>
+      `;
+    }
+    return `
+      <div class="rs-shift-slot is-pending">
+        <div class="rs-shift-slot-top">
+          <span>${ico} <strong>${shiftName}</strong> ⏳ Belum dicek</span>
+          ${canWriteClinical() ? `<button type="button" class="rs-slot-btn is-primary" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">+ Cek ${shiftName}</button>` : ""}
+        </div>
+      </div>
+    `;
+  };
+
+  const dualRoundingHtml = p.status === "aktif"
+    ? `<div class="rs-shift-grid">${fmtShiftSlot("Pagi", todayShifts.pagi)}${fmtShiftSlot("Malam", todayShifts.malam)}</div>`
+    : `<div class="p-audit" style="margin-top:8px;">✅ Sembuh: <strong>${formatDateId(p.dischargedDate || p.lastSeen)}</strong> • ${p.checkinCount || 0}x cek</div>`;
+
   return `
     <article class="p-card triage-${p.triage}">
       <div class="p-head">
         <div>
-          <div class="p-name">${esc(p.name)}</div>
+          <div class="p-name">${esc(p.name)} <span class="mono muted-sm" style="font-size:10.5px;font-weight:600;">${esc(p.id)}</span></div>
           <div class="p-sub">${esc(pondokRole)} • ${esc(p.divisi)}</div>
           <div class="p-demo-pills">${genderPill}${rolePill}${pondokPill}</div>
         </div>
         <div class="p-badges">
           <span class="pill pill-${p.triage}">${triageLabel}</span>
+          ${p.status === "aktif" ? `<span class="pill pill-${ews.level}" title="Skor NEWS2 / EWS Standar RS">EWS ${ews.score}</span>` : ""}
           <span class="pill pill-hari">${p.status === "sembuh" ? `${p.checkinCount || 0}x Cek` : `Hari ke-${hariKe}`}</span>
         </div>
       </div>
       ${flagsHtml}
       <div class="p-keluhan">
         <strong>S:</strong> ${esc(latest.keluhan || "-")}
+        ${latest.penanganan && latest.penanganan !== "-" ? `<br/><span class="muted-sm"><strong>P:</strong> ${esc(latest.penanganan)}</span>` : ""}
         ${latest.perkembangan ? `<br/><span class="muted-sm"><strong>Perkembangan:</strong> ${esc(latest.perkembangan)}</span>` : ""}
       </div>
       <div class="vitals-strip">
         ${vChips.join("")}
         ${p.status === "aktif" && trendIcon ? `<span class="vital-chip">${trendIcon}</span>` : ""}
       </div>
+      ${dualRoundingHtml}
       <div class="p-foot">
-        <div class="p-audit">${auditHtml}</div>
+        <div class="p-audit">${p.alergi && !/^tidak ada|-$/i.test(p.alergi) ? `<span class="flag-tag">🚨 Alergi: ${esc(p.alergi)}</span>` : `<span class="muted-sm">Terakhir: ${formatDateId(p.lastSeen)}</span>`}</div>
         <div class="p-actions">
           <button class="btn-sm" onclick="app.openCppt('${p.id}')">📋 CPPT (${p.checkinCount || 0})</button>
           ${p.status === "aktif" && canWriteClinical()
-            ? `<button class="btn-sm btn-sm-primary" onclick="app.openCheckinModal('${p.id}')">+ Cek ${state.currentShift}</button>`
+            ? `<button class="btn-sm" style="color:#047857;border-color:#A7F3D0;background:#ECFDF5;" onclick="app.openDischargeModal('${p.id}')">✅ Sembuh</button>`
             : ""}
         </div>
       </div>
@@ -1190,7 +1255,17 @@ function renderCppt() {
         if (c.rr != null) vList.push(`RR: <strong>${c.rr}x/mnt</strong>`);
         if (c.spo2 != null) vList.push(`SpO2: <strong>${c.spo2}%</strong>`);
         if (c.asamUrat != null) vList.push(`Asam Urat: <strong>${c.asamUrat}</strong>`);
+        if (c.kesadaran && c.kesadaran !== "Sadar") vList.push(`Kesadaran: <strong style="color:#DC2626">${esc(c.kesadaran)}</strong>`);
+        if (c.nyeri != null && c.nyeri > 0) vList.push(`Nyeri: <strong>${c.nyeri}/10</strong>`);
         const objStr = vList.length ? vList.join(" • ") : '<span style="color:#B45309">TTV tidak tercatat pada shift ini</span>';
+        const cTags = inferTindakanTags(c.penanganan || "", c.tindakanTags);
+        const tagBadges = cTags.length
+          ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${cTags.map(tid => {
+              const meta = TINDAKAN_CATEGORIES.find(x => x.id === tid);
+              return meta ? `<span class="pill pill-hari" style="font-size:10px;">${meta.label}</span>` : "";
+            }).join("")}</div>`
+          : "";
+        const cEws = c.ewsScore != null ? c.ewsScore : computeEwsNews2(c).score;
 
         const asesmenParts = [];
         if (c.hasilBerobat) asesmenParts.push(`<strong>Hasil Dokter/Lab:</strong> ${esc(c.hasilBerobat)}`);
@@ -1223,6 +1298,7 @@ function renderCppt() {
               <div class="soap-day">
                 ${formatDateId(c.date)} • Shift ${esc(c.shift)}
                 <span class="pill pill-hari" style="margin-left:5px;">Hari ke-${c.autoHariKe}</span>
+                ${c.ttvVerified ? `<span class="pill ${cEws >= 5 ? "pill-merah" : cEws >= 2 ? "pill-kuning" : "pill-hijau"}" style="margin-left:4px;">EWS ${cEws}</span>` : ""}
                 ${hasMultipleEpisodes ? `<span class="pill pill-sembuh" style="margin-left:4px;">Ep. ${c.episodeNum}</span>` : ""}
                 ${typoHint}
               </div>
@@ -1231,7 +1307,7 @@ function renderCppt() {
             <div class="soap-row"><span class="soap-letter sl-s">S</span><div>${esc(c.keluhan)}</div></div>
             <div class="soap-row"><span class="soap-letter sl-o">O</span><div>${objStr}</div></div>
             <div class="soap-row"><span class="soap-letter sl-a">A</span><div>${asesmenStr}</div></div>
-            <div class="soap-row"><span class="soap-letter sl-p">P</span><div>${planStr}</div></div>
+            <div class="soap-row"><span class="soap-letter sl-p">P</span><div>${planStr}${tagBadges}</div></div>
             ${docBox}
           </div>
         `;
@@ -1340,6 +1416,59 @@ function renderCppt() {
     </div>
   `;
 
+  // Patient-level Treatment & Puskesmas/RS Stats + Today's Hospital Flowsheet (Pagi vs Malam)
+  const pTxStats = computeTreatmentAndReferralStats(combinedHistory);
+  const todayRepCppt = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  const todayShiftsCppt = getPatientTodayShifts(p, todayRepCppt, state.todayIso);
+
+  const renderFlowShiftCol = (shiftName, snap) => {
+    const ico = shiftName === "Pagi" ? "☀️" : "🌙";
+    const ttv = snap ? [
+      snap.suhu != null ? `S ${snap.suhu}°C` : "",
+      snap.sistolik ? `TD ${snap.sistolik}/${snap.diastolik}` : "",
+      snap.nadi ? `N ${snap.nadi}` : "",
+      snap.spo2 ? `SpO2 ${snap.spo2}%` : ""
+    ].filter(Boolean).join(" • ") : "";
+    return `
+      <div class="cppt-flow-col ${snap ? "is-filled" : ""}">
+        <div class="cppt-flow-head">
+          <strong>${ico} Shift ${shiftName} (${formatDateId(state.todayIso)})</strong>
+          ${!isArchivedOnly && canWriteClinical() && p.status === "aktif"
+            ? `<button type="button" class="btn-sm ${snap ? "" : "btn-sm-primary"}" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">${snap ? "✏️ Edit" : `+ Isi ${shiftName}`}</button>`
+            : ""}
+        </div>
+        ${snap ? `
+          <div class="cppt-flow-body">
+            <div><strong>TTV:</strong> ${ttv || "Belum diukur"} ${snap.ewsScore != null ? `• <span class="pill ${snap.ewsScore >= 5 ? "pill-merah" : snap.ewsScore >= 2 ? "pill-kuning" : "pill-hijau"}">EWS ${snap.ewsScore}</span>` : ""}</div>
+            <div><strong>Keluhan:</strong> ${esc(snap.keluhan || "-")}</div>
+            <div><strong>Penanganan:</strong> ${esc(snap.penanganan || "-")}</div>
+            <div><strong>Perkembangan:</strong> ${esc(snap.perkembangan || "-")}</div>
+            <div class="muted-sm" style="margin-top:4px;">🩺 ${esc(snap.petugas || "Tim GSM")} • ${esc(snap.time || "")} WIB</div>
+          </div>
+        ` : `<div class="muted-sm" style="padding:10px 0;">Belum ada input visit shift ${shiftName.toLowerCase()} hari ini.</div>`}
+      </div>
+    `;
+  };
+
+  const todayFlowsheetHtml = `
+    <div class="card-block">
+      <div class="card-block-head">
+        <div>
+          <h3>🏥 Lembar Pantauan Harian RS (Pagi vs Malam) &amp; Statistik Layanan 2026</h3>
+          <p class="muted-sm">Ringkasan cepat visit hari ini + berapa kali penanganan &amp; berobat ke Puskesmas/RS sepanjang 2026</p>
+        </div>
+        <span class="badge-soft">Hari ke-${getEffectiveHariKe(p)}</span>
+      </div>
+      <div class="txref-kpi-grid" style="margin-bottom:12px;">
+        <div class="txref-kpi"><div class="txref-kpi-val">${emrHistory.episodes.length}×</div><div class="txref-kpi-lbl">Total Sakit 2026</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${pTxStats.totalRecordsWithTx}×</div><div class="txref-kpi-lbl">Total Penanganan</div></div>
+        <div class="txref-kpi is-pusk"><div class="txref-kpi-val">${pTxStats.puskesmasVisitsCount}×</div><div class="txref-kpi-lbl">🏥 Berobat Puskesmas</div></div>
+        <div class="txref-kpi is-rs"><div class="txref-kpi-val">${pTxStats.rsKlinikVisitsCount}×</div><div class="txref-kpi-lbl">🚑 Rujuk RS / Klinik</div></div>
+      </div>
+      ${p.status === "aktif" ? `<div class="cppt-flow-grid">${renderFlowShiftCol("Pagi", todayShiftsCppt.pagi)}${renderFlowShiftCol("Malam", todayShiftsCppt.malam)}</div>` : ""}
+    </div>
+  `;
+
   wrap.innerHTML = `
     <div class="cppt-hero">
       <div class="cppt-hero-top">
@@ -1361,6 +1490,7 @@ function renderCppt() {
       ${ctaHtml}
     </div>
 
+    ${todayFlowsheetHtml}
     ${historyCardHtml}
 
     <div class="card-block">
@@ -2378,6 +2508,56 @@ function renderRekap() {
       </div>
     `;
   }
+  // MODUL REKAP PENANGANAN & RUJUKAN PUSKESMAS / RS (Menjawab Tujuan #2)
+  const txRecords = [];
+  (rakerDaily || []).forEach(d => {
+    if (!d?.date || !d.entries) return;
+    for (const [pid, e] of Object.entries(d.entries)) {
+      txRecords.push({
+        date: d.date,
+        patientId: e.patientId || pid,
+        name: e.name || "Pasien",
+        penanganan: e.penanganan || "",
+        hasilBerobat: e.hasilBerobat || "",
+        pagi: e.pagi || null,
+        malam: e.malam || null
+      });
+    }
+  });
+  const txStats = computeTreatmentAndReferralStats(txRecords, { monthPrefix: mId });
+  const txBadgeEl = document.getElementById("rakerTxRefBadge");
+  if (txBadgeEl) txBadgeEl.textContent = `${txStats.puskesmasVisitsCount}× Puskesmas • ${txStats.rsKlinikVisitsCount}× RS/Klinik`;
+  const txGridEl = document.getElementById("rakerTxRefGrid");
+  if (txGridEl) {
+    txGridEl.innerHTML = `
+      <div class="txref-kpi"><div class="txref-kpi-val">${txStats.totalRecordsWithTx}×</div><div class="txref-kpi-lbl">Total Penanganan</div></div>
+      <div class="txref-kpi"><div class="txref-kpi-val">${txStats.obat_mihrob}×</div><div class="txref-kpi-lbl">💊 Obat Mihrob</div></div>
+      <div class="txref-kpi"><div class="txref-kpi-val">${txStats.terapi_gsm}×</div><div class="txref-kpi-lbl">🌿 Terapi GSM</div></div>
+      <div class="txref-kpi is-pusk"><div class="txref-kpi-val">${txStats.puskesmasVisitsCount}×</div><div class="txref-kpi-lbl">🏥 Berobat Puskesmas</div></div>
+      <div class="txref-kpi is-rs"><div class="txref-kpi-val">${txStats.rsKlinikVisitsCount}×</div><div class="txref-kpi-lbl">🚑 Rujuk RS / Klinik</div></div>
+      <div class="txref-kpi"><div class="txref-kpi-val">${txStats.terapi_luar}×</div><div class="txref-kpi-lbl">💆 Terapi Luar</div></div>
+    `;
+  }
+  const txListsEl = document.getElementById("rakerTxRefLists");
+  if (txListsEl) {
+    const renderRefCol = (title, arr, emptyTxt) => `
+      <div class="txref-list-box">
+        <div class="txref-list-head"><strong>${title}</strong><span class="mono">${arr.length} kunjungan</span></div>
+        ${arr.length
+          ? arr.slice(0, 15).map(ev => `
+              <div class="txref-row" ${ev.patientId ? `onclick="app.openCppt('${esc(ev.patientId)}')"` : ""}>
+                <div><strong>${esc(ev.name)}</strong><div class="muted-sm">${esc(ev.detail || "-").slice(0, 85)}</div></div>
+                <span class="mono muted-sm" style="white-space:nowrap;">${formatDateId(ev.date)}</span>
+              </div>
+            `).join("")
+          : `<div class="muted-sm" style="padding:8px 0;">${emptyTxt}</div>`}
+      </div>
+    `;
+    txListsEl.innerHTML =
+      renderRefCol("🏥 Daftar Kunjungan Berobat ke Puskesmas", txStats.puskesmasVisits, "Belum ada kunjungan Puskesmas pada periode ini.") +
+      renderRefCol("🚑 Daftar Rujukan RS / Klinik / Dokter", txStats.rsKlinikVisits, "Belum ada rujukan RS/Klinik pada periode ini.");
+  }
+
   const pillarSvgEl = document.getElementById("rakerPillarSvgChart");
   if (pillarSvgEl) pillarSvgEl.innerHTML = buildFourPillarsSvg(pt);
   document.getElementById("rakerAlamiBadge").textContent = `Pendekatan Alami ${pt.alamiRatioPct}%`;
@@ -3146,7 +3326,7 @@ async function applyVerifiedFisioToCloud() {
 }
 
 function printRakerPdf(scope = "all") {
-  const validScopes = ["all", "p1", "p2", "trend", "p3", "p4", "freq", "p5", "p6"];
+  const validScopes = ["all", "p1", "p2", "trend", "p3", "p4", "freq", "txref", "p5", "p6"];
   const sc = validScopes.includes(scope) ? scope : "all";
   const monthLabel = formatMonthId(state.selectedRakerMonth).toUpperCase();
   const titles = {
@@ -3157,6 +3337,7 @@ function printRakerPdf(scope = "all") {
     p3: `3. DATA SAKIT TERLAMA — ${monthLabel}`,
     p4: `4. DATA SAKIT TERBANYAK & KLASTER — ${monthLabel}`,
     freq: `DATA FREKUENSI SAKIT & RIWAYAT KAMBUH — ${monthLabel}`,
+    txref: `REKAP PENANGANAN & KUNJUNGAN PUSKESMAS / RS — ${monthLabel}`,
     p5: `5. REKAP 4 PILAR PENANGANAN — ${monthLabel}`,
     p6: `6. SLIDE "JIKA..." — ESTIMASI NILAI LAYANAN GSM — ${monthLabel}`
   };
@@ -3448,13 +3629,114 @@ function buildWaText() {
 }
 
 function setWaMode(mode) {
-  state.waMode = mode === "rs" ? "rs" : "pengasuh";
+  state.waMode = ["app", "pengasuh", "rs"].includes(mode) ? mode : "app";
   document.querySelectorAll(".wa-mode-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.wamode === state.waMode);
   });
+  document.getElementById("waModeApp")?.classList.toggle("hidden", state.waMode !== "app");
   document.getElementById("waModePengasuh")?.classList.toggle("hidden", state.waMode !== "pengasuh");
   document.getElementById("waModeRs")?.classList.toggle("hidden", state.waMode !== "rs");
   renderWaReport();
+}
+
+function setWaAppVersion(ver) {
+  state.waAppVersion = ver === "dokter" ? "dokter" : "pengasuh";
+  renderWaAppReport(true);
+  showToast(state.waAppVersion === "dokter"
+    ? "🩺 Versi 1: Format Crosscheck Dokter (SBAR + EWS) siap!"
+    : "📋 Versi 2: Format Grup WA (Pagi + Malam, bebas typo) siap!");
+}
+
+function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = false } = {}) {
+  const active = state.patients.filter(p => p.status === "aktif");
+  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  const { dailyReports: allDaily } = getRakerMergedDataset();
+  if (version === "dokter") {
+    return buildDailyAppDoctorSbar({
+      dateIso: state.todayIso,
+      activePatients: active,
+      todayReport: todayRep,
+      allDailyReports: allDaily,
+      inferPondokRoleFn: inferPondokRole,
+      getEffectiveHariKeFn: getEffectiveHariKe
+    });
+  }
+  return buildDailyAppWaPengasuh({
+    dateIso: state.todayIso,
+    activePatients: active,
+    todayReport: todayRep,
+    inferPondokRoleFn: inferPondokRole,
+    getEffectiveHariKeFn: getEffectiveHariKe,
+    includeTtv,
+    onlyCheckedToday
+  });
+}
+
+function renderWaAppReport(forceOverwrite = false) {
+  const isDoc = state.waAppVersion === "dokter";
+  const includeTtv = document.getElementById("optWaAppIncludeTtv")?.checked || false;
+  const onlyToday = document.getElementById("optWaAppOnlyToday")?.checked || false;
+  const res = composeAppDualWa(state.waAppVersion, { includeTtv, onlyCheckedToday: onlyToday });
+
+  const bDoc = document.getElementById("btnWaAppDoc");
+  const bPng = document.getElementById("btnWaAppPengasuh");
+  if (bDoc) { bDoc.classList.toggle("btn-primary", isDoc); bDoc.classList.toggle("btn-secondary", !isDoc); }
+  if (bPng) { bPng.classList.toggle("btn-primary", !isDoc); bPng.classList.toggle("btn-secondary", isDoc); }
+  document.getElementById("waAppOptsWrap")?.classList.toggle("hidden", isDoc);
+
+  const badge = document.getElementById("waAppCountBadge");
+  if (badge) badge.textContent = `${res.count} pasien aktif`;
+  const hdr = document.getElementById("waAppDraftHeader");
+  if (hdr) {
+    hdr.textContent = isDoc
+      ? "🩺 Versi 1: Crosscheck Dokter (SBAR + EWS + Riwayat RM)"
+      : "📋 Versi 2: Laporan Grup WA (Pagi + Malam — Auto Bebas Typo)";
+  }
+  const ta = document.getElementById("waAppEditableReport");
+  if (ta && (forceOverwrite || !ta.value.trim())) {
+    ta.value = res.text;
+  }
+}
+
+// 1-Click Daily WA Send Modal directly from Tab Hari Ini
+function openDailyWaModal(version = "pengasuh") {
+  state.dailyWaModalVersion = version === "dokter" ? "dokter" : "pengasuh";
+  refreshDailyWaModalText();
+  document.getElementById("modalDailyWaSend").classList.remove("hidden");
+}
+
+function switchDailyWaModalVersion(version) {
+  state.dailyWaModalVersion = version === "dokter" ? "dokter" : "pengasuh";
+  refreshDailyWaModalText();
+}
+
+function refreshDailyWaModalText() {
+  const isDoc = state.dailyWaModalVersion === "dokter";
+  const includeTtv = document.getElementById("optModalWaTtv")?.checked || false;
+  const onlyToday = document.getElementById("optModalWaOnlyToday")?.checked || false;
+  const res = composeAppDualWa(state.dailyWaModalVersion, { includeTtv, onlyCheckedToday: onlyToday });
+
+  const bDoc = document.getElementById("btnModalWaDoc");
+  const bPng = document.getElementById("btnModalWaPengasuh");
+  if (bDoc) { bDoc.classList.toggle("btn-primary", isDoc); bDoc.classList.toggle("btn-secondary", !isDoc); }
+  if (bPng) { bPng.classList.toggle("btn-primary", !isDoc); bPng.classList.toggle("btn-secondary", isDoc); }
+  document.getElementById("dailyWaModalOpts")?.classList.toggle("hidden", isDoc);
+  document.getElementById("dailyWaModalTitle").textContent = isDoc
+    ? `🩺 Versi 1: Crosscheck Dokter (${res.count} pasien)`
+    : `📋 Versi 2: Laporan Grup WA (${res.count} pasien)`;
+  document.getElementById("dailyWaModalText").value = res.text;
+}
+
+function copyDailyWaModalText() {
+  const txt = document.getElementById("dailyWaModalText")?.value || "";
+  navigator.clipboard.writeText(txt)
+    .then(() => showToast("📋 Laporan WA berhasil disalin!"))
+    .catch(() => showToast("❌ Gagal menyalin otomatis, silakan salin manual"));
+}
+
+function sendDailyWaModalToWa() {
+  const txt = document.getElementById("dailyWaModalText")?.value || "";
+  window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, "_blank", "noopener");
 }
 
 function handleWaQuickFile(event) {
@@ -3696,6 +3978,12 @@ async function saveWaQuickToCloud() {
 }
 
 function getActiveWaOutputText() {
+  if (state.waMode === "app") {
+    const ta = document.getElementById("waAppEditableReport");
+    if (ta && ta.value.trim()) return ta.value;
+    renderWaAppReport(true);
+    return document.getElementById("waAppEditableReport")?.value || "";
+  }
   if (state.waMode === "pengasuh") {
     const editEl = document.getElementById("waEditableReport");
     if (editEl && editEl.value.trim()) return editEl.value;
@@ -3706,38 +3994,138 @@ function getActiveWaOutputText() {
 }
 
 function renderWaReport() {
-  if (state.waMode === "pengasuh") {
+  if (state.waMode === "app") {
+    renderWaAppReport(true);
+  } else if (state.waMode === "pengasuh") {
     processWaQuickCheck(false);
   } else {
     document.getElementById("waPreviewText").textContent = buildWaText();
   }
 }
 
-// ==================== WRITE OPERATIONS (ATOMIC CLOUD SYNC) ====================
-function openCheckinModal(patientId) {
+// ==================== WRITE OPERATIONS (HOSPITAL ROUNDING + ATOMIC CLOUD SYNC) ====================
+function renderCheckinQuickChips() {
+  const kelWrap = document.getElementById("ciKeluhanChips");
+  if (kelWrap) {
+    kelWrap.innerHTML = KELUHAN_QUICK_TAGS.map(tag => {
+      const active = state.ciSelectedKeluhanTags.includes(tag);
+      return `<button type="button" class="qtag-chip ${active ? "active" : ""}" onclick="app.toggleCiKeluhanTag('${esc(tag)}')">${active ? "✓ " : "+ "}${esc(tag)}</button>`;
+    }).join("");
+  }
+  const tinWrap = document.getElementById("ciTindakanChips");
+  if (tinWrap) {
+    tinWrap.innerHTML = TINDAKAN_CATEGORIES.map(cat => {
+      const active = state.ciSelectedTindakanTags.includes(cat.id);
+      return `<button type="button" class="qtag-chip ${active ? "active" : ""}" title="${esc(cat.hint)}" onclick="app.toggleCiTindakanTag('${esc(cat.id)}')">${active ? "✓ " : ""}${cat.label}</button>`;
+    }).join("");
+  }
+  const perkWrap = document.getElementById("ciPerkembanganChips");
+  if (perkWrap) {
+    perkWrap.innerHTML = PERKEMBANGAN_QUICK_TAGS.map(txt =>
+      `<button type="button" class="qtag-chip" onclick="app.pickCiPerkembanganTag('${esc(txt)}')">${esc(txt)}</button>`
+    ).join("");
+  }
+}
+
+function toggleCiKeluhanTag(tag) {
+  const idx = state.ciSelectedKeluhanTags.indexOf(tag);
+  const el = document.getElementById("ciKeluhan");
+  if (idx >= 0) {
+    state.ciSelectedKeluhanTags.splice(idx, 1);
+  } else {
+    state.ciSelectedKeluhanTags.push(tag);
+    if (el) {
+      const cur = el.value.trim();
+      if (!cur.toLowerCase().includes(tag.toLowerCase())) {
+        el.value = cur ? `${cur}, ${tag.toLowerCase()}` : tag;
+      }
+    }
+  }
+  renderCheckinQuickChips();
+  evaluateLiveFormFlags();
+}
+
+function toggleCiTindakanTag(catId) {
+  const idx = state.ciSelectedTindakanTags.indexOf(catId);
+  if (idx >= 0) state.ciSelectedTindakanTags.splice(idx, 1);
+  else {
+    state.ciSelectedTindakanTags.push(catId);
+    const penEl = document.getElementById("ciPenanganan");
+    if (penEl && !penEl.value.trim()) {
+      if (catId === "puskesmas") penEl.value = "Berobat ke Puskesmas";
+      else if (catId === "rs_klinik") penEl.value = "Rujuk ke RS / Klinik";
+      else if (catId === "istirahat") penEl.value = "Istirahat & kompres hangat";
+    }
+  }
+  renderCheckinQuickChips();
+}
+
+function pickCiPerkembanganTag(txt) {
+  const el = document.getElementById("ciPerkembangan");
+  if (el) el.value = txt;
+  const trendEl = document.getElementById("ciTrend");
+  if (trendEl) {
+    if (/membaik|tidak demam|berkurang/i.test(txt)) trendEl.value = "membaik";
+    else if (/meningkat|evaluasi/i.test(txt)) trendEl.value = "waspada";
+    else trendEl.value = "stabil";
+  }
+}
+
+function setCheckinModalShift(shift) {
+  const sh = shift === "Malam" ? "Malam" : "Pagi";
+  document.getElementById("ciShiftValue").value = sh;
+  document.getElementById("ciBtnShiftPagi")?.classList.toggle("active", sh === "Pagi");
+  document.getElementById("ciBtnShiftMalam")?.classList.toggle("active", sh === "Malam");
+
+  const pid = document.getElementById("ciPatientId").value;
+  const p = state.patients.find(x => x.id === pid);
+  if (!p) return;
+  const hariKe = getEffectiveHariKe(p);
+  document.getElementById("ciModalTitle").textContent = `Visit ${sh} (Standar RS) — ${p.name}`;
+  document.getElementById("ciModalSub").textContent = `RM: ${p.id} • ${p.divisi} • Hari ke-${hariKe} • Petugas: ${state.profile.name}`;
+
+  // Pre-fill if this shift already has data today!
+  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  const shifts = getPatientTodayShifts(p, todayRep, state.todayIso);
+  const existing = sh === "Pagi" ? shifts.pagi : shifts.malam;
+
+  document.getElementById("ciSuhu").value = existing?.suhu ?? "";
+  document.getElementById("ciNadi").value = existing?.nadi ?? "";
+  document.getElementById("ciSistolik").value = existing?.sistolik ?? "";
+  document.getElementById("ciDiastolik").value = existing?.diastolik ?? "";
+  document.getElementById("ciRr").value = existing?.rr ?? "";
+  document.getElementById("ciSpo2").value = existing?.spo2 ?? "";
+  document.getElementById("ciKesadaran").value = existing?.kesadaran || "Sadar";
+  document.getElementById("ciNyeri").value = existing?.nyeri ?? "";
+  document.getElementById("ciKeluhan").value = existing?.keluhan || "";
+  document.getElementById("ciPenanganan").value = existing?.penanganan || "";
+  document.getElementById("ciHasilBerobat").value = existing?.hasilBerobat || "";
+  document.getElementById("ciPerkembangan").value = existing?.perkembangan || "";
+  document.getElementById("ciCatatan").value = existing?.catatan || "";
+
+  state.ciSelectedTindakanTags = existing ? inferTindakanTags(existing.penanganan || "", existing.tindakanTags) : [];
+  state.ciSelectedKeluhanTags = existing?.keluhanTags ? [...existing.keluhanTags] : [];
+  renderCheckinQuickChips();
+  evaluateLiveFormFlags();
+}
+
+function openCheckinModal(patientId, preferredShift = null) {
   if (!canWriteClinical()) return;
   const p = state.patients.find(x => x.id === patientId);
   if (!p) return;
   const prev = p.latestCheckin || {};
-  const hariKe = getEffectiveHariKe(p);
 
   document.getElementById("ciPatientId").value = p.id;
-  document.getElementById("ciModalTitle").textContent = `Cek Shift ${state.currentShift} — ${p.name}`;
-  document.getElementById("ciModalSub").textContent = `${p.id} • ${p.divisi} • Hari ke-${hariKe} • Petugas: ${state.profile.name}`;
-
-  ["ciSuhu", "ciNadi", "ciSistolik", "ciDiastolik", "ciRr", "ciSpo2", "ciKeluhan", "ciPerkembangan", "ciPenanganan", "ciCatatan"].forEach(id => {
-    document.getElementById(id).value = "";
-  });
-
   document.getElementById("refSuhu").textContent = prev.suhu != null ? `Sblm: ${prev.suhu}°C` : "Sblm: kosong";
   document.getElementById("refNadi").textContent = prev.nadi != null ? `Sblm: ${prev.nadi}x/m` : "Sblm: kosong";
   document.getElementById("refTensi").textContent = prev.sistolik != null ? `Sblm: ${prev.sistolik}/${prev.diastolik}` : "Sblm: kosong";
   document.getElementById("refKeluhan").textContent = `Keluhan sebelumnya: ${prev.keluhan || "-"}`;
-  document.getElementById("refPenanganan").textContent = `Obat sebelumnya: ${prev.penanganan || "-"}`;
+  document.getElementById("refPenanganan").textContent = `Penanganan sebelumnya: ${prev.penanganan || "-"}`;
 
   document.getElementById("ciTrend").value = p.trend || "stabil";
   document.getElementById("ciTriage").value = p.triage === "sembuh" ? "hijau" : p.triage;
-  document.getElementById("ciLiveAlert").classList.add("hidden");
+
+  setCheckinModalShift(preferredShift || state.currentShift);
   document.getElementById("modalCheckin").classList.remove("hidden");
 }
 
@@ -3748,14 +4136,29 @@ function evaluateLiveFormFlags() {
   const diastolik = parseInt(document.getElementById("ciDiastolik").value, 10) || null;
   const rr = parseInt(document.getElementById("ciRr").value, 10) || null;
   const spo2 = parseInt(document.getElementById("ciSpo2").value, 10) || null;
+  const kesadaran = document.getElementById("ciKesadaran")?.value || "Sadar";
+  const nyeriRaw = document.getElementById("ciNyeri")?.value;
+  const nyeri = nyeriRaw !== "" && nyeriRaw != null ? parseInt(nyeriRaw, 10) : null;
   const keluhan = document.getElementById("ciKeluhan").value || "";
 
-  const flags = computeFlagsFromCheckin({ suhu, nadi, sistolik, diastolik, rr, spo2 }, keluhan, 1);
+  const ews = computeEwsNews2({ suhu, sistolik, diastolik, nadi, rr, spo2, kesadaran, nyeri });
+  const ewsEl = document.getElementById("ciEwsBadge");
+  if (ewsEl) {
+    ewsEl.className = `pill pill-${ews.level}`;
+    ewsEl.textContent = `EWS ${ews.score} • ${ews.level === "merah" ? "Prioritas Dokter" : ews.level === "kuning" ? "Observasi" : "Stabil"}`;
+  }
+
+  const flags = Array.from(new Set([
+    ...computeFlagsFromCheckin({ suhu, nadi, sistolik, diastolik, rr, spo2 }, keluhan, 1),
+    ...ews.reasons
+  ]));
   const alertBox = document.getElementById("ciLiveAlert");
   if (flags.length > 0) {
     alertBox.classList.remove("hidden");
-    alertBox.innerHTML = `🚨 <strong>Deteksi Red Flag Otomatis:</strong> ${flags.join(" • ")} → Triase disarankan <strong>🔴 Merah</strong>.`;
-    document.getElementById("ciTriage").value = "merah";
+    alertBox.innerHTML = `🚨 <strong>Peringatan Klinis RS (EWS ${ews.score}):</strong> ${flags.join(" • ")}`;
+    if (ews.level === "merah" || /Takikardia|Hipotensi|Demam Tinggi|Mimisan|Napas Berat|kesadaran/i.test(flags.join(" "))) {
+      document.getElementById("ciTriage").value = "merah";
+    }
   } else {
     alertBox.classList.add("hidden");
   }
@@ -3772,21 +4175,32 @@ async function submitCheckin(e) {
     const p = state.patients.find(x => x.id === pid);
     if (!p) return;
 
+    const shiftVal = document.getElementById("ciShiftValue")?.value === "Malam" ? "Malam" : "Pagi";
     const suhu = parseFloat(document.getElementById("ciSuhu").value) || null;
     const nadi = parseInt(document.getElementById("ciNadi").value, 10) || null;
     const sistolik = parseInt(document.getElementById("ciSistolik").value, 10) || null;
     const diastolik = parseInt(document.getElementById("ciDiastolik").value, 10) || null;
     const rr = parseInt(document.getElementById("ciRr").value, 10) || null;
     const spo2 = parseInt(document.getElementById("ciSpo2").value, 10) || null;
-    const keluhan = document.getElementById("ciKeluhan").value.trim().slice(0, 500);
-    const perkembangan = document.getElementById("ciPerkembangan").value.trim().slice(0, 400);
-    const penanganan = document.getElementById("ciPenanganan").value.trim().slice(0, 500);
-    const catatan = document.getElementById("ciCatatan").value.trim().slice(0, 400);
+    const kesadaran = document.getElementById("ciKesadaran")?.value || "Sadar";
+    const nyeriRaw = document.getElementById("ciNyeri")?.value;
+    const nyeri = nyeriRaw !== "" && nyeriRaw != null ? Math.max(0, Math.min(10, parseInt(nyeriRaw, 10))) : null;
+
+    // Auto-fix typos & normalize field staff text before saving!
+    const keluhan = (cleanMedicalText(document.getElementById("ciKeluhan").value) || "-").slice(0, 500);
+    const perkembangan = cleanMedicalText(document.getElementById("ciPerkembangan").value).slice(0, 400);
+    const penanganan = (cleanMedicalText(document.getElementById("ciPenanganan").value) || "-").slice(0, 500);
+    const hasilBerobat = cleanMedicalText(document.getElementById("ciHasilBerobat")?.value || p.latestCheckin?.hasilBerobat || "").slice(0, 500);
+    const catatan = cleanMedicalText(document.getElementById("ciCatatan").value).slice(0, 400);
     const trend = document.getElementById("ciTrend").value;
     const triage = document.getElementById("ciTriage").value;
 
+    const ews = computeEwsNews2({ suhu, sistolik, diastolik, nadi, rr, spo2, kesadaran, nyeri });
+    const tindakanTags = inferTindakanTags(`${penanganan} ${hasilBerobat}`, state.ciSelectedTindakanTags).slice(0, 10);
+    const keluhanTags = state.ciSelectedKeluhanTags.slice(0, 15);
+
     const hariKe = getEffectiveHariKe(p);
-    const cid = `${state.todayIso}_${state.currentShift}`;
+    const cid = `${state.todayIso}_${shiftVal}`;
     const timeStr = nowTimeStr();
     const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null || rr != null || spo2 != null);
 
@@ -3797,26 +4211,33 @@ async function submitCheckin(e) {
     const checkinDoc = {
       id: cid,
       date: state.todayIso,
-      shift: state.currentShift,
+      shift: shiftVal,
       time: timeStr,
       petugas: state.profile.name.slice(0, 100),
       hariKe,
       keluhan,
       penanganan,
       keterangan: `${hariKe} hari`,
-      hasilBerobat: p.latestCheckin?.hasilBerobat || "",
+      hasilBerobat,
       perkembangan,
       catatan,
       locationNote: "",
       suhu, sistolik, diastolik, nadi, rr, spo2, asamUrat: null,
+      kesadaran,
+      nyeri,
+      ewsScore: ews.score,
+      tindakanTags,
+      keluhanTags,
       ttvVerified,
       createdBy: preservedCreator,
       updatedAt: new Date().toISOString()
     };
 
     const flags = computeFlagsFromCheckin(checkinDoc, keluhan, hariKe);
-    const alreadyCheckedThisShift = isCheckedThisShift(p);
-    const newCount = (p.checkinCount || 0) + (alreadyCheckedThisShift ? 0 : 1);
+    const existingDay = state.dailyReports.find(d => d.date === state.todayIso);
+    const prevEntry = existingDay?.entries?.[p.id] || {};
+    const alreadyHadThisShift = Boolean(shiftVal === "Pagi" ? prevEntry.pagi : prevEntry.malam);
+    const newCount = (p.checkinCount || 0) + (alreadyHadThisShift ? 0 : 1);
 
     const patientUpdate = {
       id: p.id,
@@ -3844,7 +4265,7 @@ async function submitCheckin(e) {
       latestCheckin: checkinDoc,
       lastShiftChecked: {
         date: state.todayIso,
-        shift: state.currentShift,
+        shift: shiftVal,
         time: timeStr,
         petugas: state.profile.name,
         ttvVerified
@@ -3853,19 +4274,36 @@ async function submitCheckin(e) {
       updatedBy: state.profile.email
     };
 
-    // Update dailyReports atomically using merge on entries map (5-phone concurrent safe!)
-    const existingDay = state.dailyReports.find(d => d.date === state.todayIso);
+    // Preserve BOTH Pagi and Malam snapshots inside dailyReports/{todayIso}.entries[patientId]!
     const mergedEntries = { ...(existingDay?.entries || {}) };
-    const prevEntryShifts = mergedEntries[p.id]?.shifts || [];
+    const prevEntryShifts = prevEntry.shifts || [];
+    const shiftSnap = {
+      keluhan,
+      penanganan,
+      perkembangan,
+      catatan,
+      hasilBerobat,
+      suhu, sistolik, diastolik, nadi, rr, spo2,
+      kesadaran, nyeri,
+      ewsScore: ews.score,
+      tindakanTags,
+      time: timeStr,
+      petugas: state.profile.name.slice(0, 80)
+    };
     mergedEntries[p.id] = {
+      ...prevEntry,
       patientId: p.id,
       name: p.name,
       divisi: p.divisi,
-      keluhan: keluhan.slice(0, 120),
-      suhu: suhu ?? mergedEntries[p.id]?.suhu ?? null,
-      shifts: Array.from(new Set([...prevEntryShifts, state.currentShift]))
+      keluhan: keluhan.slice(0, 140),
+      penanganan: penanganan.slice(0, 140),
+      hasilBerobat: hasilBerobat.slice(0, 140),
+      hariKe,
+      suhu: suhu ?? prevEntry.suhu ?? null,
+      shifts: Array.from(new Set([...prevEntryShifts, shiftVal])),
+      ...(shiftVal === "Pagi" ? { pagi: shiftSnap } : { malam: shiftSnap })
     };
-    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), state.currentShift]));
+    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), shiftVal]));
 
     const batch = writeBatch(db);
     batch.set(doc(db, "patients", p.id, "checkins", cid), checkinDoc);
@@ -3881,7 +4319,7 @@ async function submitCheckin(e) {
     await batch.commit();
 
     closeModal("modalCheckin");
-    showToast(`☁️ Cek Shift ${state.currentShift} ${p.name} tersinkron ke semua HP!`);
+    showToast(`☁️ Visit ${shiftVal} ${p.name} tersimpan (EWS ${ews.score}) — siap kirim WA!`);
   } catch (err) {
     console.error("Submit checkin error:", err);
     showToast("❌ Gagal menyimpan: " + err.message);
@@ -4317,13 +4755,15 @@ window.app = {
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,
   printRakerPdf, exportRakerCsv,
-  openCheckinModal, evaluateLiveFormFlags, submitCheckin,
+  openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
   openNewPatientModal, onNewPatientGroupChange, submitNewPatient,
   openDischargeModal, submitDischarge,
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
-  setWaMode, setWaOutputType, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
+  setWaMode, setWaAppVersion, renderWaAppReport,
+  openDailyWaModal, switchDailyWaModalVersion, refreshDailyWaModalText, copyDailyWaModalText, sendDailyWaModalToWa,
+  setWaOutputType, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
   openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
   openResumeMedisModal, copyResumeMedisWa, printResumeMedisPdf,
   seedNovemberToCloud, renderDashboard, renderWaReport,

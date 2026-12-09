@@ -322,7 +322,7 @@ service cloud.firestore {
              (!('dischargedDate' in data) || data.dischargedDate == null ||
                (data.dischargedDate is string && data.dischargedDate.size() == 10)) &&
              (!('latestCheckin' in data) || data.latestCheckin == null ||
-               (data.latestCheckin is map && data.latestCheckin.size() <= 28)) &&
+               (data.latestCheckin is map && data.latestCheckin.size() <= 35)) &&
              (!('lastShiftChecked' in data) || data.lastShiftChecked == null ||
                (data.lastShiftChecked is map && data.lastShiftChecked.size() <= 10)) &&
              (!('updatedAt' in data) || data.updatedAt is timestamp ||
@@ -335,6 +335,7 @@ service cloud.firestore {
                'keluhan', 'penanganan', 'keterangan', 'hasilBerobat',
                'perkembangan', 'catatan', 'locationNote',
                'suhu', 'sistolik', 'diastolik', 'nadi', 'rr', 'spo2', 'asamUrat',
+               'kesadaran', 'nyeri', 'ewsScore', 'tindakanTags', 'keluhanTags',
                'ttvVerified', 'createdBy', 'doctorOrder', 'doctorName', 'doctorVerifiedAt', 'updatedAt'
              ]) &&
              data.keys().hasAll([
@@ -355,6 +356,11 @@ service cloud.firestore {
              (!('perkembangan' in data) || (data.perkembangan is string && data.perkembangan.size() <= 500)) &&
              (!('catatan' in data) || (data.catatan is string && data.catatan.size() <= 500)) &&
              (!('locationNote' in data) || (data.locationNote is string && data.locationNote.size() <= 120)) &&
+             (!('kesadaran' in data) || data.kesadaran in ['Sadar', 'Lemah', 'Mengantuk', 'Bingung']) &&
+             (!('nyeri' in data) || data.nyeri == null || (data.nyeri is int && data.nyeri >= 0 && data.nyeri <= 10)) &&
+             (!('ewsScore' in data) || data.ewsScore == null || (data.ewsScore is int && data.ewsScore >= 0 && data.ewsScore <= 20)) &&
+             (!('tindakanTags' in data) || (data.tindakanTags is list && data.tindakanTags.size() <= 10)) &&
+             (!('keluhanTags' in data) || (data.keluhanTags is list && data.keluhanTags.size() <= 15)) &&
              (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120)) &&
              (!('doctorOrder' in data) || (data.doctorOrder is string && data.doctorOrder.size() <= 500)) &&
              (!('doctorName' in data) || (data.doctorName is string && data.doctorName.size() <= 100)) &&

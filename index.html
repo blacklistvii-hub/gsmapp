@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=31" />
+  <link rel="stylesheet" href="styles.css?v=32" />
 </head>
 <body>
 
@@ -129,15 +129,28 @@
         <div class="progress-card">
           <div class="progress-head">
             <div>
-              <div class="progress-title" id="progressTitle">Progress Pengecekan Shift</div>
-              <div class="progress-sub">Otomatis sinkron ke semua HP petugas secara real-time (anti dobel cek &amp; anti copy-paste)</div>
+              <div class="progress-title" id="progressTitle">Progress Visit Harian RS</div>
+              <div class="progress-sub">Tim GSM langsung isi di aplikasi → otomatis jadi 2 laporan WA (Dokter &amp; Grup Pengasuh) tanpa typo</div>
             </div>
             <div class="progress-pct" id="progressPct">0%</div>
           </div>
           <div class="progress-track">
             <div class="progress-fill" id="progressFill" style="width: 0%"></div>
           </div>
+          <div id="progressDualShifts" class="dual-shift-strip"></div>
           <div class="progress-foot" id="progressFoot"></div>
+        </div>
+
+        <!-- 1-CLICK DUAL WA HUB (TERIMA BERES: DOKTER & GRUP WA) -->
+        <div class="rs-wa-hub no-print">
+          <div class="rs-wa-hub-info">
+            <strong>📤 Laporan Siap Kirim WA (Otomatis Sortir &amp; Bebas Typo)</strong>
+            <div class="muted-sm">Hasil cek Pagi &amp; Malam dari Tim GSM langsung digabung jadi 2 versi:</div>
+          </div>
+          <div class="rs-wa-hub-btns">
+            <button type="button" class="btn-secondary rs-wa-btn" onclick="app.openDailyWaModal('dokter')">🩺 Versi 1: Crosscheck Dokter (WA)</button>
+            <button type="button" class="btn-whatsapp rs-wa-btn" onclick="app.openDailyWaModal('pengasuh')">📋 Versi 2: Laporan Grup WA</button>
+          </div>
         </div>
 
         <div id="alertClusterCard" class="alert-banner hidden"></div>
@@ -325,6 +338,22 @@
           <div id="rakerFreqList" class="freq-list"></div>
         </div>
 
+        <!-- MODUL REKAP PENANGANAN & RUJUKAN PUSKESMAS / RS -->
+        <div class="card-block" id="rakerSecTxRef">
+          <div class="card-block-head">
+            <div>
+              <h3>🏥 Rekap Penanganan &amp; Kunjungan Berobat (Puskesmas / RS)</h3>
+              <p class="muted-sm">Hitung otomatis berapa kali penanganan GSM, obat mihrob, terapi luar, berobat ke Puskesmas, &amp; rujukan RS/Klinik</p>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="badge-soft" id="rakerTxRefBadge">0 Puskesmas • 0 RS</span>
+              <button class="btn-sm btn-print-sec no-print" onclick="app.printRakerPdf('txref')" title="Cetak PDF khusus Rekap Penanganan & Puskesmas">🖨️ PDF Penanganan</button>
+            </div>
+          </div>
+          <div id="rakerTxRefGrid" class="txref-kpi-grid"></div>
+          <div id="rakerTxRefLists" class="txref-lists"></div>
+        </div>
+
         <!-- MODUL 5: REKAP 4 PILAR PENANGANAN + RASIO HERBAL VS KIMIA (SLIDE 3, 6, 15) -->
         <div class="card-block" id="rakerSec5">
           <div class="card-block-head">
@@ -370,12 +399,53 @@
 
         <!-- Mode Selector -->
         <div class="fin-subtabs no-print" style="margin-bottom:12px;">
-          <button type="button" class="fin-subtab-btn wa-mode-btn active" data-wamode="pengasuh" onclick="app.setWaMode('pengasuh')">📋 Resmi Grup Pengasuh + Cek Cepat</button>
+          <button type="button" class="fin-subtab-btn wa-mode-btn active" data-wamode="app" onclick="app.setWaMode('app')">🏥 Otomatis dari Input Aplikasi (Pagi + Malam)</button>
+          <button type="button" class="fin-subtab-btn wa-mode-btn" data-wamode="pengasuh" onclick="app.setWaMode('pengasuh')">⚡ Paste / Upload Teks Petugas</button>
           <button type="button" class="fin-subtab-btn wa-mode-btn" data-wamode="rs" onclick="app.setWaMode('rs')">🩺 Ringkas Triase RS</button>
         </div>
 
+        <!-- MODE 0 (UTAMA): OTOMATIS DARI INPUT APLIKASI (TERIMA BERES 2 VERSI) -->
+        <div id="waModeApp">
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>🏥 Laporan Otomatis dari Visit Harian Aplikasi</h3>
+                <p class="muted-sm">Otomatis menggabungkan input <strong>Pagi + Malam</strong>, mengurutkan struktur Pondok, dan merapikan typo — tinggal klik kirim ke WA!</p>
+              </div>
+              <span class="badge-soft" id="waAppCountBadge">0 pasien</span>
+            </div>
+            <div class="wa-quick-btn-row" style="margin-top:4px;">
+              <button type="button" class="btn-secondary wa-out-btn" id="btnWaAppDoc" onclick="app.setWaAppVersion('dokter')">🩺 Versi 1: Crosscheck Dokter (SBAR + EWS)</button>
+              <button type="button" class="btn-primary wa-out-btn" id="btnWaAppPengasuh" onclick="app.setWaAppVersion('pengasuh')">📋 Versi 2: Laporan Grup WA (Pagi + Malam)</button>
+            </div>
+            <div id="waAppOptsWrap" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #E2E8F0;">
+              <label class="toggle-row" style="margin:0;font-size:12.5px;">
+                <input type="checkbox" id="optWaAppIncludeTtv" onchange="app.renderWaAppReport(true)" />
+                <span>Sertakan baris TTV (Suhu / Tensi / Nadi) di laporan Grup WA</span>
+              </label>
+              <label class="toggle-row" style="margin:0;font-size:12.5px;">
+                <input type="checkbox" id="optWaAppOnlyToday" onchange="app.renderWaAppReport(true)" />
+                <span>Hanya pasien yang sudah dicek hari ini</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="wa-actions">
+            <button type="button" class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Salin Laporan Siap WA</button>
+            <button type="button" class="btn-whatsapp btn-full" onclick="app.openWhatsApp()">📤 Kirim Langsung ke WhatsApp</button>
+          </div>
+
+          <div class="wa-preview-shell">
+            <div class="wa-preview-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="waAppDraftHeader">📋 Versi 2: Laporan Grup WA (Pagi + Malam — Auto Bebas Typo)</span>
+              <button type="button" class="btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.3);" onclick="app.renderWaAppReport(true)">↺ Susun Ulang</button>
+            </div>
+            <textarea id="waAppEditableReport" class="wa-edit-textarea" rows="20" spellcheck="false"></textarea>
+          </div>
+        </div>
+
         <!-- MODE 1: RESMI GRUP PENGASUH + UPLOAD/PASTE CEK CEPAT -->
-        <div id="waModePengasuh">
+        <div id="waModePengasuh" class="hidden">
           <div class="card-block">
             <div class="card-block-head">
               <div>
@@ -681,30 +751,36 @@
     </nav>
   </div>
 
-  <!-- ==================== MODAL: INPUT CEK HARIAN (SOAP) ==================== -->
+  <!-- ==================== MODAL: INPUT VISIT HARIAN STANDAR RS (SOAP + EWS) ==================== -->
   <div id="modalCheckin" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalCheckin')">
-    <div class="modal-sheet" role="dialog" aria-modal="true">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:620px;">
       <div class="modal-header">
         <div>
-          <h3 id="ciModalTitle">Input Cek Harian (SOAP)</h3>
+          <h3 id="ciModalTitle">Form Visit Harian Standar RS</h3>
           <div class="muted-sm" id="ciModalSub">Pasien • Shift</div>
         </div>
         <button class="close-x" onclick="app.closeModal('modalCheckin')">×</button>
       </div>
       <form id="checkinForm" class="modal-body" onsubmit="app.submitCheckin(event)">
         <input type="hidden" id="ciPatientId" />
+        <input type="hidden" id="ciShiftValue" value="Pagi" />
 
-        <div class="info-strip-soap">
-          🛡️ <strong>Anti-Copy-Paste:</strong> Isi hasil pemeriksaan aktual hari ini. Data langsung tersinkron ke semua HP Tim GSM.
+        <div class="ci-shift-bar">
+          <span style="font-size:12px;font-weight:700;color:#334155;">Shift Pengecekan:</span>
+          <div class="shift-toggle" role="group">
+            <button type="button" id="ciBtnShiftPagi" class="shift-btn active" onclick="app.setCheckinModalShift('Pagi')">☀️ Pagi</button>
+            <button type="button" id="ciBtnShiftMalam" class="shift-btn" onclick="app.setCheckinModalShift('Malam')">🌙 Malam</button>
+          </div>
+          <span id="ciEwsBadge" class="pill pill-hijau" style="margin-left:auto;">EWS 0 • Stabil</span>
         </div>
 
         <div id="ciLiveAlert" class="live-redflag hidden"></div>
 
-        <div class="form-section-title">O — Tanda Vital (TTV) Aktual</div>
+        <div class="form-section-title">O — Pemeriksaan Fisik &amp; Tanda Vital (Standar RS / NEWS2)</div>
         <div class="vitals-grid">
           <div class="form-group">
             <label>Suhu (°C)</label>
-            <input type="number" step="0.1" min="34" max="43" id="ciSuhu" placeholder="36.5" oninput="app.evaluateLiveFormFlags()" />
+            <input type="number" step="0.1" min="30" max="43" id="ciSuhu" placeholder="36.5" oninput="app.evaluateLiveFormFlags()" />
             <small class="ref-hint" id="refSuhu"></small>
           </div>
           <div class="form-group">
@@ -725,7 +801,7 @@
           <div class="form-group">
             <label>Napas / RR (x/mnt)</label>
             <input type="number" min="8" max="70" id="ciRr" placeholder="18" oninput="app.evaluateLiveFormFlags()" />
-            <small class="ref-hint">Wajib jk sesak/bayi</small>
+            <small class="ref-hint">Normal 12–20</small>
           </div>
           <div class="form-group">
             <label>SpO2 (%)</label>
@@ -733,51 +809,73 @@
             <small class="ref-hint">Normal ≥95%</small>
           </div>
         </div>
-
-        <div class="form-section-title">S — Subjektif (Keluhan Hari Ini)</div>
-        <div class="form-group">
-          <textarea id="ciKeluhan" rows="2" required placeholder="Contoh: Demam sudah turun, masih sedikit pusing dan batuk..." oninput="app.evaluateLiveFormFlags()"></textarea>
-          <small class="ref-hint" id="refKeluhan"></small>
-        </div>
-
-        <div class="form-section-title">A — Asesmen &amp; Perkembangan</div>
-        <div class="two-col">
+        <div class="two-col" style="margin-top:4px;">
           <div class="form-group">
-            <label>Tren Dibanding Kemarin</label>
-            <select id="ciTrend">
-              <option value="membaik">⬆️ Membaik</option>
-              <option value="stabil">➡️ Stabil / Tetap</option>
-              <option value="waspada">⬇️ Memburuk / Waspada</option>
+            <label>Kesadaran (AVPU)</label>
+            <select id="ciKesadaran" onchange="app.evaluateLiveFormFlags()">
+              <option value="Sadar">✅ Sadar Penuh (Alert)</option>
+              <option value="Lemah">🟡 Lemah / Lesu</option>
+              <option value="Mengantuk">🔴 Sangat Mengantuk</option>
+              <option value="Bingung">🔴 Bingung / Disorientasi</option>
             </select>
           </div>
           <div class="form-group">
-            <label>Level Triase</label>
+            <label>Skala Nyeri (0–10)</label>
+            <input type="number" min="0" max="10" id="ciNyeri" placeholder="0 = tidak nyeri, 10 = berat" oninput="app.evaluateLiveFormFlags()" />
+          </div>
+        </div>
+
+        <div class="form-section-title">S — Keluhan Shift Ini (Ketuk Cepat / Tulis Bebas — Auto Bebas Typo)</div>
+        <div id="ciKeluhanChips" class="quick-tag-grid"></div>
+        <div class="form-group" style="margin-top:6px;">
+          <textarea id="ciKeluhan" rows="2" required placeholder="Ketuk tag di atas atau tulis keluhan aktual..." oninput="app.evaluateLiveFormFlags()"></textarea>
+          <small class="ref-hint" id="refKeluhan"></small>
+        </div>
+
+        <div class="form-section-title">P — Penanganan &amp; Rujukan (Otomatis Terhitung di Raker)</div>
+        <div id="ciTindakanChips" class="quick-tag-grid"></div>
+        <div class="form-group" style="margin-top:6px;">
+          <label>Rincian Obat / Terapi / Tindakan Shift Ini *</label>
+          <input type="text" id="ciPenanganan" required placeholder="Contoh: Paracetamol 500mg, kompres hangat, antar Puskesmas Korpri" />
+          <small class="ref-hint" id="refPenanganan"></small>
+        </div>
+        <div class="form-group">
+          <label>Hasil Berobat Dokter / Puskesmas / Lab (Opsional)</label>
+          <input type="text" id="ciHasilBerobat" placeholder="Contoh: Hasil lab (+) tipes / (+) chikungunya / obat dokter 3 hari" />
+        </div>
+
+        <div class="form-section-title">A — Perkembangan &amp; Catatan</div>
+        <div id="ciPerkembanganChips" class="quick-tag-grid"></div>
+        <div class="form-group" style="margin-top:6px;">
+          <label>Perkembangan Shift Ini</label>
+          <input type="text" id="ciPerkembangan" placeholder="Contoh: Alhamdulillah demam sudah turun, nafsu makan membaik" />
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tren Kondisi</label>
+            <select id="ciTrend">
+              <option value="membaik">⬆️ Membaik</option>
+              <option value="stabil">➡️ Stabil / Observasi</option>
+              <option value="waspada">⬇️ Waspada / Memburuk</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Level Triase (Otomatis dari EWS)</label>
             <select id="ciTriage">
-              <option value="merah">🔴 Merah (Pantau Ketat)</option>
+              <option value="merah">🔴 Merah (Prioritas Dokter)</option>
               <option value="kuning" selected>🟡 Kuning (Observasi)</option>
               <option value="hijau">🟢 Hijau (Pemulihan)</option>
             </select>
           </div>
         </div>
         <div class="form-group">
-          <label>Catatan Perkembangan / Hasil Lab/Dokter</label>
-          <input type="text" id="ciPerkembangan" placeholder="Contoh: Alhamdulillah sudah tidak muntah / Hasil lab trombosit..." />
-        </div>
-
-        <div class="form-section-title">P — Plan (Obat, Terapi &amp; Rencana Besok)</div>
-        <div class="form-group">
-          <label>Obat / Tindakan Diberikan Hari Ini</label>
-          <input type="text" id="ciPenanganan" required placeholder="Contoh: Paracetamol 500mg, air kelapa, kompres hangat" />
-          <small class="ref-hint" id="refPenanganan"></small>
-        </div>
-        <div class="form-group">
-          <label>Rencana / Target Besok (dengan Tanggal jika Kontrol)</label>
-          <input type="text" id="ciCatatan" placeholder="Contoh: Cek darah tgl 30 Nov jika demam masih naik" />
+          <label>Catatan / Rencana Kontrol / Pantangan</label>
+          <input type="text" id="ciCatatan" placeholder="Contoh: Kontrol poli tgl 16 Des / istirahat di kamar / banyak minum" />
         </div>
 
         <div class="modal-footer">
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalCheckin')">Batal</button>
-          <button type="submit" id="btnSubmitCheckin" class="btn-primary">☁️ Simpan ke Cloud</button>
+          <button type="submit" id="btnSubmitCheckin" class="btn-primary">☁️ Simpan Visit ke Cloud</button>
         </div>
       </form>
     </div>
@@ -1614,11 +1712,45 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: KIRIM WA CEPAT 2 VERSI (DOKTER & GRUP PENGASUH) ==================== -->
+  <div id="modalDailyWaSend" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalDailyWaSend')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:680px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="dailyWaModalTitle">📤 Laporan Siap Kirim WhatsApp</h3>
+          <div class="muted-sm" id="dailyWaModalSub">Otomatis dari input Visit Pagi &amp; Malam Tim GSM — sudah disortir &amp; bebas typo</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalDailyWaSend')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="wa-quick-btn-row" style="margin-top:0;margin-bottom:10px;">
+          <button type="button" class="btn-secondary wa-out-btn" id="btnModalWaDoc" onclick="app.switchDailyWaModalVersion('dokter')">🩺 Versi 1: Crosscheck Dokter (SBAR)</button>
+          <button type="button" class="btn-primary wa-out-btn" id="btnModalWaPengasuh" onclick="app.switchDailyWaModalVersion('pengasuh')">📋 Versi 2: Grup WA (Pagi + Malam)</button>
+        </div>
+        <div id="dailyWaModalOpts" style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+          <label class="toggle-row" style="margin:0;font-size:12px;">
+            <input type="checkbox" id="optModalWaTtv" onchange="app.refreshDailyWaModalText()" />
+            <span>Sertakan baris TTV</span>
+          </label>
+          <label class="toggle-row" style="margin:0;font-size:12px;">
+            <input type="checkbox" id="optModalWaOnlyToday" onchange="app.refreshDailyWaModalText()" />
+            <span>Hanya yang dicek hari ini</span>
+          </label>
+        </div>
+        <textarea id="dailyWaModalText" class="wa-edit-textarea" rows="16" spellcheck="false" style="border:1.5px solid #CBD5E1;border-radius:10px;"></textarea>
+        <div class="modal-footer" style="margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="app.copyDailyWaModalText()">📋 Salin Teks</button>
+          <button type="button" class="btn-whatsapp" style="padding:10px 18px;border-radius:10px;border:none;font-weight:700;cursor:pointer;" onclick="app.sendDailyWaModalToWa()">📤 Kirim Langsung ke WhatsApp</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=31"></script>
+  <script type="module" src="app.js?v=32"></script>
 </body>
 </html>

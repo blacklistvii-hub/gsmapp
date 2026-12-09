@@ -1,0 +1,691 @@
+// =====================================================================
+// GSM Workspace — Hospital-Grade Clinical Engine (clinical-rs.js)
+// NEWS2/EWS Scoring, Indonesian Medical Typo Fixer, Dual WA Output
+// (Doctor SBAR + Pengasuh WA), and Treatment/Puskesmas Analytics
+// =====================================================================
+
+import { canonicalKey } from "./wa-import.js?v=31";
+
+export const KELUHAN_QUICK_TAGS = [
+  "Demam",
+  "Batuk",
+  "Pilek / Flu",
+  "Pusing / Sakit Kepala",
+  "Mual / Muntah",
+  "Asam Lambung / Maag",
+  "Nyeri Sendi / Badan",
+  "Sakit Perut / Diare",
+  "Radang Tenggorokan",
+  "Gatal / Biduran",
+  "Sakit Gigi",
+  "Lemas",
+  "Luka / Cedera",
+  "Sesak Napas"
+];
+
+export const TINDAKAN_CATEGORIES = [
+  { id: "obat_mihrob", label: "💊 Obat Mihrob", hint: "Paracetamol, Sanmol, Antasida, Oralit, Bodrexin" },
+  { id: "terapi_gsm", label: "🌿 Terapi GSM", hint: "Bekam, Topung, Akupuntur, Pijat, Fohoway, Herbal" },
+  { id: "puskesmas", label: "🏥 Berobat Puskesmas", hint: "Diantar berobat / periksa ke Puskesmas" },
+  { id: "rs_klinik", label: "🚑 Rujuk RS / Klinik", hint: "RS Untan, RS Soedarso, Klinik, Dokter Spesialis" },
+  { id: "terapi_luar", label: "💆 Terapi Luar", hint: "Mak Nur, Pak Marlan, Rumah Sehat" },
+  { id: "istirahat", label: "🛏️ Istirahat / Kompres", hint: "Observasi mihrob, kompres hangat, air kelapa/oralit" }
+];
+
+export const PERKEMBANGAN_QUICK_TAGS = [
+  "Alhamdulillah membaik",
+  "Alhamdulillah sudah tidak demam",
+  "Keluhan mulai berkurang",
+  "Stabil / masih observasi",
+  "Baru sakit shift ini",
+  "Keluhan meningkat — perlu evaluasi dokter"
+];
+
+/**
+ * Indonesian Medical Typo Fixer & Auto-Normalizer.
+ * Cleans field staff text automatically so Syam gets crisp, typo-free WhatsApp reports.
+ */
+export function cleanMedicalText(raw, { capitalize = true } = {}) {
+  let s = String(raw || "")
+    .replace(/[\u2060\u200b\u200e\u200f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s || s === "-") return "";
+
+  const replacements = [
+    [/\balhamdulil+ah\b/gi, "Alhamdulillah"],
+    [/\balhamdullil+ah\b/gi, "Alhamdulillah"],
+    [/\bma+gh\b/gi, "maag"],
+    [/\bcikungunya\b/gi, "chikungunya"],
+    [/\bparasetamol\b/gi, "Paracetamol"],
+    [/\bparacetamol\b/gi, "Paracetamol"],
+    [/\bpct\b/gi, "Paracetamol"],
+    [/\bsanmol\b/gi, "Sanmol"],
+    [/\bbodrexin\b/gi, "Bodrexin"],
+    [/\bantasida\b/gi, "Antasida"],
+    [/\boralit\b/gi, "Oralit"],
+    [/\bneuralgin\b/gi, "Neuralgin"],
+    [/\bflucadek\b/gi, "Flucadex"],
+    [/\bpuskemas\b/gi, "Puskesmas"],
+    [/\bpukesmas\b/gi, "Puskesmas"],
+    [/\bpuskesmas\b/gi, "Puskesmas"],
+    [/\bfohowai\b/gi, "Fohoway"],
+    [/\bfohoway\b/gi, "Fohoway"],
+    [/\bdemem\b/gi, "demam"],
+    [/\bpileg\b/gi, "pilek"],
+    [/\bbatug\b/gi, "batuk"],
+    [/\bmuntah2\b|\bmuntah²/gi, "muntah berulang"],
+    [/\bgatal2\b|\bgatal²/gi, "gatal-gatal"],
+    [/\bbatuk2\b|\bbatuk²/gi, "batuk berulang"],
+    [/\bpusing2\b|\bpusing²/gi, "pusing"],
+    [/\bngilu2\b|\bngilu²/gi, "ngilu"],
+    [/\bdi\s+lipat\b/gi, "dilipat"],
+    [/\bdi\s+beri\b/gi, "diberi"],
+    [/\bdi\s+minum\b/gi, "diminum"],
+    [/\bdi\s+leher\b/gi, "di leher"],
+    [/\bdirumah\b/gi, "di rumah"],
+    [/\bdilutut\b/gi, "di lutut"],
+    [/\bdikaki\b/gi, "di kaki"],
+    [/\bditangan\b/gi, "di tangan"],
+    [/\bkepoli\b/gi, "ke poli"],
+    [/\baktifitas\b/gi, "aktivitas"],
+    [/\bnafas\b/gi, "napas"],
+    [/\byg\b/gi, "yang"],
+    [/\bdgn\b/gi, "dengan"],
+    [/\butk\b/gi, "untuk"],
+    [/\bkrn\b/gi, "karena"],
+    [/\btgl\b/gi, "tanggal"],
+    [/\bsdh\b|\budah\b|\budh\b/gi, "sudah"],
+    [/\bblm\b/gi, "belum"],
+    [/\btdk\b|\bgak\b|\bnga\b|\bngga\b|\bnda\b/gi, "tidak"],
+    [/\bmak\s+nur\b/gi, "Mak Nur"],
+    [/\bpak\s+marlan\b/gi, "Pak Marlan"],
+    [/\brs\s+soedarso\b/gi, "RS Soedarso"],
+    [/\brs\s+untan\b/gi, "RS Untan"],
+    [/\brs\s+nabasa\b/gi, "RS Nabasa"],
+    [/\bbag\.\s*/gi, "bagian "],
+    [/\s*,\s*/g, ", "],
+    [/\s*;\s*/g, "; "],
+    [/,{2,}/g, ","],
+    [/\s{2,}/g, " "]
+  ];
+
+  for (const [re, rep] of replacements) {
+    s = s.replace(re, rep);
+  }
+  s = s.replace(/^[,;\s]+|[,;\s]+$/g, "").trim();
+  if (capitalize && s.length > 0 && /^[a-z]/.test(s)) {
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  return s;
+}
+
+/**
+ * Hospital-standard Early Warning Score (NEWS2 adapted for Pondok GSM).
+ * Returns score (0..18), triage recommendation ('hijau'|'kuning'|'merah'), and clinical alerts.
+ */
+export function computeEwsNews2({ suhu = null, sistolik = null, diastolik = null, nadi = null, rr = null, spo2 = null, kesadaran = "Sadar", nyeri = null } = {}) {
+  let score = 0;
+  let hasSingleRed = false;
+  const reasons = [];
+
+  if (suhu != null && !Number.isNaN(suhu)) {
+    if (suhu <= 35.0) {
+      // Note: room AC false low happens often with infrared thermometer, flag warning instead of blind red
+      reasons.push(`Suhu rendah ${String(suhu).replace(".", ",")}°C (cek ulang termometer/AC)`);
+    } else if (suhu >= 39.1) {
+      score += 2;
+      hasSingleRed = true;
+      reasons.push(`Demam tinggi ${String(suhu).replace(".", ",")}°C`);
+    } else if (suhu >= 38.1) {
+      score += 1;
+      reasons.push(`Demam ${String(suhu).replace(".", ",")}°C`);
+    } else if (suhu <= 36.0) {
+      score += 1;
+    }
+  }
+
+  if (sistolik != null && !Number.isNaN(sistolik)) {
+    if (sistolik <= 90) {
+      score += 3;
+      hasSingleRed = true;
+      reasons.push(`Hipotensi TD ${sistolik}/${diastolik ?? "-"}`);
+    } else if (sistolik <= 100) {
+      score += 2;
+      reasons.push(`TD rendah ${sistolik}/${diastolik ?? "-"}`);
+    } else if (sistolik >= 180) {
+      score += 3;
+      hasSingleRed = true;
+      reasons.push(`Hipertensi krisis TD ${sistolik}/${diastolik ?? "-"}`);
+    } else if (sistolik >= 140 || (diastolik != null && diastolik >= 90)) {
+      score += 2;
+      reasons.push(`Hipertensi TD ${sistolik}/${diastolik ?? "-"}`);
+    }
+  }
+
+  if (nadi != null && !Number.isNaN(nadi)) {
+    if (nadi >= 131 || nadi <= 40) {
+      score += 3;
+      hasSingleRed = true;
+      reasons.push(`Nadi kritis ${nadi}x/m`);
+    } else if (nadi >= 111) {
+      score += 2;
+      reasons.push(`Takikardia N ${nadi}x/m`);
+    } else if (nadi >= 91 || nadi <= 50) {
+      score += 1;
+    }
+  }
+
+  if (rr != null && !Number.isNaN(rr)) {
+    if (rr >= 25 || rr <= 8) {
+      score += 3;
+      hasSingleRed = true;
+      reasons.push(`Napas abnormal RR ${rr}x/m`);
+    } else if (rr >= 21) {
+      score += 2;
+      reasons.push(`Napas cepat RR ${rr}x/m`);
+    } else if (rr <= 11) {
+      score += 1;
+    }
+  }
+
+  if (spo2 != null && !Number.isNaN(spo2)) {
+    if (spo2 <= 91) {
+      score += 3;
+      hasSingleRed = true;
+      reasons.push(`Saturasi kritis SpO2 ${spo2}%`);
+    } else if (spo2 <= 93) {
+      score += 2;
+      reasons.push(`SpO2 menurun ${spo2}%`);
+    } else if (spo2 <= 95) {
+      score += 1;
+    }
+  }
+
+  if (kesadaran && kesadaran !== "Sadar") {
+    if (kesadaran === "Bingung" || kesadaran === "Mengantuk") {
+      score += 3;
+      hasSingleRed = true;
+      reasons.push(`Penurunan kesadaran (${kesadaran})`);
+    } else if (kesadaran === "Lemah") {
+      score += 1;
+      reasons.push("Kondisi umum lemah");
+    }
+  }
+
+  if (nyeri != null && !Number.isNaN(nyeri) && nyeri >= 7) {
+    score += 2;
+    reasons.push(`Nyeri berat (${nyeri}/10)`);
+  }
+
+  let level = "hijau";
+  let label = "🟢 Rendah (Stabil)";
+  if (score >= 5 || hasSingleRed) {
+    level = "merah";
+    label = "🔴 Tinggi (Evaluasi Dokter)";
+  } else if (score >= 2) {
+    level = "kuning";
+    label = "🟡 Sedang (Observasi Ketat)";
+  }
+
+  return { score, level, label, hasSingleRed, reasons };
+}
+
+/**
+ * Infer treatment category tags automatically from free-text penanganan (works on historical 2026 data too!)
+ */
+export function inferTindakanTags(penangananText = "", existingTags = []) {
+  const set = new Set(Array.isArray(existingTags) ? existingTags : []);
+  const t = String(penangananText || "").toLowerCase();
+  if (!t || t === "-") return Array.from(set);
+
+  if (/puskesmas|puskemas|pukesmas/i.test(t)) set.add("puskesmas");
+  if (/\brs\b|rumah\s+sakit|soedarso|untan|nabasa|klinik|dokter|spesialis|igd|ugd|poli\b|nebu/i.test(t)) set.add("rs_klinik");
+  if (/mak\s+nur|pak\s+marlan|rumah\s+sehat|munzalan/i.test(t)) set.add("terapi_luar");
+  if (/bekam|topung|totok|akupuntur|pijat|fohoway|fohowai|terapi\s+bg\s+syam|terapi\s+gsm|mhs|madu|jahe|habbatussauda|susu\s+kambing|herbal/i.test(t)) set.add("terapi_gsm");
+  if (/paracetamol|parasetamol|sanmol|bodrexin|antasida|oralit|promag|sehat\s+lambung|neuralgin|flucadex|flucadek|ambroxol|antangin|antibiotik|vitamin|pct|obat\s+mihrob|obat\s+pereda/i.test(t)) set.add("obat_mihrob");
+  if (/kompres|istirahat|air\s+kelapa|air\s+hangat|rendam/i.test(t)) set.add("istirahat");
+  return Array.from(set);
+}
+
+function fmtSuhu(v) {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  return String(Number(v).toFixed(1)).replace(".", ",");
+}
+
+function fmtTtvShort(s) {
+  if (!s) return "";
+  const parts = [];
+  if (s.suhu != null) parts.push(`S ${fmtSuhu(s.suhu)}°C`);
+  if (s.sistolik != null) parts.push(`TD ${s.sistolik}/${s.diastolik ?? "-"}${s.nadi ? ` (${s.nadi})` : ""}`);
+  else if (s.nadi != null) parts.push(`N ${s.nadi}x/m`);
+  if (s.rr != null) parts.push(`RR ${s.rr}`);
+  if (s.spo2 != null) parts.push(`SpO2 ${s.spo2}%`);
+  return parts.join(" | ");
+}
+
+function fmtIndoDateFull(isoDate) {
+  if (!isoDate || isoDate.length !== 10) return isoDate || "";
+  const months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  const days = ["Ahad", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return `${days[dt.getUTCDay()]}, ${String(d).padStart(2, "0")} ${months[m - 1]} ${y}`;
+}
+
+const WA_SECTION_ORDER = [
+  { key: "WAKIL PENGASUH", header: "*WAKIL PENGASUH*" },
+  { key: "WAKIL WAKIL PENGASUH", header: "*WAKIL WAKIL PENGASUH*" },
+  { key: "KETUA DIVISI", header: "*KETUA DIVISI*" },
+  { key: "PENGURUS", header: "*PENGURUS ASHQAF / MARYAM*" },
+  { key: "SANTRI/SANTRIWATI", header: "*SANTRI / SANTRIWATI*" },
+  { key: "BABY TAHFIDZ", header: "*BABY TAHFIDZ*" },
+  { key: "HUSNUL KHATIMAH", header: "*HUSNUL KHATIMAH*" }
+];
+
+function resolveSectionForPatient(p, pondokRole) {
+  const hay = `${pondokRole || ""} ${p.group || ""} ${p.divisi || ""}`.toLowerCase();
+  if (/wakil\s+wakil\s+pengasuh|\bwwp\b/.test(hay)) return "WAKIL WAKIL PENGASUH";
+  if (/wakil\s+pengasuh/.test(hay)) return "WAKIL PENGASUH";
+  if (/ketua\s+divisi/.test(hay)) return "KETUA DIVISI";
+  if (/husnul|khusnul/.test(hay)) return "HUSNUL KHATIMAH";
+  if (/baby|bbt|tahfidz\s+anak|auladul/.test(hay) && !/div\.?\s*baby/i.test(p.divisi || "")) return "BABY TAHFIDZ";
+  if (p.roleType === "pengurus" || /pengurus|keluarga/.test(hay)) return "PENGURUS";
+  return "SANTRI/SANTRIWATI";
+}
+
+/**
+ * Extract today's Pagi & Malam shift snapshots for a patient from dailyReports + latestCheckin fallback.
+ */
+export function getPatientTodayShifts(p, todayReport, todayIso) {
+  const entry = todayReport?.entries?.[p.id] || null;
+  let pagi = entry?.pagi || null;
+  let malam = entry?.malam || null;
+
+  // Fallback to patient.latestCheckin if todayReport wasn't populated with shift snapshot yet
+  const lc = p.latestCheckin || null;
+  if (lc && lc.date === todayIso) {
+    const snap = {
+      keluhan: lc.keluhan || "",
+      penanganan: lc.penanganan || "",
+      perkembangan: lc.perkembangan || "",
+      catatan: lc.catatan || "",
+      hasilBerobat: lc.hasilBerobat || "",
+      suhu: lc.suhu ?? null,
+      sistolik: lc.sistolik ?? null,
+      diastolik: lc.diastolik ?? null,
+      nadi: lc.nadi ?? null,
+      rr: lc.rr ?? null,
+      spo2: lc.spo2 ?? null,
+      kesadaran: lc.kesadaran || "Sadar",
+      nyeri: lc.nyeri ?? null,
+      ewsScore: lc.ewsScore ?? null,
+      tindakanTags: lc.tindakanTags || [],
+      time: lc.time || "",
+      petugas: lc.petugas || ""
+    };
+    if (lc.shift === "Pagi" && !pagi) pagi = snap;
+    if (lc.shift === "Malam" && !malam) malam = snap;
+  }
+
+  return { pagi, malam };
+}
+
+/**
+ * VERSION 2 (FOR WA GRUP PENGASUH) — Generated directly from App Check-ins!
+ * Follows Syam's exact clean Pagi + Malam structure, auto-sorted by Pondok unit & typo-fixed.
+ */
+export function buildDailyAppWaPengasuh({
+  dateIso,
+  activePatients = [],
+  todayReport = null,
+  inferPondokRoleFn = null,
+  getEffectiveHariKeFn = null,
+  includeTtv = false,
+  onlyCheckedToday = false
+}) {
+  const buckets = Object.fromEntries(WA_SECTION_ORDER.map(s => [s.key, []]));
+  let includedCount = 0;
+
+  for (const p of activePatients) {
+    if (p.status !== "aktif") continue;
+    const { pagi, malam } = getPatientTodayShifts(p, todayReport, dateIso);
+    if (onlyCheckedToday && !pagi && !malam) continue;
+
+    includedCount += 1;
+    const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
+    const section = resolveSectionForPatient(p, pondokRole);
+    const hariKe = typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p) : (p.currentHariKe || 1);
+    const prevLc = p.latestCheckin || {};
+
+    const kelPagi = cleanMedicalText(pagi?.keluhan || (!pagi && !malam ? prevLc.keluhan : ""));
+    const kelMalam = cleanMedicalText(malam?.keluhan || "");
+    const penPagi = cleanMedicalText(pagi?.penanganan || (!pagi && !malam ? prevLc.penanganan : ""));
+    const penMalam = cleanMedicalText(malam?.penanganan || "");
+    const perkPagi = cleanMedicalText(pagi?.perkembangan || (!pagi && !malam ? prevLc.perkembangan : ""));
+    const perkMalam = cleanMedicalText(malam?.perkembangan || "");
+
+    const catParts = [];
+    const hasil = cleanMedicalText(malam?.hasilBerobat || pagi?.hasilBerobat || prevLc.hasilBerobat || "");
+    const catLatest = cleanMedicalText(malam?.catatan || pagi?.catatan || prevLc.catatan || "");
+    const pantangan = cleanMedicalText(p.pantangan || "");
+    if (hasil) catParts.push(`Hasil berobat: ${hasil}`);
+    if (catLatest) catParts.push(catLatest);
+    if (pantangan && !catLatest.toLowerCase().includes("pantangan")) catParts.push(`Pantangan: ${pantangan}`);
+
+    const ttvPagi = fmtTtvShort(pagi);
+    const ttvMalam = fmtTtvShort(malam);
+
+    buckets[section].push({
+      name: p.name,
+      divisi: p.divisi || pondokRole || "Umum",
+      locationNote: malam?.locationNote || pagi?.locationNote || prevLc.locationNote || "",
+      hariKe,
+      kelPagi: kelPagi || "-",
+      kelMalam: kelMalam || "-",
+      penPagi: penPagi || "-",
+      penMalam: penMalam || "-",
+      perkPagi: perkPagi || "-",
+      perkMalam: perkMalam || "-",
+      catatan: catParts.join(" • ") || "-",
+      ttvPagi,
+      ttvMalam
+    });
+  }
+
+  const out = [];
+  out.push("*UPDATE DATA SAKIT SANTRI & SANTRIWATI*");
+  out.push("*Ashqaf & Maryam College*");
+  out.push(`_${fmtIndoDateFull(dateIso)}_`);
+
+  let num = 1;
+  for (const sec of WA_SECTION_ORDER) {
+    const list = buckets[sec.key];
+    if (!list || !list.length) continue;
+    list.sort((a, b) => a.divisi.localeCompare(b.divisi) || a.name.localeCompare(b.name));
+
+    out.push("");
+    out.push(sec.header);
+    for (const it of list) {
+      if (sec.key !== "HUSNUL KHATIMAH") {
+        out.push(`▶️ ${it.divisi}`);
+      }
+      const pin = it.locationNote ? ` 📌 ${it.locationNote}` : "";
+      out.push(`*${num++}. ${it.name}*${pin}`);
+      out.push(`• *Nama:* ${it.name}`);
+      out.push(`• *Keluhan pagi:* ${it.kelPagi}`);
+      out.push(`• *Keluhan malam:* ${it.kelMalam}`);
+      out.push(`• *Penanganan pagi:* ${it.penPagi}`);
+      out.push(`• *Penanganan malam:* ${it.penMalam}`);
+      if (includeTtv && (it.ttvPagi || it.ttvMalam)) {
+        const ttvCombined = [it.ttvPagi ? `Pagi: ${it.ttvPagi}` : "", it.ttvMalam ? `Malam: ${it.ttvMalam}` : ""].filter(Boolean).join(" | ");
+        out.push(`• *TTV:* ${ttvCombined}`);
+      }
+      out.push(`• *Lama sakit:* ${it.hariKe} hari`);
+      out.push(`• *Perkembangan pagi:* ${it.perkPagi}`);
+      out.push(`• *Perkembangan malam:* ${it.perkMalam}`);
+      out.push(`• *Catatan:* ${it.catatan}`);
+      out.push("");
+    }
+  }
+
+  out.push("*CATATAN PENTING DARI TIM GSM* 🙏🏻");
+  out.push("1. _*NAMA TERTERA*_ diharapkan istirahat dan mengikuti arahan dari Tim GSM.");
+  out.push("2. Boleh beraktivitas kembali jika sudah dicek ulang dan dinyatakan sembuh.");
+  out.push("3. *Jadwal Pengecekan:* Pagi 07.00–10.00 WIB & Malam 19.00–22.00 WIB.");
+  out.push("");
+  out.push("Tetap jaga kesehatan semuanya, perbanyak minum air putih, bersyukur, dan istirahat cukup 🤗.");
+
+  return {
+    text: out.join("\n").replace(/\n{3,}/g, "\n\n"),
+    count: includedCount
+  };
+}
+
+/**
+ * VERSION 1 (FOR DOKTER GSM) — Clinical SBAR + NEWS2/EWS Report directly from App Check-ins!
+ */
+export function buildDailyAppDoctorSbar({
+  dateIso,
+  activePatients = [],
+  todayReport = null,
+  allDailyReports = [],
+  inferPondokRoleFn = null,
+  getEffectiveHariKeFn = null
+}) {
+  // Count 2026 illness episodes per canonicalKey for medical context
+  const datesByKey = new Map();
+  const idToKey = new Map();
+  activePatients.forEach(p => {
+    const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+    if (k) idToKey.set(p.id, k);
+  });
+  (allDailyReports || []).forEach(d => {
+    if (!d?.date || !d.entries) return;
+    for (const [pid, e] of Object.entries(d.entries)) {
+      const k = idToKey.get(pid) || canonicalKey(e.name || "", "", e.divisi || "");
+      if (!k) continue;
+      if (!datesByKey.has(k)) datesByKey.set(k, new Set());
+      datesByKey.get(k).add(d.date);
+    }
+  });
+  const epCountByKey = new Map();
+  for (const [k, dSet] of datesByKey.entries()) {
+    const sorted = Array.from(dSet).sort();
+    let eps = 0, prev = null;
+    for (const dt of sorted) {
+      if (!prev) eps += 1;
+      else {
+        const diff = Math.round((new Date(dt) - new Date(prev)) / 86400000);
+        if (diff >= 3) eps += 1;
+      }
+      prev = dt;
+    }
+    epCountByKey.set(k, eps);
+  }
+
+  const rows = [];
+  for (const p of activePatients) {
+    if (p.status !== "aktif") continue;
+    const { pagi, malam } = getPatientTodayShifts(p, todayReport, dateIso);
+    const latest = malam || pagi || p.latestCheckin || {};
+    const ews = computeEwsNews2(latest);
+    const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
+    const hariKe = typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p) : (p.currentHariKe || 1);
+
+    const kelLatest = cleanMedicalText(latest.keluhan || "");
+    const alerts = [...ews.reasons];
+    if (/muntah\s+berulang|muntah.*\d+\s*x/i.test(kelLatest)) alerts.push("Muntah berulang (waspada dehidrasi)");
+    if (/sesak|mimisan/i.test(kelLatest)) alerts.push("Keluhan gawat (sesak/mimisan)");
+
+    const prio = (p.triage === "merah" || ews.level === "merah" || alerts.some(a => /kritis|Hipotensi|Hipertensi|Demam tinggi|Muntah|gawat|kesadaran/i.test(a)))
+      ? "merah"
+      : (p.triage === "kuning" || ews.level === "kuning" || !cleanMedicalText(latest.penanganan || ""))
+        ? "kuning"
+        : "hijau";
+
+    const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+    const ep2026 = epCountByKey.get(k) || 1;
+    const bgParts = [];
+    if (p.alergi && !/^tidak ada|-$/i.test(p.alergi.trim())) bgParts.push(`🚨 Alergi: ${p.alergi}`);
+    if (p.riwayatKronis) bgParts.push(`Riwayat: ${p.riwayatKronis}`);
+    if (p.pantangan) bgParts.push(`Pantangan: ${p.pantangan}`);
+    if (latest.hasilBerobat) bgParts.push(`Hasil Dokter/Lab: ${cleanMedicalText(latest.hasilBerobat)}`);
+    if (ep2026 >= 2) bgParts.push(`Frekuensi 2026: ${ep2026}× sakit`);
+
+    const ttvParts = [];
+    if (pagi) ttvParts.push(`Pagi: ${fmtTtvShort(pagi) || "belum ukur"}`);
+    if (malam) ttvParts.push(`Malam: ${fmtTtvShort(malam) || "belum ukur"}`);
+    if (!ttvParts.length) ttvParts.push(fmtTtvShort(latest) || "Belum dicek hari ini");
+
+    const penParts = [];
+    if (pagi?.penanganan) penParts.push(`Pagi: ${cleanMedicalText(pagi.penanganan)}`);
+    if (malam?.penanganan) penParts.push(`Malam: ${cleanMedicalText(malam.penanganan)}`);
+    if (!penParts.length && latest.penanganan) penParts.push(cleanMedicalText(latest.penanganan));
+
+    const kelParts = [];
+    if (pagi?.keluhan) kelParts.push(`Pagi: ${cleanMedicalText(pagi.keluhan)}`);
+    if (malam?.keluhan) kelParts.push(`Malam: ${cleanMedicalText(malam.keluhan)}`);
+    if (!kelParts.length) kelParts.push(kelLatest || "-");
+
+    rows.push({
+      prio,
+      ewsScore: ews.score,
+      name: p.name,
+      rmId: p.id,
+      pondokRole,
+      divisi: p.divisi || "-",
+      hariKe,
+      kelLine: kelParts.join(" | "),
+      ttvLine: ttvParts.join(" → "),
+      kesadaran: latest.kesadaran || "Sadar",
+      nyeri: latest.nyeri,
+      bgLine: bgParts.join(" • "),
+      penLine: penParts.join(" | ") || "_Belum ada penanganan_",
+      perkLine: cleanMedicalText(malam?.perkembangan || pagi?.perkembangan || latest.perkembangan || ""),
+      doctorOrder: latest.doctorOrder || p.latestCheckin?.doctorOrder || "",
+      alerts
+    });
+  }
+
+  const merah = rows.filter(r => r.prio === "merah").sort((a, b) => b.ewsScore - a.ewsScore);
+  const kuning = rows.filter(r => r.prio === "kuning").sort((a, b) => b.ewsScore - a.ewsScore);
+  const hijau = rows.filter(r => r.prio === "hijau");
+
+  const lines = [];
+  lines.push("🩺 *LAPORAN MEDIS HARIAN — CROSSCHECK DOKTER (SBAR + EWS)*");
+  lines.push(`*Griya Sehat Maryam — Ashqaf & Maryam College*`);
+  lines.push(`📅 _${fmtIndoDateFull(dateIso)}_`);
+  lines.push(`Total Pasien Aktif: *${rows.length} orang* (🔴 ${merah.length} Prioritas | 🟡 ${kuning.length} Observasi | 🟢 ${hijau.length} Stabil)`);
+
+  let no = 1;
+  const pushGroup = (title, arr) => {
+    if (!arr.length) return;
+    lines.push("");
+    lines.push("━━━━━━━━━━━━━━━━━━━━");
+    lines.push(title);
+    lines.push("━━━━━━━━━━━━━━━━━━━━");
+    arr.forEach(it => {
+      lines.push(`\n*${no++}. ${it.name}* (RM: \`${it.rmId}\` • ${it.pondokRole} / ${it.divisi} • *Hari ke-${it.hariKe}* • EWS: *${it.ewsScore}*)`);
+      lines.push(`• *S (Keluhan):* ${it.kelLine}${it.perkLine ? ` | _Perkembangan:_ ${it.perkLine}` : ""}`);
+      lines.push(`• *O (TTV & Klinis):* ${it.ttvLine}${it.kesadaran !== "Sadar" ? ` | Kesadaran: ${it.kesadaran}` : ""}${it.nyeri != null ? ` | Nyeri: ${it.nyeri}/10` : ""}`);
+      if (it.bgLine) lines.push(`• *B (Riwayat RM):* ${it.bgLine}`);
+      lines.push(`• *P (Penanganan):* ${it.penLine}`);
+      if (it.doctorOrder) lines.push(`• *Order Dokter Sblmnya:* ${it.doctorOrder}`);
+      if (it.alerts.length) {
+        lines.push(`• ⚠️ *A/R (Mohon Evaluasi):* ${it.alerts.join("; ")}`);
+      } else if (it.penLine.includes("Belum ada")) {
+        lines.push(`• 💊 *R:* Mohon instruksi obat / penanganan.`);
+      }
+    });
+  };
+
+  pushGroup(`🔴 *PRIORITAS EVALUASI DOKTER (${merah.length})*`, merah);
+  pushGroup(`🟡 *OBSERVASI AKTIF (${kuning.length})*`, kuning);
+  pushGroup(`🟢 *STABIL / PEMULIHAN (${hijau.length})*`, hijau);
+
+  lines.push("");
+  lines.push("Mohon verifikasi & arahan terapi Dokter sebelum laporan resmi di-upload ke Grup Pengasuh. Syukron jazakumullahu khairan 🙏🏻");
+
+  return {
+    text: lines.join("\n"),
+    count: rows.length,
+    merah: merah.length,
+    kuning: kuning.length,
+    hijau: hijau.length
+  };
+}
+
+/**
+ * Compute Treatment & Puskesmas/Hospital Referral Analytics for Raker or Individual Patient CPPT.
+ * Counts structured tindakanTags + auto-detects keywords from historical 2026 penanganan text.
+ */
+export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "" } = {}) {
+  const counts = {
+    totalRecordsWithTx: 0,
+    obat_mihrob: 0,
+    terapi_gsm: 0,
+    puskesmas: 0,
+    rs_klinik: 0,
+    terapi_luar: 0,
+    istirahat: 0
+  };
+  const puskesmasEvents = [];
+  const rsKlinikEvents = [];
+  const seenPuskesmasKey = new Set();
+  const seenRsKey = new Set();
+
+  for (const r of records) {
+    const dt = r.date || "";
+    if (monthPrefix && monthPrefix !== "2026-ALL" && !dt.startsWith(monthPrefix)) continue;
+
+    // Collect treatment text from either checkin object or dailyReport entry (including pagi/malam snapshots)
+    const txChunks = [];
+    const tagSet = new Set();
+
+    if (r.pagi || r.malam) {
+      [r.pagi, r.malam].forEach(sh => {
+        if (!sh) return;
+        if (sh.penanganan) txChunks.push(sh.penanganan);
+        inferTindakanTags(sh.penanganan || "", sh.tindakanTags).forEach(t => tagSet.add(t));
+      });
+    }
+    if (r.penanganan) {
+      txChunks.push(r.penanganan);
+      inferTindakanTags(r.penanganan, r.tindakanTags).forEach(t => tagSet.add(t));
+    }
+    if (r.hasilBerobat) {
+      inferTindakanTags(r.hasilBerobat, []).forEach(t => tagSet.add(t));
+    }
+
+    const joined = txChunks.filter(x => x && x !== "-").join("; ");
+    if (joined || tagSet.size > 0) counts.totalRecordsWithTx += 1;
+
+    for (const tag of tagSet) {
+      if (counts[tag] != null) counts[tag] += 1;
+    }
+
+    const pname = r.name || r.patientName || "Pasien";
+    if (tagSet.has("puskesmas")) {
+      // Deduplicate consecutive days of the same episode mention within 3 days? Count distinct visit date per patient!
+      const pk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
+      if (!seenPuskesmasKey.has(pk)) {
+        seenPuskesmasKey.add(pk);
+        puskesmasEvents.push({ date: dt, name: pname, patientId: r.patientId || "", detail: joined.slice(0, 120) });
+      }
+    }
+    if (tagSet.has("rs_klinik")) {
+      const rk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
+      if (!seenRsKey.has(rk)) {
+        seenRsKey.add(rk);
+        rsKlinikEvents.push({ date: dt, name: pname, patientId: r.patientId || "", detail: joined.slice(0, 120) });
+      }
+    }
+  }
+
+  // Group Puskesmas & RS events into distinct visits (gap >= 2 days for same patient = separate visit, avoiding double-counting same visit repeated across daily WA reports!)
+  const collapseVisits = (events) => {
+    const byPerson = new Map();
+    events.sort((a, b) => a.date.localeCompare(b.date)).forEach(ev => {
+      const k = (ev.patientId || ev.name).toLowerCase();
+      if (!byPerson.has(k)) byPerson.set(k, []);
+      const arr = byPerson.get(k);
+      const last = arr[arr.length - 1];
+      if (!last || Math.round((new Date(ev.date) - new Date(last.date)) / 86400000) >= 3) {
+        arr.push(ev);
+      }
+    });
+    return Array.from(byPerson.values()).flat().sort((a, b) => b.date.localeCompare(a.date));
+  };
+
+  const uniquePuskesmasVisits = collapseVisits(puskesmasEvents);
+  const uniqueRsVisits = collapseVisits(rsKlinikEvents);
+
+  return {
+    ...counts,
+    puskesmasVisitsCount: uniquePuskesmasVisits.length,
+    rsKlinikVisitsCount: uniqueRsVisits.length,
+    puskesmasVisits: uniquePuskesmasVisits,
+    rsKlinikVisits: uniqueRsVisits
+  };
+}
