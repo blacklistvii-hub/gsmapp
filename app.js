@@ -39,7 +39,13 @@ import {
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
 } from "./raker.js?v=25";
-import { parseWhatsAppText, buildMergePlan, canonicalKey } from "./wa-import.js?v=24";
+import {
+  parseWhatsAppText,
+  buildMergePlan,
+  canonicalKey,
+  parseQuickCheckText,
+  composeOfficialPengasuhReport
+} from "./wa-import.js?v=28";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -131,6 +137,8 @@ const state = {
   rakerUnitGenderFilter: "semua",
   rakerUnitRoleFilter: "semua",
   rakerFreqFilter: "semua",
+  waMode: "pengasuh", // 'pengasuh' | 'rs'
+  waLastQuickParsed: null,
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -3002,8 +3010,194 @@ function buildWaText() {
   return lines.join("\n");
 }
 
+function setWaMode(mode) {
+  state.waMode = mode === "rs" ? "rs" : "pengasuh";
+  document.querySelectorAll(".wa-mode-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.wamode === state.waMode);
+  });
+  document.getElementById("waModePengasuh")?.classList.toggle("hidden", state.waMode !== "pengasuh");
+  document.getElementById("waModeRs")?.classList.toggle("hidden", state.waMode !== "rs");
+  renderWaReport();
+}
+
+function handleWaQuickFile(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const rawEl = document.getElementById("waQuickRawInput");
+    if (rawEl) rawEl.value = String(reader.result || "");
+    processWaQuickCheck(true);
+    showToast(`📂 File "${file.name}" dimuat & disusun!`);
+  };
+  reader.readAsText(file, "utf-8");
+  event.target.value = "";
+}
+
+function clearWaQuickCheck() {
+  const rawEl = document.getElementById("waQuickRawInput");
+  if (rawEl) rawEl.value = "";
+  state.waLastQuickParsed = null;
+  processWaQuickCheck(true);
+  showToast("🗑️ Input cek cepat dibersihkan");
+}
+
+function processWaQuickCheck(forceOverwriteText = false) {
+  const rawTxt = document.getElementById("waQuickRawInput")?.value || "";
+  const includeOther = document.getElementById("optWaIncludeOtherActive")?.checked ?? true;
+  const { patients: mergedPts } = getRakerMergedDataset();
+
+  const quick = rawTxt.trim()
+    ? parseQuickCheckText(rawTxt, state.todayIso, state.currentShift)
+    : null;
+  state.waLastQuickParsed = quick;
+
+  const saveBtn = document.getElementById("btnSaveWaQuickCloud");
+  if (saveBtn) {
+    saveBtn.classList.toggle("hidden", !(canWriteClinical() && quick && quick.entries.length > 0));
+  }
+
+  const composed = composeOfficialPengasuhReport({
+    quickReport: quick || { isoDate: state.todayIso, shift: state.currentShift, entries: [], mergedDuplicates: [] },
+    mergedPatients: mergedPts,
+    includeOtherActive: quick ? includeOther : true,
+    inferPondokRoleFn: inferPondokRole
+  });
+
+  const editEl = document.getElementById("waEditableReport");
+  if (editEl && (forceOverwriteText || !editEl.dataset.userEdited || rawTxt.trim().length > 0)) {
+    editEl.value = composed.text;
+  }
+
+  // Render Doctor Crosscheck Panel
+  const ccEl = document.getElementById("waDoctorCrosscheck");
+  if (!ccEl) return;
+  const cc = composed.crosscheck;
+  const hasQuick = Boolean(quick && quick.entries.length > 0);
+  const hasAnyAlert = cc.redFlags.length > 0 || cc.thermometerChecks.length > 0 || cc.missingPenanganan.length > 0 || cc.mergedDuplicates.length > 0;
+
+  if (!hasQuick && !hasAnyAlert) {
+    ccEl.classList.add("hidden");
+    ccEl.innerHTML = "";
+    return;
+  }
+
+  ccEl.classList.remove("hidden");
+  ccEl.innerHTML = `
+    <div class="wa-cc-head">
+      <div>
+        <strong>🩺 Checklist Crosscheck Dokter &amp; Koordinator</strong>
+        <div class="muted-sm">
+          Periode: <strong>${esc(composed.meta.dayName)} ${esc(composed.meta.shift)}, ${esc(composed.meta.dateLong)}</strong>
+          • ${cc.totalChecked} dicek (${cc.matchedDbCount} otomatis cocok database GSM)${cc.otherActiveCount > 0 ? ` + ${cc.otherActiveCount} pasien aktif lain` : ""} = <strong>${cc.totalIncluded} pasien di laporan</strong>
+        </div>
+      </div>
+      <span class="pill ${cc.redFlags.length > 0 ? "pill-merah" : "pill-sembuh"}">${cc.redFlags.length > 0 ? `🔴 ${cc.redFlags.length} Perlu Perhatian Dokter` : "✅ Siap Kirim"}</span>
+    </div>
+
+    ${cc.redFlags.length > 0 ? `
+      <div class="wa-cc-block is-danger">
+        <div class="wa-cc-title">🔴 Prioritas Crosscheck Dokter (${cc.redFlags.length})</div>
+        <ul>${cc.redFlags.map(f => `<li><strong>${esc(f.name)}:</strong> ${esc(f.detail)}</li>`).join("")}</ul>
+      </div>
+    ` : ""}
+
+    ${cc.thermometerChecks.length > 0 ? `
+      <div class="wa-cc-block is-warn">
+        <div class="wa-cc-title">🌡️ Suhu Terbaca &lt; 35,0°C — Cek Termometer / Pengaruh Ruang AC (${cc.thermometerChecks.length})</div>
+        <div class="wa-cc-chips">${cc.thermometerChecks.map(t => `<span class="pill pill-kuning">${esc(t.name)}: ${esc(t.suhu)}°C</span>`).join("")}</div>
+      </div>
+    ` : ""}
+
+    ${cc.missingPenanganan.length > 0 ? `
+      <div class="wa-cc-block is-info">
+        <div class="wa-cc-title">💊 Belum Ada Penanganan Tertulis — Silakan Lengkapi di Draft (${cc.missingPenanganan.length})</div>
+        <div class="wa-cc-chips">${cc.missingPenanganan.map(n => `<span class="pill pill-hari">${esc(n)}</span>`).join("")}</div>
+      </div>
+    ` : ""}
+
+    ${cc.mergedDuplicates.length > 0 ? `
+      <div class="wa-cc-block is-ok">
+        <div class="wa-cc-title">🔁 Nama Ganda dalam Teks Otomatis Digabung</div>
+        <div class="wa-cc-chips">${cc.mergedDuplicates.map(d => `<span class="pill pill-sembuh">${esc(d)}</span>`).join("")}</div>
+      </div>
+    ` : ""}
+  `;
+}
+
+async function saveWaQuickToCloud() {
+  if (!canWriteClinical()) return;
+  const quick = state.waLastQuickParsed;
+  if (!quick || !quick.entries || !quick.entries.length) {
+    showToast("⚠️ Belum ada data cek cepat untuk disimpan.");
+    return;
+  }
+  const btn = document.getElementById("btnSaveWaQuickCloud");
+  if (btn) btn.disabled = true;
+  try {
+    // Enrich entries with known group/divisi from Cloud + Archive before building merge plan
+    const { patients: mergedPts } = getRakerMergedDataset();
+    const dbByKey = new Map();
+    mergedPts.forEach(p => {
+      const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+      if (k && !dbByKey.has(k)) dbByKey.set(k, p);
+    });
+    const enrichedReport = {
+      isoDate: quick.isoDate,
+      shift: quick.shift,
+      time24: quick.time24,
+      sender: state.profile?.name || "Tim GSM",
+      entries: quick.entries.map(e => {
+        const hit = dbByKey.get(e.key);
+        return {
+          ...e,
+          group: hit?.pondokRole || hit?.group || e.group || "Umum",
+          divisi: hit?.divisi || e.divisi || "Umum",
+          keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
+          penanganan: e.penanganan || hit?.latestCheckin?.penanganan || ""
+        };
+      })
+    };
+
+    const plan = buildMergePlan(
+      [enrichedReport],
+      state.patients,
+      state.dailyReports,
+      state.profile.email,
+      { autoDischargeMissing: false }
+    );
+
+    const batch = writeBatch(db);
+    plan.patientWrites.forEach(w => batch.set(doc(db, "patients", w.patientId), w.data));
+    plan.checkinWrites.forEach(w => batch.set(doc(db, "patients", w.patientId, "checkins", w.checkinId), w.data));
+    plan.dailyWrites.forEach(w => batch.set(doc(db, "dailyReports", w.isoDate), w.data, { merge: true }));
+    await batch.commit();
+
+    showToast(`☁️ ${plan.checkinWrites.length} hasil cek shift (${quick.isoDate} ${quick.shift}) tersimpan ke Cloud & CPPT!`);
+  } catch (err) {
+    console.error("Save quick check error:", err);
+    showToast("❌ Gagal menyimpan ke Cloud: " + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function getActiveWaOutputText() {
+  if (state.waMode === "pengasuh") {
+    const editEl = document.getElementById("waEditableReport");
+    if (editEl && editEl.value.trim()) return editEl.value;
+    processWaQuickCheck(true);
+    return document.getElementById("waEditableReport")?.value || "";
+  }
+  return buildWaText();
+}
+
 function renderWaReport() {
-  document.getElementById("waPreviewText").textContent = buildWaText();
+  if (state.waMode === "pengasuh") {
+    processWaQuickCheck(false);
+  } else {
+    document.getElementById("waPreviewText").textContent = buildWaText();
+  }
 }
 
 // ==================== WRITE OPERATIONS (ATOMIC CLOUD SYNC) ====================
@@ -3550,7 +3744,7 @@ function closeModalOnBackdrop(e, id) {
 }
 
 function copyWaReport() {
-  const txt = buildWaText();
+  const txt = getActiveWaOutputText();
   navigator.clipboard.writeText(txt)
     .then(() => showToast("📋 Laporan WA berhasil disalin!"))
     .catch(() => {
@@ -3565,7 +3759,7 @@ function copyWaReport() {
 }
 
 function openWhatsApp() {
-  window.open(`https://wa.me/?text=${encodeURIComponent(buildWaText())}`, "_blank");
+  window.open(`https://wa.me/?text=${encodeURIComponent(getActiveWaOutputText())}`, "_blank");
 }
 
 function exportBackupJson() {
@@ -3608,6 +3802,7 @@ window.app = {
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
+  setWaMode, handleWaQuickFile, clearWaQuickCheck, processWaQuickCheck, saveWaQuickToCloud,
   seedNovemberToCloud, renderDashboard, renderWaReport,
   // Finance GSM API
   selectFinanceMonth: (m) => financeCtrl.selectMonth(m),

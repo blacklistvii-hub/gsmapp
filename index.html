@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=27" />
+  <link rel="stylesheet" href="styles.css?v=28" />
 </head>
 <body>
 
@@ -364,31 +364,84 @@
         <div class="section-head">
           <div>
             <h2>Generator Laporan WhatsApp</h2>
-            <p class="muted">Format standar Rumah Sakit (Triase 🔴🟡🟢 + Verifikasi Petugas)</p>
+            <p class="muted">Upload / paste cek cepat petugas → otomatis jadi laporan resmi grup Pengasuh &amp; siap crosscheck dokter</p>
           </div>
         </div>
 
-        <div class="card-block wa-options">
-          <label class="toggle-row">
-            <input type="checkbox" id="optOnlyChecked" checked onchange="app.renderWaReport()" />
-            <span>
-              <strong>Ketat Anti-Copy-Paste:</strong> Hanya tampilkan detail pasien yang <em>sudah dicek</em> di shift ini (sisanya masuk daftar tunggu cek)
-            </span>
-          </label>
-          <label class="toggle-row">
-            <input type="checkbox" id="optIncludeCluster" checked onchange="app.renderWaReport()" />
-            <span>Sertakan Peringatan Klaster Chikungunya &amp; Red Flag</span>
-          </label>
+        <!-- Mode Selector -->
+        <div class="fin-subtabs no-print" style="margin-bottom:12px;">
+          <button type="button" class="fin-subtab-btn wa-mode-btn active" data-wamode="pengasuh" onclick="app.setWaMode('pengasuh')">📋 Resmi Grup Pengasuh + Cek Cepat</button>
+          <button type="button" class="fin-subtab-btn wa-mode-btn" data-wamode="rs" onclick="app.setWaMode('rs')">🩺 Ringkas Triase RS</button>
         </div>
 
-        <div class="wa-actions">
-          <button class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Salin Teks Laporan WA</button>
-          <button class="btn-whatsapp btn-full" onclick="app.openWhatsApp()">📤 Kirim ke WhatsApp</button>
+        <!-- MODE 1: RESMI GRUP PENGASUH + UPLOAD/PASTE CEK CEPAT -->
+        <div id="waModePengasuh">
+          <div class="card-block">
+            <div class="card-block-head">
+              <div>
+                <h3>⚡ Upload / Paste Data Pengecekan Pasien</h3>
+                <p class="muted-sm">Paste teks ringkas petugas (<code>Data Pengecekan Pasien</code> / blok <code>Nama : ...</code>) — sistem otomatis melengkapi Divisi, Struktur Pondok, Keluhan Awal &amp; Penanganan dari Cloud</p>
+              </div>
+              <label class="btn-sm btn-sm-primary" style="cursor:pointer;">
+                📂 Upload .txt
+                <input type="file" id="waQuickFileInput" accept=".txt,text/plain" style="display:none;" onchange="app.handleWaQuickFile(event)" />
+              </label>
+            </div>
+            <textarea id="waQuickRawInput" class="wa-quick-textarea" rows="7" placeholder="Paste di sini contoh:&#10;Data Pengecekan Pasien&#10;Rabu, 09 Desember 2026&#10;&#10;Nama : kak Luthfia&#10;Keluhan Pagi: tangan masih ngilu&#10;Tensi Pagi: 104/63 (71)&#10;Suhu Pagi: 36, 2&#10;Perkembangan Pagi: kaki ngilu nya sudah berkurang" oninput="app.processWaQuickCheck()"></textarea>
+
+            <label class="toggle-row" style="margin-top:8px;">
+              <input type="checkbox" id="optWaIncludeOtherActive" checked onchange="app.processWaQuickCheck()" />
+              <span>Sertakan juga pasien aktif lain di Cloud yang sedang istirahat di rumah / kontrol RS</span>
+            </label>
+
+            <div class="wa-quick-btn-row">
+              <button type="button" class="btn-primary" onclick="app.processWaQuickCheck(true)">✨ Susun Laporan &amp; Crosscheck Dokter</button>
+              <button type="button" class="btn-secondary hidden" id="btnSaveWaQuickCloud" onclick="app.saveWaQuickToCloud()">☁️ Simpan Cek Shift ke Cloud (CPPT)</button>
+              <button type="button" class="btn-secondary" onclick="app.clearWaQuickCheck()">🗑️ Bersihkan</button>
+            </div>
+          </div>
+
+          <!-- Doctor Crosscheck Panel -->
+          <div id="waDoctorCrosscheck" class="wa-crosscheck-card hidden"></div>
+
+          <div class="wa-actions">
+            <button type="button" class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Salin Laporan Siap WA</button>
+            <button type="button" class="btn-whatsapp btn-full" onclick="app.openWhatsApp()">📤 Kirim ke WhatsApp</button>
+          </div>
+
+          <div class="wa-preview-shell">
+            <div class="wa-preview-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span>📝 Draft Laporan Resmi Grup Pengasuh (Bisa Langsung Diedit Dokter / Koordinator)</span>
+              <button type="button" class="btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.3);" onclick="app.processWaQuickCheck(true)">↺ Susun Ulang</button>
+            </div>
+            <textarea id="waEditableReport" class="wa-edit-textarea" rows="20" spellcheck="false"></textarea>
+          </div>
         </div>
 
-        <div class="wa-preview-shell">
-          <div class="wa-preview-header">Pratinjau Pesan WhatsApp</div>
-          <pre id="waPreviewText" class="wa-preview-body"></pre>
+        <!-- MODE 2: RINGKAS TRIASE RS (EXISTING) -->
+        <div id="waModeRs" class="hidden">
+          <div class="card-block wa-options">
+            <label class="toggle-row">
+              <input type="checkbox" id="optOnlyChecked" checked onchange="app.renderWaReport()" />
+              <span>
+                <strong>Ketat Anti-Copy-Paste:</strong> Hanya tampilkan detail pasien yang <em>sudah dicek</em> di shift ini (sisanya masuk daftar tunggu cek)
+              </span>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="optIncludeCluster" checked onchange="app.renderWaReport()" />
+              <span>Sertakan Peringatan Klaster Chikungunya &amp; Red Flag</span>
+            </label>
+          </div>
+
+          <div class="wa-actions">
+            <button type="button" class="btn-primary btn-full" onclick="app.copyWaReport()">📋 Salin Teks Laporan WA</button>
+            <button type="button" class="btn-whatsapp btn-full" onclick="app.openWhatsApp()">📤 Kirim ke WhatsApp</button>
+          </div>
+
+          <div class="wa-preview-shell">
+            <div class="wa-preview-header">Pratinjau Pesan WhatsApp (Format Triase RS)</div>
+            <pre id="waPreviewText" class="wa-preview-body"></pre>
+          </div>
         </div>
       </section>
 
@@ -1477,6 +1530,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=27"></script>
+  <script type="module" src="app.js?v=28"></script>
 </body>
 </html>

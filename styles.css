@@ -2469,6 +2469,76 @@ button, select, input, textarea {
   flex-shrink: 0;
 }
 
+/* ==================== WA QUICK CHECK & DOCTOR CROSSCHECK ==================== */
+.wa-quick-textarea {
+  width: 100%;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  resize: vertical;
+}
+.wa-quick-textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: #fff;
+}
+.wa-quick-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.wa-crosscheck-card {
+  background: #fff;
+  border: 1.5px solid #A7F3D0;
+  border-radius: 14px;
+  padding: 13px 15px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow-xs);
+}
+.wa-cc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.wa-cc-block {
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.wa-cc-block.is-danger { background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; }
+.wa-cc-block.is-warn { background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; }
+.wa-cc-block.is-info { background: #F0F9FF; border: 1px solid #BAE6FD; color: #075985; }
+.wa-cc-block.is-ok { background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; }
+.wa-cc-title { font-weight: 800; margin-bottom: 4px; }
+.wa-cc-block ul { margin: 4px 0 0 18px; padding: 0; line-height: 1.55; }
+.wa-cc-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.wa-edit-textarea {
+  width: 100%;
+  min-height: 360px;
+  border: none;
+  padding: 14px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #0F172A;
+  background: #F8FAFC;
+  resize: vertical;
+}
+.wa-edit-textarea:focus {
+  outline: none;
+  background: #fff;
+}
+
 /* ==================== CASHFLOW GSM 3-KOLOM (SLIDE RAKER) ==================== */
 .fin-cashflow-card {
   background: linear-gradient(155deg, #F7FEE7 0%, #ECFDF5 55%, #F0FDF4 100%);

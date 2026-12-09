@@ -56,7 +56,8 @@ const PREFERRED_NAMES = {
   mika: "Mika",
   cinta: "Cinta",
   resti: "Kak Resti",
-  aliska: "Aliska"
+  aliska: "Aliska",
+  aliyya: "Aliyya"
 };
 
 export function normalizeDivisi(d) {
@@ -150,7 +151,8 @@ export function canonicalKey(name, group = "", divisi = "") {
     hana: "hana", hanna: "hana", "hana khumairoh": "hana",
     mika: "mika", mikha: "mika",
     cinta: "cinta", "cinta p2": "cinta",
-    resti: "resti", aliska: "aliska"
+    resti: "resti", aliska: "aliska",
+    aliyah: "aliyya", aliyya: "aliyya", aliya: "aliyya"
   };
   return aliases[k] || k;
 }
@@ -174,10 +176,10 @@ function nicePetugasName(sender) {
 function parseVitals(suhuStr, tensiStr, asamUratStr) {
   let suhu = null;
   if (suhuStr) {
-    const m = suhuStr.match(/(\d{2})[.,](\d)/);
+    const m = suhuStr.match(/(\d{2})[.,]\s*(\d)/);
     if (m) suhu = parseFloat(`${m[1]}.${m[2]}`);
     else {
-      const m2 = suhuStr.match(/\b(3[4-9]|4[0-2])\b/);
+      const m2 = suhuStr.match(/\b(3[2-9]|4[0-2])\b/);
       if (m2) suhu = parseFloat(m2[1]);
     }
   }
@@ -450,17 +452,28 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
     }
   } else {
     // Direct copy-paste of 1 or more report bubbles without WA export timestamps
-    const blocks = cleaned.split(/(?=\*?UPDATE DATA SAKIT|\*?DATA SAKIT SANTRI)/i).filter(b => b.trim().length > 150);
-    for (const block of blocks) {
-      const meta = extractHeaderDateShift(block, toDate || fromDate || null, null, null);
-      if (!meta.isoDate) continue;
-      const entries = parseReportBody(block);
-      if (!entries.length) continue;
-      reportMap.set(`${meta.isoDate}_${meta.shift}`, {
-        ...meta,
+    const quick = parseQuickCheckText(cleaned, toDate || fromDate || null, null);
+    if (quick && quick.entries.length > 0 && !/UPDATE\s+DATA\s+SAKIT|DATA\s+SAKIT\s+SANTRI/i.test(cleaned)) {
+      reportMap.set(`${quick.isoDate}_${quick.shift}`, {
+        isoDate: quick.isoDate,
+        shift: quick.shift,
+        time24: quick.time24,
         sender: defaultSender,
-        entries
+        entries: quick.entries
       });
+    } else {
+      const blocks = cleaned.split(/(?=\*?UPDATE DATA SAKIT|\*?DATA SAKIT SANTRI)/i).filter(b => b.trim().length > 150);
+      for (const block of blocks) {
+        const meta = extractHeaderDateShift(block, toDate || fromDate || null, null, null);
+        if (!meta.isoDate) continue;
+        const entries = parseReportBody(block);
+        if (!entries.length) continue;
+        reportMap.set(`${meta.isoDate}_${meta.shift}`, {
+          ...meta,
+          sender: defaultSender,
+          entries
+        });
+      }
     }
   }
 
@@ -813,5 +826,466 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
     patientWrites,
     checkinWrites,
     dailyWrites
+  };
+}
+
+// =========================================================================
+// QUICK FIELD CHECK PARSER ("Data Pengecekan Pasien") & OFFICIAL WA COMPOSER
+// =========================================================================
+
+const ID_DAYS_FULL = ["Ahad", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const ID_MONTHS_FULL = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+];
+
+function formatIndoDateFull(iso) {
+  if (!iso || iso.length !== 10) return iso || "-";
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${String(d).padStart(2, "0")} ${ID_MONTHS_FULL[m - 1] || m} ${y}`;
+}
+
+function getIndoDayName(iso) {
+  if (!iso || iso.length !== 10) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return ID_DAYS_FULL[dt.getUTCDay()] || "";
+}
+
+function fmtSuhuIndo(val) {
+  if (val == null || Number.isNaN(val)) return "";
+  return String(val).replace(".", ",");
+}
+
+/**
+ * Parse compact field-staff checking text ("Data Pengecekan Pasien" with unnumbered "Nama :" blocks).
+ * Also cleanly merges duplicate patient entries within the same paste (e.g. Yahya written twice).
+ */
+export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift = null) {
+  const cleaned = String(rawText || "").replace(/\u2060|\u200b|\u200e|\u200f|\ufeff/g, "").trim();
+  if (!cleaned) return null;
+
+  const lines = cleaned.split(/\r?\n/);
+
+  // Detect date from first 10 lines (e.g. "Rabu, 09 Desember 2026")
+  const headStr = lines.slice(0, 10).join(" ").replace(/[_*]/g, " ");
+  let isoDate = fallbackIso || new Date().toISOString().slice(0, 10);
+  const dm = headStr.match(/(\d{1,2})\s+([a-zA-Z]+)\s+(20\d{2})/);
+  if (dm) {
+    const dNum = parseInt(dm[1], 10);
+    const mNum = MONTHS_MAP[dm[2].toLowerCase()];
+    const yNum = parseInt(dm[3], 10);
+    if (mNum && dNum >= 1 && dNum <= 31) {
+      isoDate = `${yNum}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
+    }
+  }
+
+  // Detect shift from header OR field labels (Keluhan Pagi / Keluhan Malam / Suhu Malam)
+  let shift = fallbackShift || "Pagi";
+  const malamHits = (cleaned.match(/\b(?:keluhan|tensi|suhu|perkembangan|penanganan)\s+malam\b/gi) || []).length;
+  const pagiHits = (cleaned.match(/\b(?:keluhan|tensi|suhu|perkembangan|penanganan)\s+pagi\b/gi) || []).length;
+  if (/malam/i.test(headStr) || (malamHits > pagiHits && malamHits > 0)) shift = "Malam";
+  else if (/pagi/i.test(headStr) || pagiHits > 0) shift = "Pagi";
+  const time24 = shift === "Malam" ? "21:00" : "09:00";
+
+  const namaRe = /^[-•–*]?\s*\*?\s*nama\s*\*?\s*[:;]\s*\*?\s*(.+)$/i;
+  const quickFieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+(?:pagi|malam|awal|hari\s+ini))?|penanganan(?:\s+(?:pagi|malam|awal|yg\s+telah\s+diberikan))?|tensi(?:\s+(?:pagi|malam))?|suhu(?:\s+(?:pagi|malam))?|perkembangan(?:\s+(?:pagi|malam))?|keterangan|catatan|note|hasil\s+berobat|hasil\s+lab|pantangan|asam\s+urat)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
+
+  const rawEntries = [];
+  let current = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    const nm = line.match(namaRe);
+    if (nm) {
+      if (current) rawEntries.push(current);
+      const rawNm = nm[1].replace(/\*+/g, "").trim();
+      const nameClean = cleanName(rawNm);
+      const key = canonicalKey(nameClean);
+      current = {
+        rawName: rawNm,
+        name: PREFERRED_NAMES[key] || (nameClean.charAt(0).toUpperCase() + nameClean.slice(1)),
+        key,
+        group: "Umum",
+        divisi: "",
+        locationNote: "",
+        keluhan: "",
+        penanganan: "",
+        keterangan: "",
+        suhuRaw: "",
+        tensiRaw: "",
+        asamUratRaw: "",
+        hasilBerobat: "",
+        perkembangan: "",
+        catatan: "",
+        pantangan: "",
+        lastField: null
+      };
+      continue;
+    }
+
+    if (!current) continue;
+
+    const fm = line.match(quickFieldRe);
+    if (fm) {
+      const fk = fm[1].toLowerCase().replace(/\s+/g, " ").trim();
+      const fv = fm[2].replace(/^\*+|\*+$/g, "").trim();
+      let target = null;
+      if (fk.startsWith("keluhan")) target = "keluhan";
+      else if (fk.startsWith("penanganan")) target = "penanganan";
+      else if (fk.startsWith("tensi")) target = "tensiRaw";
+      else if (fk.startsWith("suhu")) target = "suhuRaw";
+      else if (fk.startsWith("perkembangan")) target = "perkembangan";
+      else if (fk.startsWith("keterangan")) target = "keterangan";
+      else if (fk.startsWith("hasil")) target = "hasilBerobat";
+      else if (fk.startsWith("pantangan")) target = "pantangan";
+      else if (fk.startsWith("asam urat")) target = "asamUratRaw";
+      else if (fk === "catatan" || fk === "note") target = "catatan";
+
+      if (target) {
+        if (fv && fv !== "-") {
+          if (!current[target] || current[target] === "-") current[target] = fv;
+          else if (!current[target].toLowerCase().includes(fv.toLowerCase())) current[target] = `${current[target]}; ${fv}`;
+        }
+        current.lastField = target;
+      }
+    } else if (current.lastField && line.length < 180) {
+      const cont = line.replace(/^[-•–]\s*/, "").replace(/\*/g, "").trim();
+      if (cont && cont !== "-") {
+        current[current.lastField] = current[current.lastField] ? `${current[current.lastField]} ${cont}` : cont;
+      }
+    }
+  }
+  if (current) rawEntries.push(current);
+
+  if (rawEntries.length === 0) return null;
+
+  // Deduplicate & merge repeated names inside the same paste (e.g., Yahya written 2x)
+  const mergedMap = new Map();
+  const dupCounts = new Map();
+  for (const e of rawEntries) {
+    if (!e.key || e.key.length < 2) continue;
+    dupCounts.set(e.key, (dupCounts.get(e.key) || 0) + 1);
+    if (!mergedMap.has(e.key)) {
+      mergedMap.set(e.key, { ...e });
+    } else {
+      const ex = mergedMap.get(e.key);
+      const normDup = s => String(s || "").toLowerCase().replace(/\bdan\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+      const mergeStr = (a, b) => {
+        if (!b || b === "-") return a;
+        if (!a || a === "-") return b;
+        const na = normDup(a), nb = normDup(b);
+        if (na === nb || na.includes(nb)) return a;
+        if (nb.includes(na)) return b;
+        return `${a}; ${b}`;
+      };
+      ex.keluhan = mergeStr(ex.keluhan, e.keluhan);
+      ex.penanganan = mergeStr(ex.penanganan, e.penanganan);
+      ex.suhuRaw = ex.suhuRaw || e.suhuRaw;
+      ex.tensiRaw = ex.tensiRaw || e.tensiRaw;
+      ex.perkembangan = mergeStr(ex.perkembangan, e.perkembangan);
+      ex.catatan = mergeStr(ex.catatan, e.catatan);
+      ex.hasilBerobat = mergeStr(ex.hasilBerobat, e.hasilBerobat);
+      ex.pantangan = mergeStr(ex.pantangan, e.pantangan);
+      ex.keterangan = ex.keterangan || e.keterangan;
+    }
+  }
+
+  const entries = Array.from(mergedMap.values()).map(e => {
+    const v = parseVitals(e.suhuRaw, e.tensiRaw, e.asamUratRaw);
+    const isNewOnset = /baru\s+sakit|sakit\s+(?:pagi|malam|siang|hari)\s+ini/i.test(`${e.perkembangan} ${e.keterangan}`);
+    return { ...e, vitals: v, isNewOnset };
+  });
+
+  const mergedDuplicates = [];
+  for (const [k, cnt] of dupCounts.entries()) {
+    if (cnt > 1) {
+      const nm = mergedMap.get(k)?.name || k;
+      mergedDuplicates.push(`${nm} (${cnt}×)`);
+    }
+  }
+
+  return {
+    isoDate,
+    shift,
+    time24,
+    entries,
+    mergedDuplicates
+  };
+}
+
+/**
+ * Compose Official WhatsApp Report ready for Doctor Crosscheck & Pengasuh/Wakil Pengasuh Group.
+ * Automatically enriches quick-check entries with historical Pondok Role, Divisi, Keluhan Awal,
+ * Penanganan, Hasil Berobat, and Hari ke-X from GSM Workspace Cloud + 2026 Archive!
+ */
+export function composeOfficialPengasuhReport({
+  quickReport,
+  mergedPatients = [],
+  includeOtherActive = true,
+  inferPondokRoleFn = null
+}) {
+  const isoDate = quickReport?.isoDate || new Date().toISOString().slice(0, 10);
+  const shift = quickReport?.shift || "Pagi";
+  const shiftLow = shift.toLowerCase();
+  const dayName = getIndoDayName(isoDate);
+  const dateLong = formatIndoDateFull(isoDate);
+
+  // Build fast lookup by canonicalKey from Cloud + Archive patients
+  const dbByKey = new Map();
+  for (const p of mergedPatients) {
+    const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+    if (!k) continue;
+    const prev = dbByKey.get(k);
+    // Prefer live Cloud patient (not _fromArchive2026) or newer lastSeen
+    if (!prev || (prev._fromArchive2026 && !p._fromArchive2026) || (p.lastSeen || "") > (prev.lastSeen || "")) {
+      dbByKey.set(k, p);
+    }
+  }
+
+  const SECTION_ORDER = [
+    { key: "WAKIL PENGASUH", header: "*WAKIL PENGASUH*" },
+    { key: "WAKIL WAKIL PENGASUH", header: "*WAKIL WAKIL PENGASUH*" },
+    { key: "KETUA DIVISI", header: "*KETUA DIVISI*" },
+    { key: "PENGURUS ASHQAF/ MARYAM", header: "*PENGURUS ASHQAF/ MARYAM*" },
+    { key: "SANTRI/SANTRIWATI", header: "*SANTRI/SANTRIWATI*" },
+    { key: "BABY TAHFIDZ", header: "*BABY TAHFIDZ*" },
+    { key: "HUSNUL KHATIMAH", header: "*HUSNUL KHATIMAH*" }
+  ];
+
+  function resolveWaSection(dbPatient, rawName, rawDiv) {
+    const pr = dbPatient && typeof inferPondokRoleFn === "function"
+      ? inferPondokRoleFn(dbPatient)
+      : (dbPatient?.pondokRole || dbPatient?.group || "");
+    const ctx = `${pr} ${dbPatient?.group || ""} ${dbPatient?.divisi || ""} ${rawDiv || ""} ${rawName || ""}`.toLowerCase();
+
+    if (/wakil\s+wakil\s+pengasuh|wwp\b/i.test(ctx)) return "WAKIL WAKIL PENGASUH";
+    if (/wakil\s+pengasuh/i.test(ctx)) return "WAKIL PENGASUH";
+    if (/ketua\s+divisi/i.test(ctx)) return "KETUA DIVISI";
+    if (/khusnul|husnul\s*kh[ao]timah|ummi\s+waliy|oma\s+|uti\s+|jiddah|\bbu\s+rini\b/i.test(ctx)) return "HUSNUL KHATIMAH";
+    if (/baby\s*tahfidz|\bbbt\b|\bbaby\b/i.test(ctx) && !/div\.?\s*baby|ketua|pengurus/i.test(ctx)) return "BABY TAHFIDZ";
+    if (pr === "Pengurus" || pr === "Keluarga / Umum" || dbPatient?.roleType === "pengurus" || /^kak\s+(luthfia|fia|nisrina|ajeng|mita|malika|sazkia|arifah|zum|riska|meysa|putri|neneng|salwa|sareah)/i.test(rawName || "")) {
+      return "PENGURUS ASHQAF/ MARYAM";
+    }
+    return "SANTRI/SANTRIWATI";
+  }
+
+  const buckets = Object.fromEntries(SECTION_ORDER.map(s => [s.key, []]));
+  const includedKeys = new Set();
+
+  // Crosscheck clinical audit collectors
+  const redFlags = [];
+  const thermometerChecks = [];
+  const missingPenanganan = [];
+  const unmatchedNewNames = [];
+  let matchedDbCount = 0;
+
+  const quickEntries = quickReport?.entries || [];
+
+  for (const e of quickEntries) {
+    const dbP = dbByKey.get(e.key) || null;
+    if (dbP) matchedDbCount += 1;
+    else unmatchedNewNames.push(e.name);
+
+    includedKeys.add(e.key);
+    const section = resolveWaSection(dbP, e.rawName || e.name, e.divisi);
+    const displayName = dbP?.name || e.rawName || e.name;
+    const divisi = dbP?.divisi || e.divisi || (section === "BABY TAHFIDZ" ? "Baby Tahfidz" : section === "HUSNUL KHATIMAH" ? "Husnul Khatimah" : "Umum");
+    const prevLc = dbP?.latestCheckin || {};
+
+    // Determine whether this is a continuing episode or brand-new acute onset
+    const daysSinceLast = (dbP?.lastSeen && dbP.lastSeen.length === 10) ? daysBetweenIso(dbP.lastSeen, isoDate) : 999;
+    const isOngoing = Boolean(dbP && !e.isNewOnset && daysSinceLast >= 0 && daysSinceLast <= 10);
+    const hariKe = isOngoing
+      ? Math.max(1, (dbP.currentHariKe || 1) + Math.max(0, daysSinceLast))
+      : 1;
+
+    const stripLeakedSubfields = s => String(s || "")
+      .replace(/\s+(?:keluhan|perkembangan|tensi|suhu)\s+(?:pagi|malam)\s*:[\s\S]*$/i, "")
+      .trim();
+    const keluhanAwal = isOngoing ? stripLeakedSubfields(prevLc.keluhan || "") : "";
+    const penangananAwal = e.penanganan || (isOngoing ? stripLeakedSubfields(prevLc.penanganan || "") : "");
+    const hasilBerobat = e.hasilBerobat || (isOngoing ? (prevLc.hasilBerobat || "") : "");
+    const catatan = e.catatan || (isOngoing ? (prevLc.catatan || "") : "");
+    const locationPin = e.locationNote || (isOngoing ? (prevLc.locationNote || "") : "");
+
+    const v = e.vitals || parseVitals(e.suhuRaw, e.tensiRaw, e.asamUratRaw);
+    const tensiStr = v.sistolik
+      ? `${v.sistolik}/${v.diastolik}${v.nadi ? ` (${v.nadi})` : ""}`
+      : (e.tensiRaw || "");
+    const suhuStr = v.suhu != null ? fmtSuhuIndo(v.suhu) : (e.suhuRaw || "");
+    const suhuNote = (v.suhu != null && v.suhu < 35.0) ? " (Cek ulang / pengaruh ruang ber-AC)" : "";
+
+    // Clinical crosscheck rules
+    if (v.suhu != null && v.suhu >= 38.0) {
+      redFlags.push({ name: displayName, detail: `Demam tinggi (${fmtSuhuIndo(v.suhu)}°C) — pantau ketat antipiretik & hidrasi` });
+    }
+    if (v.suhu != null && v.suhu < 35.0) {
+      thermometerChecks.push({ name: displayName, suhu: fmtSuhuIndo(v.suhu) });
+    }
+    if (v.sistolik != null && (v.sistolik >= 140 || (v.diastolik != null && v.diastolik >= 90))) {
+      redFlags.push({ name: displayName, detail: `Hipertensi (TD ${tensiStr}) — perlu evaluasi dokter & pantau tensi ulang` });
+    } else if (v.sistolik != null && (v.sistolik <= 95 || (v.diastolik != null && v.diastolik <= 55))) {
+      redFlags.push({ name: displayName, detail: `Hipotensi / Tensi rendah (TD ${tensiStr}) — cukupkan cairan & istirahat` });
+    }
+    if (v.nadi != null && v.nadi >= 110) {
+      redFlags.push({ name: displayName, detail: `Takikardia / Nadi cepat (${v.nadi}x/mnt)` });
+    }
+    const kelLow = (e.keluhan || "").toLowerCase();
+    if (/muntah.*\d+\s*x|muntah\s+subuh|muntah2|muntah²/i.test(kelLow)) {
+      redFlags.push({ name: displayName, detail: `Muntah berulang ("${e.keluhan.slice(0, 70)}") — waspada dehidrasi & pertimbangkan antiemetik/oralit` });
+    }
+    if (/sesak|nafas\s*berat|mimisan/i.test(kelLow)) {
+      redFlags.push({ name: displayName, detail: `Keluhan gawat ("${e.keluhan.slice(0, 70)}") — wajib evaluasi dokter segera` });
+    }
+    if (!penangananAwal || penangananAwal === "-") {
+      missingPenanganan.push(displayName);
+    }
+
+    buckets[section].push({
+      displayName,
+      divisi,
+      locationPin,
+      isOngoing,
+      hariKe,
+      keluhanAwal,
+      keluhanShift: e.keluhan || "",
+      penanganan: penangananAwal,
+      tensiStr,
+      suhuStr,
+      suhuNote,
+      perkembangan: e.perkembangan || "",
+      hasilBerobat,
+      catatan,
+      pantangan: e.pantangan || "",
+      fromQuickCheck: true
+    });
+  }
+
+  // Optionally append other active live Cloud patients not in the quick check paste (e.g., resting at home / hospital follow-up)
+  let otherActiveCount = 0;
+  if (includeOtherActive) {
+    const liveActive = mergedPatients.filter(p => !p._fromArchive2026 && p.status === "aktif");
+    for (const p of liveActive) {
+      const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+      if (!k || includedKeys.has(k)) continue;
+      includedKeys.add(k);
+      otherActiveCount += 1;
+
+      const section = resolveWaSection(p, p.name, p.divisi);
+      const lc = p.latestCheckin || {};
+      const daysSince = (p.lastSeen && p.lastSeen.length === 10) ? Math.max(0, daysBetweenIso(p.lastSeen, isoDate)) : 0;
+      const hariKe = Math.max(1, (p.currentHariKe || 1) + daysSince);
+      buckets[section].push({
+        displayName: p.name,
+        divisi: p.divisi || "Umum",
+        locationPin: lc.locationNote || "",
+        isOngoing: true,
+        hariKe,
+        keluhanAwal: lc.keluhan || "",
+        keluhanShift: "",
+        penanganan: lc.penanganan || "",
+        tensiStr: "",
+        suhuStr: "",
+        suhuNote: "",
+        perkembangan: lc.perkembangan || "",
+        hasilBerobat: lc.hasilBerobat || "",
+        catatan: lc.catatan || "",
+        pantangan: "",
+        fromQuickCheck: false
+      });
+    }
+  }
+
+  // Build clean, concise WhatsApp output matching Syam's exact official Pengasuh group template
+  const out = [];
+  out.push("*UPDATE DATA SAKIT SANTRI & SANTRIWATI*");
+  out.push("*Ashqaf & Maryam College*");
+  out.push(`_${dayName ? `${dayName} ` : ""}${shift}_, ${dateLong}`);
+
+  let num = 1;
+  for (const sec of SECTION_ORDER) {
+    const list = buckets[sec.key];
+    if (!list || list.length === 0) continue;
+
+    // Sort by divisi inside section for tidy grouping
+    list.sort((a, b) => a.divisi.localeCompare(b.divisi) || a.displayName.localeCompare(b.displayName));
+
+    out.push("");
+    out.push(sec.header);
+
+    for (const item of list) {
+      if (sec.key !== "HUSNUL KHATIMAH") {
+        out.push(`▶️ ${item.divisi}`);
+      }
+      const pinTxt = item.locationPin ? ` 📌 ${item.locationPin}` : "";
+      out.push(`*${num++}. ${item.displayName}*${pinTxt}`);
+
+      if (item.isOngoing && item.keluhanAwal && item.keluhanAwal !== "-") {
+        out.push(`- *Keluhan awal:* ${item.keluhanAwal}`);
+      }
+      if (item.isOngoing) {
+        if (item.penanganan && item.penanganan !== "-") {
+          out.push(`- *Penanganan:* ${item.penanganan}`);
+        } else {
+          out.push(`- *Penanganan:* `);
+        }
+        out.push(`- *Keterangan:* ${item.hariKe} hari`);
+        if (item.fromQuickCheck || item.tensiStr) {
+          out.push(`- *Tensi ${shiftLow}:* ${item.tensiStr || "-"}`);
+        }
+        if (item.fromQuickCheck || item.suhuStr) {
+          out.push(`- *Suhu ${shiftLow}:* ${item.suhuStr ? `${item.suhuStr}${item.suhuNote}` : "-"}`);
+        }
+        if (item.keluhanShift && item.keluhanShift !== "-") {
+          out.push(`- *Keluhan ${shiftLow}:* ${item.keluhanShift}`);
+        }
+        if (item.perkembangan && item.perkembangan !== "-") {
+          out.push(`- *Perkembangan ${shiftLow}:* ${item.perkembangan}`);
+        } else if (item.fromQuickCheck) {
+          out.push(`- *Perkembangan ${shiftLow}:* -`);
+        }
+      } else {
+        // Brand new onset today (shift ini)
+        out.push(`- *Keluhan ${shiftLow}:* ${item.keluhanShift || "-"}`);
+        out.push(`- *Penanganan ${shiftLow}:* ${item.penanganan || ""}`);
+        out.push(`- *Keterangan:* ${shift} ini`);
+        if (item.tensiStr) out.push(`- *Tensi ${shiftLow}:* ${item.tensiStr}`);
+        if (item.suhuStr) out.push(`- *Suhu ${shiftLow}:* ${item.suhuStr}${item.suhuNote}`);
+        if (item.perkembangan && !/^baru\s+sakit|^sakit\s+(pagi|malam)\s+ini$/i.test(item.perkembangan.trim())) {
+          out.push(`- *Perkembangan ${shiftLow}:* ${item.perkembangan}`);
+        }
+      }
+
+      if (item.hasilBerobat) out.push(`- *Hasil berobat:* ${item.hasilBerobat}`);
+      if (item.catatan) out.push(`- *Catatan:* ${item.catatan}`);
+      if (item.pantangan) out.push(`- *Pantangan:* ${item.pantangan}`);
+      out.push("");
+    }
+  }
+
+  out.push("*CATATAN PENTING DARI TIM GSM* 🙏🏻");
+  out.push("1. _*NAMA TERTERA*_ diharapkan istirahat dan mengikuti peraturan dari tim GSM.");
+  out.push("2. Boleh beraktivitas kembali jika sudah dicek ulang dan dinyatakan sembuh.");
+  out.push("3. *Pendataan:* Jam 07.00–10.00 (Pagi) & 19.00–22.00 (Malam)");
+  out.push("");
+  out.push("Tetap jaga kesehatan semuanya, banyak minum air putih, banyak-banyak bersyukur dan istirahat cukup 🤗.");
+
+  return {
+    text: out.join("\n").replace(/\n{3,}/g, "\n\n"),
+    meta: { isoDate, shift, dayName, dateLong },
+    crosscheck: {
+      totalChecked: quickEntries.length,
+      otherActiveCount,
+      totalIncluded: num - 1,
+      matchedDbCount,
+      unmatchedNewNames,
+      mergedDuplicates: quickReport?.mergedDuplicates || [],
+      redFlags,
+      thermometerChecks,
+      missingPenanganan
+    }
   };
 }
