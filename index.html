@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=35" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
 
@@ -119,12 +119,19 @@
           <div>
             <div class="context-date" id="shiftDateHeading">Hari Ini</div>
             <div class="context-meta" id="shiftWindowMeta">Jam Cek: 06.00–09.00 WIB • Sinkron Cloud Real-Time</div>
+            <div class="dash-date-nav no-print">
+              <button type="button" class="dash-date-btn" onclick="app.shiftDashboardDate(-1)" title="Hari sebelumnya">◀</button>
+              <input type="date" id="dashDateInput" class="dash-date-input" onchange="app.setDashboardDate(this.value)" />
+              <button type="button" class="dash-date-btn" onclick="app.shiftDashboardDate(1)" title="Hari berikutnya">▶</button>
+              <button type="button" class="dash-date-today hidden" id="btnDashBackToday" onclick="app.resetDashboardDateToday()">Kembali ke Hari Ini</button>
+            </div>
           </div>
           <div class="context-actions">
             <button class="btn-add-mini btn-soft-emerald" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
             <button class="btn-add-mini" id="btnAddPatientTop" onclick="app.openNewPatientModal()">+ Pasien Baru</button>
           </div>
         </div>
+        <div id="dashDateHintBanner" class="info-strip-soap hidden" style="margin-bottom:10px;"></div>
 
         <div class="progress-card">
           <div class="progress-head">
@@ -1875,6 +1882,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=35"></script>
+  <script type="module" src="app.js?v=36"></script>
 </body>
 </html>

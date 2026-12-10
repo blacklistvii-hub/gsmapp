@@ -382,6 +382,38 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
   const hasDashExport = /^\d{1,2}\/\d{1,2}\/\d{2,4}[,\s]+\d{1,2}[:.]\d{2}\s*-\s*[^:]+:/m.test(cleaned);
 
   const reportHeaderRe = /UPDATE\s+DATA\s+SAKIT|DATA\s+SAKIT\s+(?:SANTRI|MARYAM|ASHQAF)|REKAPAN\s+DATA\s+SAKIT/i;
+  const quickHeaderRe = /DATA\s+PENGECEKAN\s+PASIEN|(?:^|\n)\s*nama\s*[:;][\s\S]+(?:^|\n)\s*nama\s*[:;]/i;
+
+  const ingestBubble = (body, fallbackIso, h24, time24, sender) => {
+    if (!body || body.length < 60) return;
+    if (reportHeaderRe.test(body) && body.length >= 150) {
+      const meta = extractHeaderDateShift(body, fallbackIso, h24, time24);
+      if (!meta.isoDate) return;
+      const entries = parseReportBody(body);
+      if (!entries.length) return;
+      reportMap.set(`${meta.isoDate}_${meta.shift}`, {
+        ...meta,
+        sender: nicePetugasName(sender),
+        entries
+      });
+    } else if (quickHeaderRe.test(body)) {
+      const fbShift = (h24 != null && (h24 >= 18 || h24 <= 4)) ? "Malam" : "Pagi";
+      const q = parseQuickCheckText(body, fallbackIso, fbShift);
+      if (!q || !q.entries || !q.entries.length) return;
+      const key = `${q.isoDate}_${q.shift}`;
+      // Do not overwrite a richer official UPDATE DATA SAKIT for the exact same date+shift unless none exists yet
+      if (!reportMap.has(key) || reportMap.get(key)._isQuick) {
+        reportMap.set(key, {
+          isoDate: q.isoDate,
+          shift: q.shift,
+          time24: time24 || q.time24,
+          sender: nicePetugasName(sender),
+          entries: q.entries,
+          _isQuick: true
+        });
+      }
+    }
+  };
 
   if (hasIosIdBracket) {
     const chunks = cleaned.split(/(?=^\[\d{1,2}\/\d{1,2}\/\d{2,4}\s+\d{1,2}\.\d{2})/m);
@@ -389,23 +421,13 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
       const mm = c.match(/^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2})\.(\d{2})(?:\.\d{2})?\]\s+([^:]+):\s*([\s\S]*)/);
       if (!mm) continue;
       const [, p1, p2, yr, hr, min, sender, body] = mm;
-      if (!reportHeaderRe.test(body) || body.length < 150) continue;
       const yearFull = yr.length === 2 ? `20${yr}` : yr;
       const dNum = parseInt(p2, 10) <= 12 ? parseInt(p1, 10) : parseInt(p2, 10);
       const mNum = parseInt(p2, 10) <= 12 ? parseInt(p2, 10) : parseInt(p1, 10);
       const fallbackIso = `${yearFull}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
       const h24 = parseInt(hr, 10);
       const time24 = `${String(h24).padStart(2, "0")}:${min}`;
-
-      const meta = extractHeaderDateShift(body, fallbackIso, h24, time24);
-      if (!meta.isoDate) continue;
-      const entries = parseReportBody(body);
-      if (!entries.length) continue;
-      reportMap.set(`${meta.isoDate}_${meta.shift}`, {
-        ...meta,
-        sender: nicePetugasName(sender),
-        entries
-      });
+      ingestBubble(body, fallbackIso, h24, time24, sender);
     }
   } else if (hasBracketExport) {
     const chunks = cleaned.split(/(?=\[\d{1,2}\/\d{1,2}\/\d{2,4},\s+\d{1,2}:\d{2})/);
@@ -413,7 +435,6 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
       const mm = c.match(/^\[(\d{1,2})\/(\d{1,2})\/(\d{2,4}),\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?\]\s+([^:]+):\s*([\s\S]*)/i);
       if (!mm) continue;
       const [, p1, p2, yr, hr, min, ampm, sender, body] = mm;
-      if (!reportHeaderRe.test(body) || body.length < 150) continue;
       const yearFull = yr.length === 2 ? `20${yr}` : yr;
       const mNum = parseInt(p1, 10) <= 12 ? parseInt(p1, 10) : parseInt(p2, 10);
       const dNum = parseInt(p1, 10) <= 12 ? parseInt(p2, 10) : parseInt(p1, 10);
@@ -421,16 +442,7 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
       let h24 = parseInt(hr, 10);
       if (ampm) h24 = (h24 % 12) + (ampm.toUpperCase() === "PM" ? 12 : 0);
       const time24 = `${String(h24).padStart(2, "0")}:${min}`;
-
-      const meta = extractHeaderDateShift(body, fallbackIso, h24, time24);
-      if (!meta.isoDate) continue;
-      const entries = parseReportBody(body);
-      if (!entries.length) continue;
-      reportMap.set(`${meta.isoDate}_${meta.shift}`, {
-        ...meta,
-        sender: nicePetugasName(sender),
-        entries
-      });
+      ingestBubble(body, fallbackIso, h24, time24, sender);
     }
   } else if (hasDashExport) {
     const chunks = cleaned.split(/(?=^\d{1,2}\/\d{1,2}\/\d{2,4}[,\s]+\d{1,2}[:.]\d{2}\s*-\s*)/m);
@@ -438,7 +450,6 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
       const mm = c.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})[,\s]+(\d{1,2})[:.](\d{2})\s*-\s*([^:]+):\s*([\s\S]*)/);
       if (!mm) continue;
       const [, p1, p2, yr, hr, min, sender, body] = mm;
-      if (!(/UPDATE DATA SAKIT|DATA SAKIT SANTRI/i.test(body)) || body.length < 200) continue;
       const yearFull = yr.length === 2 ? `20${yr}` : yr;
       // Android Indonesian exports are typically DD/MM/YY
       const dNum = parseInt(p2, 10) <= 12 ? parseInt(p1, 10) : parseInt(p2, 10);
@@ -446,16 +457,7 @@ export function parseWhatsAppText(rawText, fromDate = "", toDate = "", defaultSe
       const fallbackIso = `${yearFull}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
       const h24 = parseInt(hr, 10);
       const time24 = `${String(h24).padStart(2, "0")}:${min}`;
-
-      const meta = extractHeaderDateShift(body, fallbackIso, h24, time24);
-      if (!meta.isoDate) continue;
-      const entries = parseReportBody(body);
-      if (!entries.length) continue;
-      reportMap.set(`${meta.isoDate}_${meta.shift}`, {
-        ...meta,
-        sender: nicePetugasName(sender),
-        entries
-      });
+      ingestBubble(body, fallbackIso, h24, time24, sender);
     }
   } else {
     // Direct copy-paste of 1 or more report bubbles without WA export timestamps

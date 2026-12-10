@@ -46,7 +46,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=35";
+} from "./wa-import.js?v=36";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -140,6 +140,7 @@ const state = {
   cpptLoading: false,
 
   todayIso: getLocalTodayIso(),
+  viewDateIso: getLocalTodayIso(),
   currentShift: defaultShiftByClock(),
   currentTab: "dashboard",
   currentFilter: "aktif",
@@ -749,6 +750,26 @@ async function seedNovemberToCloud() {
   }
 }
 
+function setDashboardDate(iso) {
+  if (!iso || iso.length !== 10) return;
+  state.viewDateIso = iso;
+  renderDashboard();
+}
+
+function shiftDashboardDate(deltaDays) {
+  const base = state.viewDateIso || state.todayIso;
+  const [y, m, d] = base.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const nextIso = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  state.viewDateIso = nextIso;
+  renderDashboard();
+}
+
+function resetDashboardDateToday() {
+  state.viewDateIso = state.todayIso;
+  renderDashboard();
+}
+
 // ==================== RENDER DASHBOARD ====================
 function renderDashboard() {
   const patients = state.patients;
@@ -757,37 +778,60 @@ function renderDashboard() {
   const kuning = active.filter(p => p.triage === "kuning");
   const hijau = active.filter(p => p.triage === "hijau");
   const sembuh = patients.filter(p => p.status === "sembuh");
+  const viewIso = state.viewDateIso || state.todayIso;
+  const isViewingToday = viewIso === state.todayIso;
 
-  document.getElementById("shiftDateHeading").textContent = `${formatFullDayDateId(state.todayIso)} • Shift ${state.currentShift}`;
+  document.getElementById("shiftDateHeading").textContent = `${formatFullDayDateId(viewIso)} • Shift ${state.currentShift}${isViewingToday ? "" : " (Arsip Tanggal)"}`;
   document.getElementById("shiftWindowMeta").textContent =
     (state.currentShift === "Pagi" ? "Jam Cek: 06.00–09.00 WIB" : "Jam Cek: 18.00–21.00 WIB") +
     (!canWriteClinical() ? " • 👔 Mode Pantau (Read-Only)" : " • ☁️ Sinkron Real-Time 5 HP");
   document.getElementById("btnAddPatientTop").classList.toggle("hidden", !canWriteClinical());
 
-  // Shift Progress (Dual Pagi + Malam Hospital Rounding)
-  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  const dateInput = document.getElementById("dashDateInput");
+  if (dateInput && dateInput.value !== viewIso) dateInput.value = viewIso;
+  document.getElementById("btnDashBackToday")?.classList.toggle("hidden", isViewingToday);
+
+  // Shift Progress (Dual Pagi + Malam Hospital Rounding for selected viewIso)
+  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   let pagiDone = 0;
   let malamDone = 0;
   active.forEach(p => {
-    const sh = getPatientTodayShifts(p, todayRep, state.todayIso);
+    const sh = getPatientTodayShifts(p, todayRep, viewIso);
     if (sh.pagi) pagiDone += 1;
     if (sh.malam) malamDone += 1;
   });
 
   const checkedShift = active.filter(p => {
-    const sh = getPatientTodayShifts(p, todayRep, state.todayIso);
+    const sh = getPatientTodayShifts(p, todayRep, viewIso);
     return state.currentShift === "Pagi" ? Boolean(sh.pagi) : Boolean(sh.malam);
   });
   const ttvVerifiedCount = checkedShift.filter(p => {
-    const sh = getPatientTodayShifts(p, todayRep, state.todayIso);
+    const sh = getPatientTodayShifts(p, todayRep, viewIso);
     const cur = state.currentShift === "Pagi" ? sh.pagi : sh.malam;
     return Boolean(cur && (cur.suhu != null || cur.sistolik != null || cur.nadi != null));
   }).length;
   const pct = active.length ? Math.round((checkedShift.length / active.length) * 100) : 0;
 
-  document.getElementById("progressTitle").textContent = `Visit Harian RS — Shift ${state.currentShift} (${formatDateId(state.todayIso)})`;
+  document.getElementById("progressTitle").textContent = `Visit Harian RS — Shift ${state.currentShift} (${formatDateId(viewIso)})`;
   document.getElementById("progressPct").textContent = `${checkedShift.length}/${active.length} (${pct}%)`;
   document.getElementById("progressFill").style.width = `${pct}%`;
+
+  // Helpful hint banner when today has 0 checks yet but yesterday / recent imported date has data!
+  const hintBanner = document.getElementById("dashDateHintBanner");
+  if (hintBanner) {
+    const latestRep = state.dailyReports.length ? state.dailyReports[state.dailyReports.length - 1] : null;
+    if (isViewingToday && pagiDone === 0 && malamDone === 0 && latestRep && latestRep.date < state.todayIso) {
+      hintBanner.classList.remove("hidden");
+      hintBanner.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span>ℹ️ Belum ada data cek pada <strong>${formatDateId(state.todayIso)}</strong>. Data impor WA terakhir tercatat pada <strong>${formatDateId(latestRep.date)}</strong> (${latestRep.totalSakit || Object.keys(latestRep.entries || {}).length} pasien).</span>
+          <button type="button" class="btn-sm btn-sm-primary" onclick="app.setDashboardDate('${esc(latestRep.date)}')">📅 Lihat Data ${formatDateId(latestRep.date)}</button>
+        </div>
+      `;
+    } else {
+      hintBanner.classList.add("hidden");
+    }
+  }
 
   const dualEl = document.getElementById("progressDualShifts");
   if (dualEl) {
@@ -869,8 +913,9 @@ function renderDashboard() {
 }
 
 function renderPatientCard(p) {
-  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
-  const todayShifts = getPatientTodayShifts(p, todayRep, state.todayIso);
+  const viewIso = state.viewDateIso || state.todayIso;
+  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const todayShifts = getPatientTodayShifts(p, todayRep, viewIso);
   const latest = todayShifts.malam || todayShifts.pagi || p.latestCheckin || {};
   const hariKe = getEffectiveHariKe(p);
   const triageLabel = { merah: "🔴 Merah", kuning: "🟡 Kuning", hijau: "🟢 Hijau", sembuh: "✅ Sembuh" }[p.triage] || "🟡";
@@ -3795,9 +3840,11 @@ async function commitWaImportToCloud() {
 
     const totalShifts = _waMergePlan.reports.length;
     const totalChecks = _waMergePlan.totalCheckins;
+    const latestImportedIso = _waMergePlan.reports[_waMergePlan.reports.length - 1]?.isoDate || state.todayIso;
+    state.viewDateIso = latestImportedIso;
     closeModal("modalWaImport");
     refreshAll();
-    showToast(`🎉 Berhasil impor ${totalShifts} shift (${totalChecks} cek) — langsung sinkron ke Hari Ini & Rekam Medis!`);
+    showToast(`🎉 Berhasil impor ${totalShifts} shift (${totalChecks} cek, terakhir ${formatDateId(latestImportedIso)}) — langsung tampil di Hari Ini & RM!`);
   } catch (err) {
     console.error("WA import commit error:", err);
     progText.style.color = "#DC2626";
@@ -3914,12 +3961,13 @@ function setWaAppVersion(ver) {
 }
 
 function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = false } = {}) {
+  const viewIso = state.viewDateIso || state.todayIso;
   const active = state.patients.filter(p => p.status === "aktif");
-  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
+  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const { dailyReports: allDaily } = getRakerMergedDataset();
   if (version === "dokter") {
     return buildDailyAppDoctorSbar({
-      dateIso: state.todayIso,
+      dateIso: viewIso,
       activePatients: active,
       todayReport: todayRep,
       allDailyReports: allDaily,
@@ -3928,7 +3976,7 @@ function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = fals
     });
   }
   return buildDailyAppWaPengasuh({
-    dateIso: state.todayIso,
+    dateIso: viewIso,
     activePatients: active,
     todayReport: todayRep,
     inferPondokRoleFn: inferPondokRole,
@@ -4352,9 +4400,10 @@ function setCheckinModalShift(shift) {
   document.getElementById("ciModalTitle").textContent = `Visit ${sh} (Standar RS) — ${p.name}`;
   document.getElementById("ciModalSub").textContent = `RM: ${p.id} • ${p.divisi} • Hari ke-${hariKe} • Petugas: ${state.profile.name}`;
 
-  // Pre-fill if this shift already has data today!
-  const todayRep = state.dailyReports.find(d => d.date === state.todayIso) || null;
-  const shifts = getPatientTodayShifts(p, todayRep, state.todayIso);
+  // Pre-fill if this shift already has data on active viewDateIso!
+  const targetIso = state.viewDateIso || state.todayIso;
+  const todayRep = state.dailyReports.find(d => d.date === targetIso) || null;
+  const shifts = getPatientTodayShifts(p, todayRep, targetIso);
   const existing = sh === "Pagi" ? shifts.pagi : shifts.malam;
 
   document.getElementById("ciSuhu").value = existing?.suhu ?? "";
@@ -4467,8 +4516,9 @@ async function submitCheckin(e) {
     const tindakanTags = inferTindakanTags(`${penanganan} ${hasilBerobat}`, state.ciSelectedTindakanTags).slice(0, 10);
     const keluhanTags = state.ciSelectedKeluhanTags.slice(0, 15);
 
+    const targetIso = state.viewDateIso || state.todayIso;
     const hariKe = getEffectiveHariKe(p);
-    const cid = `${state.todayIso}_${shiftVal}`;
+    const cid = `${targetIso}_${shiftVal}`;
     const timeStr = nowTimeStr();
     const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null || rr != null || spo2 != null);
 
@@ -4478,7 +4528,7 @@ async function submitCheckin(e) {
 
     const checkinDoc = {
       id: cid,
-      date: state.todayIso,
+      date: targetIso,
       shift: shiftVal,
       time: timeStr,
       petugas: state.profile.name.slice(0, 100),
@@ -4502,10 +4552,11 @@ async function submitCheckin(e) {
     };
 
     const flags = computeFlagsFromCheckin(checkinDoc, keluhan, hariKe);
-    const existingDay = state.dailyReports.find(d => d.date === state.todayIso);
+    const existingDay = state.dailyReports.find(d => d.date === targetIso);
     const prevEntry = existingDay?.entries?.[p.id] || {};
     const alreadyHadThisShift = Boolean(shiftVal === "Pagi" ? prevEntry.pagi : prevEntry.malam);
     const newCount = (p.checkinCount || 0) + (alreadyHadThisShift ? 0 : 1);
+    const effectiveLastSeen = (!p.lastSeen || targetIso >= p.lastSeen) ? targetIso : p.lastSeen;
 
     const patientUpdate = {
       id: p.id,
@@ -4522,7 +4573,7 @@ async function submitCheckin(e) {
       ...(p.golDarah ? { golDarah: p.golDarah } : {}),
       ...(p.biodata ? { biodata: p.biodata } : {}),
       firstSeen: p.firstSeen,
-      lastSeen: state.todayIso,
+      lastSeen: effectiveLastSeen,
       triage,
       status: "aktif",
       trend,
@@ -4533,7 +4584,7 @@ async function submitCheckin(e) {
       checkinCount: newCount,
       latestCheckin: checkinDoc,
       lastShiftChecked: {
-        date: state.todayIso,
+        date: targetIso,
         shift: shiftVal,
         time: timeStr,
         petugas: state.profile.name,
@@ -4543,7 +4594,7 @@ async function submitCheckin(e) {
       updatedBy: state.profile.email
     };
 
-    // Preserve BOTH Pagi and Malam snapshots inside dailyReports/{todayIso}.entries[patientId]!
+    // Preserve BOTH Pagi and Malam snapshots inside dailyReports/{targetIso}.entries[patientId]!
     const mergedEntries = { ...(existingDay?.entries || {}) };
     const prevEntryShifts = prevEntry.shifts || [];
     const shiftSnap = {
@@ -4577,9 +4628,9 @@ async function submitCheckin(e) {
     const batch = writeBatch(db);
     batch.set(doc(db, "patients", p.id, "checkins", cid), checkinDoc);
     batch.set(doc(db, "patients", p.id), patientUpdate);
-    batch.set(doc(db, "dailyReports", state.todayIso), {
-      date: state.todayIso,
-      day: parseInt(state.todayIso.slice(8, 10), 10),
+    batch.set(doc(db, "dailyReports", targetIso), {
+      date: targetIso,
+      day: parseInt(targetIso.slice(8, 10), 10),
       totalSakit: Object.keys(mergedEntries).length,
       shifts: mergedShifts,
       entries: mergedEntries,
@@ -5036,6 +5087,7 @@ window.app = {
   openBiodataModal, submitBiodata, openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
   openResumeMedisModal, copyResumeMedisWa, printResumeMedisPdf,
   seedNovemberToCloud, renderDashboard, renderWaReport,
+  setDashboardDate, shiftDashboardDate, resetDashboardDateToday,
   // Finance GSM API
   selectFinanceMonth: (m) => financeCtrl.selectMonth(m),
   setFinanceSubTab: (t) => financeCtrl.setSubTab(t),
