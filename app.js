@@ -46,7 +46,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=33";
+} from "./wa-import.js?v=34";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -1029,7 +1029,8 @@ function searchRekamMedis(rawQuery) {
 
   const allRm = getAllRekamMedisPatients();
   const matches = allRm.filter(p => {
-    const hay = `${p.id || ""} ${p.name || ""} ${p.divisi || ""} ${p.group || ""} ${p.pondokRole || ""}`.toLowerCase();
+    const b = p.biodata || {};
+    const hay = `${p.id || ""} ${p.name || ""} ${b.namaLengkap || ""} ${b.nik || ""} ${b.noHp || ""} ${p.divisi || ""} ${p.group || ""} ${p.pondokRole || ""}`.toLowerCase();
     return hay.includes(q);
   }).slice(0, 12);
 
@@ -1538,13 +1539,53 @@ function renderCppt() {
     </div>
   `;
 
+  const bio = p.biodata || {};
+  const calcAge = (dob) => {
+    if (!dob || dob.length !== 10) return "";
+    const [y, m, d] = dob.split("-").map(Number);
+    const now = new Date();
+    let age = now.getFullYear() - y;
+    if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
+    return age >= 0 && age <= 120 ? `${age} thn` : "";
+  };
+  const ageStr = calcAge(bio.tanggalLahir);
+  const ttlStr = [bio.tempatLahir || "", bio.tanggalLahir ? `${formatDateId(bio.tanggalLahir)}${ageStr ? ` (${ageStr})` : ""}` : ""].filter(Boolean).join(", ");
+  const waliStr = [bio.waliNama || "", bio.waliHp || ""].filter(Boolean).join(" • ");
+  const bioCell = (lbl, val, wide = false) => `
+    <div class="rm-bio-item ${wide ? "is-wide" : ""}">
+      <span class="rm-bio-lbl">${lbl}</span>
+      <div class="rm-bio-val ${val ? "" : "is-empty"}">${esc(val || "Belum diisi")}</div>
+    </div>
+  `;
+  const biodataCardHtml = `
+    <div class="rm-biodata-box">
+      <div class="rm-biodata-head">
+        <strong>🪪 Biodata Identitas Pasien (Standar Rekam Medis)</strong>
+        ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openBiodataModal('${esc(p.id)}')">✏️ Edit Biodata</button>` : ""}
+      </div>
+      <div class="rm-bio-grid">
+        ${bioCell("Nama Lengkap (KTP/KK)", bio.namaLengkap || p.name)}
+        ${bioCell("NIK (16 Digit)", bio.nik || "")}
+        ${bioCell("Tempat / Tgl Lahir", ttlStr)}
+        ${bioCell("Agama", bio.agama || "Islam")}
+        ${bioCell("Status Pernikahan", bio.statusNikah || "")}
+        ${bioCell("No. HP / WhatsApp", bio.noHp || "")}
+        ${bioCell("Pendidikan", bio.pendidikan || "")}
+        ${bioCell("Pekerjaan / Amanah", bio.pekerjaan || "")}
+        ${bioCell("No. BPJS / KIS", bio.bpjsNo || "")}
+        ${bioCell("Wali / Kontak Darurat", waliStr, true)}
+        ${bioCell("Alamat Lengkap", bio.alamat || "", true)}
+      </div>
+    </div>
+  `;
+
   wrap.innerHTML = `
     <div class="cppt-hero">
       <div class="cppt-hero-top">
         <div>
           <div class="cppt-id">No. RM: ${esc(p.id)}</div>
-          <div class="cppt-name">${esc(p.name)}</div>
-          <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(p.divisi)} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}</div>
+          <div class="cppt-name">${esc(p.name)}${bio.namaLengkap && bio.namaLengkap !== p.name ? ` <span class="muted-sm" style="font-size:13px;font-weight:600;">(${esc(bio.namaLengkap)})</span>` : ""}</div>
+          <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(p.divisi)} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
             <span class="pill ${cpptGender === "L" ? "pill-male" : "pill-female"}">${cpptGender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
             <span class="pill ${cpptRole === "pengurus" ? "pill-pengurus" : "pill-santri"}">${cpptRole === "pengurus" ? "👔 Pengurus" : "🎓 Santri"}</span>
@@ -1553,6 +1594,7 @@ function renderCppt() {
         </div>
         <span class="pill pill-${p.triage}">${triageLabel}</span>
       </div>
+      ${biodataCardHtml}
       ${medicalProfileHtml}
       ${cpptMetaEditHtml}
       ${flagsHtml}
@@ -1581,7 +1623,109 @@ function renderCppt() {
   `;
 }
 
-// ==================== EMR MODALS: PROFIL MEDIS, INSTRUKSI DOKTER & RESUME RUJUKAN ====================
+// ==================== EMR MODALS: BIODATA, PROFIL MEDIS, INSTRUKSI DOKTER & RESUME RUJUKAN ====================
+function openBiodataModal(patientId) {
+  if (!canWriteClinical()) return;
+  const p = findPatientAnywhere(patientId);
+  if (!p) return;
+  const b = p.biodata || {};
+  document.getElementById("bdPatientId").value = p.id;
+  document.getElementById("bdModalSub").textContent = `${p.name} (RM: ${p.id}) • Tersimpan permanen ke Rekam Medis Cloud`;
+  document.getElementById("bdNamaLengkap").value = b.namaLengkap || "";
+  document.getElementById("bdNik").value = b.nik || "";
+  document.getElementById("bdTempatLahir").value = b.tempatLahir || "";
+  document.getElementById("bdTanggalLahir").value = b.tanggalLahir || "";
+  document.getElementById("bdAgama").value = b.agama || "Islam";
+  document.getElementById("bdStatusNikah").value = b.statusNikah || "";
+  document.getElementById("bdNoHp").value = b.noHp || "";
+  document.getElementById("bdBpjsNo").value = b.bpjsNo || "";
+  document.getElementById("bdAlamat").value = b.alamat || "";
+  document.getElementById("bdPendidikan").value = b.pendidikan || "";
+  document.getElementById("bdPekerjaan").value = b.pekerjaan || "";
+  document.getElementById("bdWaliNama").value = b.waliNama || "";
+  document.getElementById("bdWaliHp").value = b.waliHp || "";
+  document.getElementById("modalBiodata").classList.remove("hidden");
+}
+
+async function submitBiodata(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSaveBiodata");
+  btn.disabled = true;
+  try {
+    const patientId = document.getElementById("bdPatientId").value;
+    const biodata = {
+      namaLengkap: document.getElementById("bdNamaLengkap").value.trim().slice(0, 120),
+      nik: document.getElementById("bdNik").value.replace(/[^\d]/g, "").slice(0, 20),
+      tempatLahir: document.getElementById("bdTempatLahir").value.trim().slice(0, 80),
+      tanggalLahir: document.getElementById("bdTanggalLahir").value.trim().slice(0, 10),
+      agama: document.getElementById("bdAgama").value.trim().slice(0, 30),
+      statusNikah: document.getElementById("bdStatusNikah").value.trim().slice(0, 30),
+      noHp: document.getElementById("bdNoHp").value.trim().slice(0, 30),
+      bpjsNo: document.getElementById("bdBpjsNo").value.trim().slice(0, 30),
+      alamat: document.getElementById("bdAlamat").value.trim().slice(0, 260),
+      pendidikan: document.getElementById("bdPendidikan").value.trim().slice(0, 40),
+      pekerjaan: document.getElementById("bdPekerjaan").value.trim().slice(0, 80),
+      waliNama: document.getElementById("bdWaliNama").value.trim().slice(0, 100),
+      waliHp: document.getElementById("bdWaliHp").value.trim().slice(0, 30)
+    };
+    const nowIso = new Date().toISOString();
+    const patch = {
+      biodata,
+      updatedAt: nowIso,
+      updatedBy: state.profile.email
+    };
+
+    const existingLive = state.patients.find(x => x.id === patientId);
+    if (existingLive) {
+      await setDoc(doc(db, "patients", patientId), patch, { merge: true });
+    } else {
+      const arch = window.GSM_ARCHIVE_2026?.patients?.find(x => x.id === patientId);
+      if (!arch) throw new Error("Data pasien tidak ditemukan.");
+      const statusVal = arch.status === "sembuh" ? "sembuh" : "aktif";
+      const triageVal = statusVal === "sembuh" ? "sembuh" : (["merah", "kuning", "hijau"].includes(arch.triage) ? arch.triage : "kuning");
+      const trendVal = ["membaik", "stabil", "waspada"].includes(arch.trend) ? arch.trend : "stabil";
+      const firstSeen = (typeof arch.firstSeen === "string" && arch.firstSeen.length === 10) ? arch.firstSeen : state.todayIso;
+      const lastSeen = (typeof arch.lastSeen === "string" && arch.lastSeen.length === 10) ? arch.lastSeen : firstSeen;
+      await setDoc(doc(db, "patients", patientId), {
+        id: patientId,
+        key: String(arch.key || "").slice(0, 100),
+        name: String(arch.name || "Pasien").slice(0, 100),
+        group: String(arch.group || "Umum").slice(0, 60),
+        divisi: String(arch.divisi || "").slice(0, 80),
+        firstSeen,
+        lastSeen,
+        triage: triageVal,
+        status: statusVal,
+        trend: trendVal,
+        flags: Array.isArray(arch.flags) ? arch.flags.slice(0, 20) : [],
+        currentHariKe: Math.max(1, Math.min(3650, parseInt(arch.currentHariKe, 10) || 1)),
+        dischargedDate: (typeof arch.dischargedDate === "string" && arch.dischargedDate.length === 10) ? arch.dischargedDate : null,
+        isCluster: Boolean(arch.isCluster),
+        checkinCount: Math.max(0, Math.min(10000, parseInt(arch.checkinCount, 10) || 0)),
+        latestCheckin: arch.latestCheckin && typeof arch.latestCheckin === "object" ? arch.latestCheckin : null,
+        ...(arch.gender === "L" || arch.gender === "P" ? { gender: arch.gender } : {}),
+        ...(arch.roleType === "pengurus" || arch.roleType === "santri" ? { roleType: arch.roleType } : {}),
+        ...(arch.pondokRole ? { pondokRole: String(arch.pondokRole).slice(0, 60) } : {}),
+        ...(arch.alergi ? { alergi: arch.alergi } : {}),
+        ...(arch.riwayatKronis ? { riwayatKronis: arch.riwayatKronis } : {}),
+        ...(arch.pantangan ? { pantangan: arch.pantangan } : {}),
+        ...(arch.golDarah ? { golDarah: arch.golDarah } : {}),
+        ...patch
+      });
+      Object.assign(arch, patch);
+    }
+    closeModal("modalBiodata");
+    renderCppt();
+    showToast("✅ Biodata Rekam Medis tersimpan ke Cloud!");
+  } catch (err) {
+    console.error("Biodata save error:", err);
+    showToast("❌ Gagal menyimpan biodata: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function openMedicalProfileModal(patientId) {
   if (!canWriteClinical()) return;
   const p = findPatientAnywhere(patientId);
@@ -1752,7 +1896,10 @@ function openResumeMedisModal(patientId) {
 
   const contentEl = document.getElementById("resumeMedisContent");
   if (contentEl) {
-    contentEl.innerHTML = `
+      const rBio = p.biodata || {};
+      const rTtl = [rBio.tempatLahir || "", rBio.tanggalLahir ? formatDateId(rBio.tanggalLahir) : ""].filter(Boolean).join(", ");
+      const rWali = [rBio.waliNama || "", rBio.waliHp || ""].filter(Boolean).join(" / ");
+      contentEl.innerHTML = `
       <div class="resume-kop">
         <div class="resume-kop-sub">GRIYA SEHAT MARYAM • PONDOK ASHQAF &amp; MARYAM COLLEGE</div>
         <div class="resume-kop-title">RESUME MEDIS &amp; RINGKASAN RUJUKAN PASIEN</div>
@@ -1760,7 +1907,12 @@ function openResumeMedisModal(patientId) {
       </div>
 
       <table class="resume-id-table">
-        <tr><th>Nama Pasien</th><td><strong>${esc(p.name)}</strong> (${jk})</td><th>Peran / Divisi</th><td>${esc(pr)} — ${esc(p.divisi)}</td></tr>
+        <tr><th>Nama Pasien</th><td><strong>${esc(rBio.namaLengkap || p.name)}</strong> (${jk})</td><th>Peran / Divisi</th><td>${esc(pr)} — ${esc(p.divisi)}</td></tr>
+        ${rBio.nik || rTtl ? `<tr><th>NIK</th><td class="mono">${esc(rBio.nik || "-")}</td><th>Tempat / Tgl Lahir</th><td>${esc(rTtl || "-")}</td></tr>` : ""}
+        ${rBio.noHp || rBio.bpjsNo ? `<tr><th>No. HP</th><td>${esc(rBio.noHp || "-")}</td><th>No. BPJS / KIS</th><td class="mono">${esc(rBio.bpjsNo || "-")}</td></tr>` : ""}
+        ${rBio.agama || rBio.statusNikah ? `<tr><th>Agama</th><td>${esc(rBio.agama || "Islam")}</td><th>Status Nikah</th><td>${esc(rBio.statusNikah || "-")}</td></tr>` : ""}
+        ${rBio.alamat ? `<tr><th>Alamat</th><td colspan="3">${esc(rBio.alamat)}</td></tr>` : ""}
+        ${rWali ? `<tr><th>Wali / Darurat</th><td colspan="3">${esc(rWali)}</td></tr>` : ""}
         <tr><th>Status Pantauan</th><td>${p.status === "sembuh" ? "Sembuh" : `Aktif (Hari ke-${getEffectiveHariKe(p)})`}</td><th>Gol. Darah</th><td>${esc(p.golDarah || "-")}</td></tr>
         <tr><th>🚨 Alergi</th><td colspan="3" style="color:${p.alergi && !/^tidak ada|-$/i.test(p.alergi) ? "#DC2626;font-weight:700;" : "inherit"}">${esc(p.alergi || "Tidak ada catatan alergi")}</td></tr>
         <tr><th>🧬 Riwayat Kronis</th><td colspan="3">${esc(p.riwayatKronis || "-")}</td></tr>
@@ -1790,11 +1942,18 @@ function openResumeMedisModal(patientId) {
   }
 
   // Build plain-text WA Referral Summary
+  const wb = p.biodata || {};
   const waLines = [
     `*📄 RESUME MEDIS RUJUKAN — GRIYA SEHAT MARYAM*`,
     `No. RM: \`${p.id}\` | Tgl: ${formatDateId(state.todayIso)}`,
     ``,
-    `*Identitas:* ${p.name} (${jk}) — ${pr} / ${p.divisi}`,
+    `*Identitas:* ${wb.namaLengkap || p.name} (${jk}) — ${pr} / ${p.divisi}`,
+    ...(wb.nik ? [`*NIK:* ${wb.nik}`] : []),
+    ...(wb.tempatLahir || wb.tanggalLahir ? [`*TTL:* ${[wb.tempatLahir || "", wb.tanggalLahir ? formatDateId(wb.tanggalLahir) : ""].filter(Boolean).join(", ")}`] : []),
+    ...(wb.noHp ? [`*No. HP:* ${wb.noHp}`] : []),
+    ...(wb.bpjsNo ? [`*No. BPJS:* ${wb.bpjsNo}`] : []),
+    ...(wb.alamat ? [`*Alamat:* ${wb.alamat}`] : []),
+    ...(wb.waliNama || wb.waliHp ? [`*Wali / Darurat:* ${[wb.waliNama || "", wb.waliHp || ""].filter(Boolean).join(" / ")}`] : []),
     `*🚨 Alergi:* ${p.alergi || "Tidak ada catatan"}`,
     ...(p.riwayatKronis ? [`*🧬 Riwayat Kronis:* ${p.riwayatKronis}`] : []),
     ...(p.pantangan ? [`*🚫 Pantangan:* ${p.pantangan}`] : []),
@@ -4321,6 +4480,7 @@ async function submitCheckin(e) {
       ...(p.riwayatKronis ? { riwayatKronis: p.riwayatKronis } : {}),
       ...(p.pantangan ? { pantangan: p.pantangan } : {}),
       ...(p.golDarah ? { golDarah: p.golDarah } : {}),
+      ...(p.biodata ? { biodata: p.biodata } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage,
@@ -4599,6 +4759,7 @@ async function submitDischarge(e) {
       ...(p.riwayatKronis ? { riwayatKronis: p.riwayatKronis } : {}),
       ...(p.pantangan ? { pantangan: p.pantangan } : {}),
       ...(p.golDarah ? { golDarah: p.golDarah } : {}),
+      ...(p.biodata ? { biodata: p.biodata } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage: "sembuh",
@@ -4832,7 +4993,7 @@ window.app = {
   setWaMode, setWaAppVersion, renderWaAppReport,
   openDailyWaModal, switchDailyWaModalVersion, refreshDailyWaModalText, copyDailyWaModalText, sendDailyWaModalToWa,
   setWaOutputType, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
-  openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
+  openBiodataModal, submitBiodata, openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
   openResumeMedisModal, copyResumeMedisWa, printResumeMedisPdf,
   seedNovemberToCloud, renderDashboard, renderWaReport,
   // Finance GSM API

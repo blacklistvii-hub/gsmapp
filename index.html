@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=33" />
+  <link rel="stylesheet" href="styles.css?v=34" />
 </head>
 <body>
 
@@ -1636,6 +1636,112 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: EDIT BIODATA PASIEN (STANDAR REKAM MEDIS RS) ==================== -->
+  <div id="modalBiodata" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalBiodata')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:640px;">
+      <div class="modal-header">
+        <div>
+          <h3>🪪 Edit Biodata Pasien (Standar Rekam Medis)</h3>
+          <div class="muted-sm" id="bdModalSub">Identitas lengkap KTP/KK — otomatis tampil di Rekam Medis &amp; Resume Rujukan RS/Puskesmas</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalBiodata')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitBiodata(event)">
+        <input type="hidden" id="bdPatientId" />
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nama Lengkap (Sesuai KTP / KK)</label>
+            <input type="text" id="bdNamaLengkap" maxlength="120" placeholder="Contoh: Yulia Rahmawati" />
+          </div>
+          <div class="form-group">
+            <label>NIK (16 Digit KTP / KK)</label>
+            <input type="text" id="bdNik" maxlength="20" inputmode="numeric" placeholder="Contoh: 617101xxxxxxxxxx" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tempat Lahir</label>
+            <input type="text" id="bdTempatLahir" maxlength="80" placeholder="Contoh: Pontianak" />
+          </div>
+          <div class="form-group">
+            <label>Tanggal Lahir</label>
+            <input type="date" id="bdTanggalLahir" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Agama</label>
+            <select id="bdAgama">
+              <option value="Islam">Islam</option>
+              <option value="Kristen">Kristen</option>
+              <option value="Katolik">Katolik</option>
+              <option value="Hindu">Hindu</option>
+              <option value="Buddha">Buddha</option>
+              <option value="Konghucu">Konghucu</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Status Pernikahan</label>
+            <select id="bdStatusNikah">
+              <option value="">Belum diisi</option>
+              <option value="Belum Menikah">Belum Menikah</option>
+              <option value="Menikah">Menikah</option>
+              <option value="Cerai Hidup">Cerai Hidup</option>
+              <option value="Cerai Mati">Cerai Mati</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nomor HP / WhatsApp Pasien</label>
+            <input type="tel" id="bdNoHp" maxlength="30" placeholder="Contoh: 0812xxxxxxxx" />
+          </div>
+          <div class="form-group">
+            <label>No. BPJS Kesehatan / KIS (Opsional)</label>
+            <input type="text" id="bdBpjsNo" maxlength="30" placeholder="Contoh: 0001234567890" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Alamat Lengkap</label>
+          <textarea id="bdAlamat" rows="2" maxlength="260" placeholder="Jalan, RT/RW, Desa/Kelurahan, Kecamatan, Kabupaten/Kota"></textarea>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Pendidikan</label>
+            <select id="bdPendidikan">
+              <option value="">Belum diisi</option>
+              <option value="PAUD / TK">PAUD / TK</option>
+              <option value="SD / MI">SD / MI</option>
+              <option value="SMP / MTs">SMP / MTs</option>
+              <option value="SMA / MA / SMK">SMA / MA / SMK</option>
+              <option value="D3 / S1">D3 / S1</option>
+              <option value="S2 / S3">S2 / S3</option>
+              <option value="Pesantren / Non-Formal">Pesantren / Non-Formal</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Pekerjaan / Amanah</label>
+            <input type="text" id="bdPekerjaan" maxlength="80" placeholder="Contoh: Santri / Mahasantri / Pengurus / Guru" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nama Wali / Kontak Darurat</label>
+            <input type="text" id="bdWaliNama" maxlength="100" placeholder="Nama Orang Tua / Suami / Istri" />
+          </div>
+          <div class="form-group">
+            <label>No. HP Wali / Kontak Darurat</label>
+            <input type="tel" id="bdWaliHp" maxlength="30" placeholder="Contoh: 0813xxxxxxxx" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalBiodata')">Batal</button>
+          <button type="submit" id="btnSaveBiodata" class="btn-primary">☁️ Simpan Biodata RM</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: PROFIL MEDIS PERMANEN (RME / EMR) ==================== -->
   <div id="modalMedicalProfile" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalMedicalProfile')">
     <div class="modal-sheet" role="dialog" aria-modal="true">
@@ -1766,6 +1872,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=33"></script>
+  <script type="module" src="app.js?v=34"></script>
 </body>
 </html>
