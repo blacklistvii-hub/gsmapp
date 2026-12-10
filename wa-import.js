@@ -512,14 +512,23 @@ function addDaysIso(iso, deltaDays) {
 }
 
 export function buildMergePlan(reports, existingPatients, existingDailyReports, options = {}) {
-  const { adminEmail = "blacklistvii@gmail.com", autoDischargeMissing = false } = options;
+  const { adminEmail = "blacklistvii@gmail.com", autoDischargeMissing = false, archivePatients = [] } = options;
   if (!reports.length) {
     return { reports: [], matchedPatients: 0, newPatients: 0, totalCheckins: 0, autoDischargedNames: [], patientWrites: [], checkinWrites: [], dailyWrites: [] };
   }
 
-  // Index existing cloud patients by canonicalKey (ignore legacy non-GSM-Care docs missing firstSeen/name)
+  // Index existing cloud patients + 2026 archive patients by canonicalKey so RM IDs NEVER duplicate!
   const existingByKey = new Map();
+  const archiveByKey = new Map();
   const usedIds = new Set();
+  for (const ap of (archivePatients || [])) {
+    if (!ap?.id || !ap.name) continue;
+    usedIds.add(ap.id);
+    const ak1 = ap.key || canonicalKey(ap.name, ap.group, ap.divisi);
+    const ak2 = canonicalKey(ap.name, ap.group, ap.divisi);
+    if (ak1) archiveByKey.set(ak1, ap);
+    if (ak2) archiveByKey.set(ak2, ap);
+  }
   for (const p of existingPatients) {
     usedIds.add(p.id);
     if (!p.firstSeen || !p.name) continue;
@@ -530,8 +539,8 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
   }
 
   // Track next sequential patient ID
-  let maxSeq = existingPatients.length;
-  existingPatients.forEach(p => {
+  let maxSeq = Math.max(existingPatients.length, (archivePatients || []).length);
+  [...existingPatients, ...(archivePatients || [])].forEach(p => {
     const m = (p.id || "").match(/GSM-\d{4}-(\d+)/);
     if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
   });
@@ -563,7 +572,9 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
 
       if (!importedByKey.has(e.key)) {
         const existing = existingByKey.get(e.key) || null;
-        let id = existing ? existing.id : null;
+        const archHit = !existing ? (archiveByKey.get(e.key) || null) : null;
+        const baseMeta = existing || archHit;
+        let id = baseMeta ? baseMeta.id : null;
         if (!id) {
           const ym = rep.isoDate.slice(2, 4) + rep.isoDate.slice(5, 7);
           do {
@@ -573,13 +584,13 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
           usedIds.add(id);
         }
         importedByKey.set(e.key, {
-          existing,
-          isNew: !existing,
+          existing: baseMeta,
+          isNew: !baseMeta,
           id,
           key: e.key,
-          name: existing ? existing.name : e.name,
-          group: existing ? existing.group : e.group,
-          divisi: e.divisi && e.divisi !== "Umum" ? e.divisi : (existing?.divisi || "Umum"),
+          name: baseMeta ? baseMeta.name : e.name,
+          group: baseMeta ? baseMeta.group : e.group,
+          divisi: e.divisi && e.divisi !== "Umum" ? e.divisi : (baseMeta?.divisi || "Umum"),
           checkins: []
         });
       }
@@ -625,18 +636,36 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
       };
       rec.checkins.push(checkinDoc);
 
-      // Merge into dailyReports map
-      const prevEntry = dayBucket.entries[rec.id];
-      const entryShifts = prevEntry ? Array.from(new Set([...(prevEntry.shifts || []), rep.shift])) : [rep.shift];
+      // Merge into dailyReports map WITH Pagi/Malam shift snapshots so Tab Hari Ini & Tab RM sync 100%!
+      const prevEntry = dayBucket.entries[rec.id] || {};
+      const entryShifts = Array.from(new Set([...(prevEntry.shifts || []), rep.shift]));
+      const shiftSnap = {
+        keluhan: checkinDoc.keluhan,
+        penanganan: checkinDoc.penanganan,
+        perkembangan: checkinDoc.perkembangan,
+        catatan: checkinDoc.catatan,
+        hasilBerobat: checkinDoc.hasilBerobat,
+        suhu: checkinDoc.suhu,
+        sistolik: checkinDoc.sistolik,
+        diastolik: checkinDoc.diastolik,
+        nadi: checkinDoc.nadi,
+        rr: checkinDoc.rr,
+        spo2: checkinDoc.spo2,
+        time: checkinDoc.time,
+        petugas: checkinDoc.petugas
+      };
       dayBucket.entries[rec.id] = {
+        ...prevEntry,
         patientId: rec.id,
         name: rec.name,
         divisi: rec.divisi || "Umum",
         keluhan: checkinDoc.keluhan.slice(0, 140),
         penanganan: checkinDoc.penanganan.slice(0, 140),
+        hasilBerobat: checkinDoc.hasilBerobat.slice(0, 140),
         hariKe: checkinDoc.hariKe || prevEntry?.hariKe || null,
         suhu: checkinDoc.suhu ?? prevEntry?.suhu ?? null,
-        shifts: entryShifts
+        shifts: entryShifts,
+        ...(rep.shift === "Pagi" ? { pagi: shiftSnap } : { malam: shiftSnap })
       };
     }
   }

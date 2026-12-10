@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
 
@@ -405,10 +405,13 @@
 
       <!-- ==================== TAB 4: PENERJEMAH & GENERATOR LAPORAN WA ==================== -->
       <section id="view-wa" class="view">
-        <div class="section-head">
+        <div class="raker-top-bar">
           <div>
-            <h2>Penerjemah &amp; Generator Laporan WA</h2>
-            <p class="muted">Solusi cepat / cadangan: paste teks <code>Data Pengecekan Pasien</code> → otomatis terjemahkan menjadi format resmi siap kirim WA</p>
+            <h2>Penerjemah &amp; Impor Laporan WA</h2>
+            <p class="muted">Terjemahkan teks <code>Data Pengecekan Pasien</code> ke format siap WA atau <strong>Impor Chat WA</strong> langsung sinkron ke Tab Hari Ini &amp; Rekam Medis</p>
+          </div>
+          <div class="raker-controls no-print">
+            <button type="button" class="btn-primary raker-btn hidden" id="btnOpenWaImportTab" onclick="app.openWaImportModal()">📥 Impor Chat WA → Hari Ini &amp; RM</button>
           </div>
         </div>
 
@@ -479,7 +482,7 @@
             <div class="wa-quick-btn-row">
               <button type="button" class="btn-primary wa-out-btn" id="btnWaOutDoctor" onclick="app.setWaOutputType('dokter')">🩺 Output 1: Crosscheck Dokter (SBAR)</button>
               <button type="button" class="btn-secondary wa-out-btn" id="btnWaOutPengasuh" onclick="app.setWaOutputType('pengasuh')">📋 Output 2: Resmi Grup Pengasuh</button>
-              <button type="button" class="btn-secondary hidden" id="btnSaveWaQuickCloud" onclick="app.saveWaQuickToCloud()">☁️ Simpan Cek Shift ke Cloud (CPPT)</button>
+              <button type="button" class="btn-secondary hidden" id="btnSaveWaQuickCloud" onclick="app.saveWaQuickToCloud()">☁️ Sinkron ke Hari Ini &amp; Rekam Medis</button>
               <button type="button" class="btn-secondary" onclick="app.clearWaQuickCheck()">🗑️ Bersihkan</button>
             </div>
           </div>
@@ -1132,14 +1135,14 @@
     <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
       <div class="modal-header">
         <div>
-          <h3>📥 Impor Laporan dari Chat WhatsApp</h3>
-          <div class="muted-sm">Upload file .txt hasil Export Chat WA atau copy-paste langsung pesan laporan</div>
+          <h3>📥 Impor Chat WA → Sinkron Hari Ini &amp; Rekam Medis</h3>
+          <div class="muted-sm">Upload file .txt Export Chat WA atau paste langsung laporan *UPDATE DATA SAKIT* / Data Pengecekan Pasien</div>
         </div>
         <button class="close-x" onclick="app.closeModal('modalWaImport')">×</button>
       </div>
       <div class="modal-body">
         <div class="info-strip-soap">
-          ✅ <strong>Aman (Mode Gabung):</strong> Data lama tidak terhapus. Pasien yang sudah ada di Cloud otomatis digabungkan ke riwayat CPPT hari lanjutannya.
+          ✅ <strong>Sinkron Otomatis &amp; Aman:</strong> Data lama (Biodata, Alergi, Riwayat) tidak terhapus. Hasil impor langsung mengisi slot <strong>☀️ Pagi / 🌙 Malam</strong> di <strong>Tab Hari Ini</strong>, menyambung ke <strong>No. RM</strong> di <strong>Tab Rekam Medis</strong>, dan terhitung di <strong>Tab Raker</strong>.
         </div>
 
         <div class="two-col">
@@ -1872,6 +1875,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=34"></script>
+  <script type="module" src="app.js?v=35"></script>
 </body>
 </html>

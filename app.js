@@ -46,7 +46,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=34";
+} from "./wa-import.js?v=35";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -3618,7 +3618,7 @@ let _waFileRawText = "";
 let _waMergePlan = null;
 
 function openWaImportModal() {
-  if (!isAdmin()) return;
+  if (!canWriteClinical()) return;
   closeModal("modalStaff");
   _waFileRawText = "";
   _waMergePlan = null;
@@ -3632,7 +3632,7 @@ function openWaImportModal() {
   document.getElementById("wiFileInput").value = "";
   document.getElementById("wiRawText").value = "";
   document.getElementById("wiAutoDischarge").checked = false;
-  document.getElementById("wiFileMeta").textContent = "Tips: Ekspor chat WA → Tanpa media → ekstrak file .txt (misal chat.txt) lalu pilih di sini.";
+  document.getElementById("wiFileMeta").textContent = "Tips: Bisa upload Export Chat WA (.txt) atau paste langsung *UPDATE DATA SAKIT* / Data Pengecekan Pasien — otomatis sinkron ke Tab Hari Ini & Rekam Medis.";
   document.getElementById("wiPreviewBox").classList.add("hidden");
   document.getElementById("wiProgressWrap").classList.add("hidden");
   document.getElementById("btnCommitWaImport").disabled = true;
@@ -3677,19 +3677,56 @@ function previewWaImport() {
   const toDate = document.getElementById("wiToDate").value || "";
   const autoDischargeMissing = document.getElementById("wiAutoDischarge").checked;
 
-  const reports = parseWhatsAppText(sourceText, fromDate, toDate, state.profile?.name || "Tim GSM");
+  let reports = parseWhatsAppText(sourceText, fromDate, toDate, state.profile?.name || "Tim GSM");
+  let detectedMode = "Laporan Resmi WA";
+
+  // Smart fallback: also accept "Data Pengecekan Pasien" quick-check text directly!
+  if (!reports.length) {
+    const q = parseQuickCheckText(sourceText, state.todayIso, state.currentShift);
+    if (q && q.entries && q.entries.length > 0) {
+      const { patients: mergedPts } = getRakerMergedDataset();
+      const dbByKey = new Map();
+      mergedPts.forEach(p => {
+        const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
+        if (k && !dbByKey.has(k)) dbByKey.set(k, p);
+      });
+      reports = [{
+        isoDate: q.isoDate,
+        shift: q.shift,
+        time24: q.time24,
+        sender: state.profile?.name || "Tim GSM",
+        entries: q.entries.map(e => {
+          const hit = dbByKey.get(e.key);
+          const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, q.isoDate) : 999;
+          const isOngoing = Boolean(hit && !e.isNewOnset && ((hit.status === "aktif" && daysSince >= 0 && daysSince <= 30) || (daysSince >= 0 && daysSince <= 14)));
+          const nextHari = isOngoing ? Math.max(1, (hit.currentHariKe || 1) + Math.max(0, daysSince)) : 1;
+          return {
+            ...e,
+            group: hit?.pondokRole || hit?.group || e.group || "Umum",
+            divisi: hit?.divisi || e.divisi || "Umum",
+            keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
+            penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
+            keterangan: e.keterangan || `${nextHari} hari`
+          };
+        })
+      }];
+      detectedMode = "Data Pengecekan Pasien";
+    }
+  }
+
   if (!reports.length) {
     _waMergePlan = null;
     box.classList.remove("hidden");
     box.classList.add("empty");
-    box.innerHTML = `⚠️ Tidak ditemukan pesan laporan <strong>UPDATE DATA SAKIT</strong> pada rentang <strong>${formatDateId(fromDate)} – ${formatDateId(toDate)}</strong>. Coba perlebar rentang tanggal atau pastikan teks laporan berisi judul "UPDATE DATA SAKIT".`;
+    box.innerHTML = `⚠️ Tidak ditemukan pesan laporan <strong>UPDATE DATA SAKIT</strong> maupun format <strong>Data Pengecekan Pasien</strong> pada rentang <strong>${formatDateId(fromDate)} – ${formatDateId(toDate)}</strong>. Coba perlebar rentang tanggal atau periksa format teks.`;
     btn.disabled = true;
     return;
   }
 
   _waMergePlan = buildMergePlan(reports, state.patients, state.dailyReports, {
     adminEmail: state.profile.email,
-    autoDischargeMissing
+    autoDischargeMissing,
+    archivePatients: window.GSM_ARCHIVE_2026?.patients || []
   });
 
   box.classList.remove("hidden", "empty");
@@ -3701,17 +3738,17 @@ function previewWaImport() {
   const dcNames = _waMergePlan.autoDischargedNames.map(esc);
 
   box.innerHTML = `
-    <div style="font-weight:800;color:var(--primary-dark);">📋 Pratinjau Siap Impor (${_waMergePlan.reports.length} Laporan Shift)</div>
+    <div style="font-weight:800;color:var(--primary-dark);">📋 Pratinjau Siap Impor — ${detectedMode} (${_waMergePlan.reports.length} Laporan Shift)</div>
     <div class="wi-shift-list">${shiftPills}</div>
-    <div>• <strong>${_waMergePlan.matchedPatients}</strong> pasien lama digabungkan ke CPPT &amp; <strong>${_waMergePlan.newPatients}</strong> pasien baru${newNames.length ? ` (${newNames.join(", ")})` : ""}</div>
-    <div>• Total <strong>${_waMergePlan.totalCheckins}</strong> catatan pengecekan harian (CPPT) &amp; <strong>${_waMergePlan.dailyWrites.length}</strong> hari rekap akan diperbarui.</div>
+    <div>• <strong>${_waMergePlan.matchedPatients}</strong> pasien lama cocok ke No. RM &amp; <strong>${_waMergePlan.newPatients}</strong> pasien baru${newNames.length ? ` (${newNames.join(", ")})` : ""}</div>
+    <div>• Total <strong>${_waMergePlan.totalCheckins}</strong> catatan visit langsung sinkron ke <strong>Tab Hari Ini</strong> (slot Pagi/Malam), <strong>Tab Rekam Medis</strong>, &amp; <strong>Tab Raker</strong> (${_waMergePlan.dailyWrites.length} hari).</div>
     ${dcNames.length ? `<div style="margin-top:4px;color:#0369A1;">• Otomatis ditandai <strong>✅ SEMBUH (${dcNames.length})</strong>: ${dcNames.join(", ")}</div>` : ""}
   `;
   btn.disabled = false;
 }
 
 async function commitWaImportToCloud() {
-  if (!isAdmin() || !_waMergePlan || !_waMergePlan.reports.length) return;
+  if (!canWriteClinical() || !_waMergePlan || !_waMergePlan.reports.length) return;
   const btn = document.getElementById("btnCommitWaImport");
   const progWrap = document.getElementById("wiProgressWrap");
   const progFill = document.getElementById("wiProgressFill");
@@ -3742,7 +3779,7 @@ async function commitWaImportToCloud() {
     if (_waMergePlan.dailyWrites.length) {
       batches.push({
         label: `Rekap Harian (${_waMergePlan.dailyWrites.length} hari)`,
-        ops: _waMergePlan.dailyWrites.map(w => ({ ref: doc(db, "dailyReports", w.isoDate), data: w.data }))
+        ops: _waMergePlan.dailyWrites.map(w => ({ ref: doc(db, "dailyReports", w.isoDate), data: w.data, merge: true }))
       });
     }
 
@@ -3750,7 +3787,7 @@ async function commitWaImportToCloud() {
       const cur = batches[b];
       progText.textContent = `Mengunggah [${b + 1}/${batches.length}] ${cur.label}...`;
       const batch = writeBatch(db);
-      cur.ops.forEach(item => batch.set(item.ref, item.data));
+      cur.ops.forEach(item => item.merge ? batch.set(item.ref, item.data, { merge: true }) : batch.set(item.ref, item.data));
       await batch.commit();
       const pct = Math.round(((b + 1) / batches.length) * 100);
       progFill.style.width = `${pct}%`;
@@ -3759,7 +3796,8 @@ async function commitWaImportToCloud() {
     const totalShifts = _waMergePlan.reports.length;
     const totalChecks = _waMergePlan.totalCheckins;
     closeModal("modalWaImport");
-    showToast(`🎉 Berhasil impor ${totalShifts} laporan shift (${totalChecks} cek CPPT) ke Cloud!`);
+    refreshAll();
+    showToast(`🎉 Berhasil impor ${totalShifts} shift (${totalChecks} cek) — langsung sinkron ke Hari Ini & Rekam Medis!`);
   } catch (err) {
     console.error("WA import commit error:", err);
     progText.style.color = "#DC2626";
@@ -4187,7 +4225,7 @@ async function saveWaQuickToCloud() {
       [enrichedReport],
       state.patients,
       state.dailyReports,
-      { adminEmail: state.profile.email, autoDischargeMissing: false }
+      { adminEmail: state.profile.email, autoDischargeMissing: false, archivePatients: window.GSM_ARCHIVE_2026?.patients || [] }
     );
 
     const batch = writeBatch(db);
@@ -4196,7 +4234,8 @@ async function saveWaQuickToCloud() {
     plan.dailyWrites.forEach(w => batch.set(doc(db, "dailyReports", w.isoDate), w.data, { merge: true }));
     await batch.commit();
 
-    showToast(`☁️ ${plan.checkinWrites.length} hasil cek shift (${quick.isoDate} ${quick.shift}) tersimpan ke Cloud & CPPT!`);
+    refreshAll();
+    showToast(`☁️ ${plan.checkinWrites.length} hasil cek (${quick.isoDate} ${quick.shift}) tersinkron ke Tab Hari Ini & Rekam Medis!`);
   } catch (err) {
     console.error("Save quick check error:", err);
     showToast("❌ Gagal menyimpan ke Cloud: " + err.message);
@@ -4222,6 +4261,7 @@ function getActiveWaOutputText() {
 }
 
 function renderWaReport() {
+  document.getElementById("btnOpenWaImportTab")?.classList.toggle("hidden", !canWriteClinical());
   if (state.waMode === "app") {
     renderWaAppReport(true);
   } else if (state.waMode === "pengasuh") {
