@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=32" />
+  <link rel="stylesheet" href="styles.css?v=33" />
 </head>
 <body>
 
@@ -198,11 +198,26 @@
         <div id="patientList" class="patient-list"></div>
       </section>
 
-      <!-- ==================== TAB 2: CPPT HARIAN PER PASIEN ==================== -->
+      <!-- ==================== TAB 2: REKAM MEDIS (PENCARIAN RM & RIWAYAT PASIEN) ==================== -->
       <section id="view-cppt" class="view">
-        <div class="cppt-picker-bar">
-          <label for="cpptPatientSelect" class="field-label-sm">Pilih Pasien (Rekam Medis Cloud Real-Time)</label>
-          <select id="cpptPatientSelect" class="select-input" onchange="app.selectCpptPatient(this.value)"></select>
+        <div class="rm-search-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <div>
+              <h2 style="font-size:17px;margin:0;">🗂️ Rekam Medis Pasien (RME)</h2>
+              <p class="muted-sm" style="margin:2px 0 0;">Cari berdasarkan <strong>Nama</strong> atau <strong>No. RM</strong> (misal <code>GSM-2605-36</code>) untuk melihat biodata, frekuensi sakit, riwayat RS, Puskesmas, &amp; Terapi Mak Nur</p>
+            </div>
+            <span class="badge-soft" id="rmTotalDirectoryBadge">0 Rekam Medis</span>
+          </div>
+          <div class="search-box" style="margin-bottom:8px;">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="rmSearchInput" placeholder="Ketik Nama Pasien, No. RM (GSM-...), atau Divisi..." oninput="app.searchRekamMedis(this.value)" />
+            <button id="btnClearRmSearch" class="clear-btn hidden" onclick="app.clearRmSearch()">×</button>
+          </div>
+          <div id="rmSearchResults" class="rm-search-results hidden"></div>
+          <div class="cppt-picker-bar" style="margin:0;padding:0;background:transparent;border:none;box-shadow:none;">
+            <label for="cpptPatientSelect" class="field-label-sm">Atau pilih langsung dari daftar Rekam Medis:</label>
+            <select id="cpptPatientSelect" class="select-input" onchange="app.selectCpptPatient(this.value)"></select>
+          </div>
         </div>
         <div id="cpptContainer"></div>
       </section>
@@ -388,24 +403,24 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 4: GENERATOR LAPORAN WA ==================== -->
+      <!-- ==================== TAB 4: PENERJEMAH & GENERATOR LAPORAN WA ==================== -->
       <section id="view-wa" class="view">
         <div class="section-head">
           <div>
-            <h2>Generator Laporan WhatsApp</h2>
-            <p class="muted">Upload / paste cek cepat petugas → otomatis jadi laporan resmi grup Pengasuh &amp; siap crosscheck dokter</p>
+            <h2>Penerjemah &amp; Generator Laporan WA</h2>
+            <p class="muted">Solusi cepat / cadangan: paste teks <code>Data Pengecekan Pasien</code> → otomatis terjemahkan menjadi format resmi siap kirim WA</p>
           </div>
         </div>
 
-        <!-- Mode Selector -->
+        <!-- Mode Selector (Default: Penerjemah Teks Petugas -> Format Resmi WA) -->
         <div class="fin-subtabs no-print" style="margin-bottom:12px;">
-          <button type="button" class="fin-subtab-btn wa-mode-btn active" data-wamode="app" onclick="app.setWaMode('app')">🏥 Otomatis dari Input Aplikasi (Pagi + Malam)</button>
-          <button type="button" class="fin-subtab-btn wa-mode-btn" data-wamode="pengasuh" onclick="app.setWaMode('pengasuh')">⚡ Paste / Upload Teks Petugas</button>
+          <button type="button" class="fin-subtab-btn wa-mode-btn active" data-wamode="pengasuh" onclick="app.setWaMode('pengasuh')">⚡ Penerjemah Teks Petugas → WA</button>
+          <button type="button" class="fin-subtab-btn wa-mode-btn" data-wamode="app" onclick="app.setWaMode('app')">🏥 Otomatis dari Input Aplikasi (Pagi + Malam)</button>
           <button type="button" class="fin-subtab-btn wa-mode-btn" data-wamode="rs" onclick="app.setWaMode('rs')">🩺 Ringkas Triase RS</button>
         </div>
 
-        <!-- MODE 0 (UTAMA): OTOMATIS DARI INPUT APLIKASI (TERIMA BERES 2 VERSI) -->
-        <div id="waModeApp">
+        <!-- MODE 0: OTOMATIS DARI INPUT APLIKASI (TERIMA BERES 2 VERSI) -->
+        <div id="waModeApp" class="hidden">
           <div class="card-block">
             <div class="card-block-head">
               <div>
@@ -444,8 +459,8 @@
           </div>
         </div>
 
-        <!-- MODE 1: RESMI GRUP PENGASUH + UPLOAD/PASTE CEK CEPAT -->
-        <div id="waModePengasuh" class="hidden">
+        <!-- MODE 1 (DEFAULT): PENERJEMAH DATA PENGECEKAN PASIEN -> FORMAT RESMI WA -->
+        <div id="waModePengasuh">
           <div class="card-block">
             <div class="card-block-head">
               <div>
@@ -730,7 +745,7 @@
       </button>
       <button class="nav-item" data-tab="cppt" onclick="app.switchTab('cppt')">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
-        <span>CPPT</span>
+        <span>Rekam Medis</span>
       </button>
       <button class="nav-item" data-tab="rekap" onclick="app.switchTab('rekap')">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15v3M12 11v7M17 7v11"/></svg>
@@ -1751,6 +1766,6 @@
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
-  <script type="module" src="app.js?v=32"></script>
+  <script type="module" src="app.js?v=33"></script>
 </body>
 </html>

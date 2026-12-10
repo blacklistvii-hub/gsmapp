@@ -46,7 +46,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=31";
+} from "./wa-import.js?v=33";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -58,7 +58,7 @@ import {
   buildDailyAppWaPengasuh,
   buildDailyAppDoctorSbar,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=32";
+} from "./clinical-rs.js?v=33";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -150,7 +150,7 @@ const state = {
   rakerUnitGenderFilter: "semua",
   rakerUnitRoleFilter: "semua",
   rakerFreqFilter: "semua",
-  waMode: "app", // 'app' (Otomatis Input Aplikasi) | 'pengasuh' (Paste Teks) | 'rs'
+  waMode: "pengasuh", // 'pengasuh' (Penerjemah Teks Petugas -> WA) | 'app' (Input Aplikasi) | 'rs'
   waAppVersion: "pengasuh", // 'dokter' | 'pengasuh'
   dailyWaModalVersion: "pengasuh",
   waOutputType: "pengasuh", // 'dokter' (SBAR) | 'pengasuh' (Resmi Grup Pengasuh)
@@ -970,7 +970,7 @@ function renderPatientCard(p) {
       <div class="p-foot">
         <div class="p-audit">${p.alergi && !/^tidak ada|-$/i.test(p.alergi) ? `<span class="flag-tag">🚨 Alergi: ${esc(p.alergi)}</span>` : `<span class="muted-sm">Terakhir: ${formatDateId(p.lastSeen)}</span>`}</div>
         <div class="p-actions">
-          <button class="btn-sm" onclick="app.openCppt('${p.id}')">📋 CPPT (${p.checkinCount || 0})</button>
+          <button class="btn-sm" onclick="app.openCppt('${p.id}')">🗂️ Rekam Medis</button>
           ${p.status === "aktif" && canWriteClinical()
             ? `<button class="btn-sm" style="color:#047857;border-color:#A7F3D0;background:#ECFDF5;" onclick="app.openDischargeModal('${p.id}')">✅ Sembuh</button>`
             : ""}
@@ -980,24 +980,91 @@ function renderPatientCard(p) {
   `;
 }
 
-// ==================== RENDER CPPT (LONGITUDINAL PER PASIEN) ====================
+// ==================== REKAM MEDIS DIRECTORY & SEARCH ====================
+function getAllRekamMedisPatients() {
+  const { patients: merged } = getRakerMergedDataset();
+  return [...merged].sort((a, b) => {
+    const aLiveAct = !a._fromArchive2026 && a.status === "aktif" ? 0 : (!a._fromArchive2026 ? 1 : 2);
+    const bLiveAct = !b._fromArchive2026 && b.status === "aktif" ? 0 : (!b._fromArchive2026 ? 1 : 2);
+    if (aLiveAct !== bLiveAct) return aLiveAct - bLiveAct;
+    return (a.name || "").localeCompare(b.name || "");
+  });
+}
+
 function populateCpptSelector() {
   const sel = document.getElementById("cpptPatientSelect");
-  const sorted = [...state.patients].sort((a, b) => {
-    if (a.status !== b.status) return a.status === "aktif" ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
-  if (!state.selectedCpptId && sorted.length) {
-    const preferred = sorted.find(p => p.triage === "merah") || sorted[0];
+  const allRm = getAllRekamMedisPatients();
+  const dirBadge = document.getElementById("rmTotalDirectoryBadge");
+  if (dirBadge) dirBadge.textContent = `${allRm.length} Rekam Medis`;
+
+  if (!state.selectedCpptId && allRm.length) {
+    const preferred = allRm.find(p => !p._fromArchive2026 && p.triage === "merah") || allRm[0];
     state.selectedCpptId = preferred.id;
-    subscribeCpptCheckins(preferred.id);
+    if (!preferred._fromArchive2026) subscribeCpptCheckins(preferred.id);
   }
-  sel.innerHTML = sorted.map(p => {
-    const icon = { merah: "🔴", kuning: "🟡", hijau: "🟢", sembuh: "✅" }[p.triage] || "🟡";
-    return `<option value="${p.id}" ${p.id === state.selectedCpptId ? "selected" : ""}>
-      ${icon} ${esc(p.name)} — ${esc(p.divisi)} (${p.checkinCount || 0} cek • ${p.status === "aktif" ? "Hari ke-" + getEffectiveHariKe(p) : "Sembuh"})
+  if (!sel) return;
+  sel.innerHTML = allRm.map(p => {
+    const icon = p._fromArchive2026 ? "📁" : ({ merah: "🔴", kuning: "🟡", hijau: "🟢", sembuh: "✅" }[p.triage] || "🟡");
+    const statusLbl = p._fromArchive2026
+      ? "Arsip 2026"
+      : (p.status === "aktif" ? `Aktif • Hari ke-${getEffectiveHariKe(p)}` : "Sembuh");
+    return `<option value="${esc(p.id)}" ${p.id === state.selectedCpptId ? "selected" : ""}>
+      ${icon} [${esc(p.id)}] ${esc(p.name)} — ${esc(p.divisi || "Umum")} (${statusLbl})
     </option>`;
   }).join("");
+}
+
+function searchRekamMedis(rawQuery) {
+  const q = String(rawQuery || "").trim().toLowerCase();
+  const clearBtn = document.getElementById("btnClearRmSearch");
+  const resEl = document.getElementById("rmSearchResults");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !q);
+  if (!resEl) return;
+
+  if (!q) {
+    resEl.classList.add("hidden");
+    resEl.innerHTML = "";
+    return;
+  }
+
+  const allRm = getAllRekamMedisPatients();
+  const matches = allRm.filter(p => {
+    const hay = `${p.id || ""} ${p.name || ""} ${p.divisi || ""} ${p.group || ""} ${p.pondokRole || ""}`.toLowerCase();
+    return hay.includes(q);
+  }).slice(0, 12);
+
+  resEl.classList.remove("hidden");
+  if (!matches.length) {
+    resEl.innerHTML = `<div class="muted-sm" style="padding:8px 10px;">Tidak ditemukan Rekam Medis untuk "<strong>${esc(rawQuery)}</strong>".</div>`;
+    return;
+  }
+
+  resEl.innerHTML = matches.map(p => {
+    const isAct = !p._fromArchive2026 && p.status === "aktif";
+    const badge = p._fromArchive2026
+      ? `<span class="pill pill-sembuh">📁 Arsip 2026</span>`
+      : (isAct ? `<span class="pill pill-${p.triage}">Aktif • Hr-${getEffectiveHariKe(p)}</span>` : `<span class="pill pill-sembuh">✅ Sembuh</span>`);
+    return `
+      <button type="button" class="rm-res-item" onclick="app.pickRekamMedis('${esc(p.id)}')">
+        <div>
+          <strong>${esc(p.name)}</strong> <span class="mono muted-sm" style="font-size:11px;">(${esc(p.id)})</span>
+          <div class="muted-sm">${esc(inferPondokRole(p))} • ${esc(p.divisi || "Umum")}</div>
+        </div>
+        ${badge}
+      </button>
+    `;
+  }).join("");
+}
+
+function clearRmSearch() {
+  const inp = document.getElementById("rmSearchInput");
+  if (inp) inp.value = "";
+  searchRekamMedis("");
+}
+
+function pickRekamMedis(patientId) {
+  clearRmSearch();
+  openCppt(patientId);
 }
 
 function getRakerMergedDataset() {
@@ -1454,16 +1521,18 @@ function renderCppt() {
     <div class="card-block">
       <div class="card-block-head">
         <div>
-          <h3>🏥 Lembar Pantauan Harian RS (Pagi vs Malam) &amp; Statistik Layanan 2026</h3>
-          <p class="muted-sm">Ringkasan cepat visit hari ini + berapa kali penanganan &amp; berobat ke Puskesmas/RS sepanjang 2026</p>
+          <h3>📊 Statistik Rekam Medis (2026) &amp; Pantauan Visit Hari Ini</h3>
+          <p class="muted-sm">Frekuensi sakit, total penanganan, riwayat ke RS, Puskesmas, Terapi Mak Nur, &amp; Pak Marlan / GSM</p>
         </div>
         <span class="badge-soft">Hari ke-${getEffectiveHariKe(p)}</span>
       </div>
       <div class="txref-kpi-grid" style="margin-bottom:12px;">
-        <div class="txref-kpi"><div class="txref-kpi-val">${emrHistory.episodes.length}×</div><div class="txref-kpi-lbl">Total Sakit 2026</div></div>
-        <div class="txref-kpi"><div class="txref-kpi-val">${pTxStats.totalRecordsWithTx}×</div><div class="txref-kpi-lbl">Total Penanganan</div></div>
-        <div class="txref-kpi is-pusk"><div class="txref-kpi-val">${pTxStats.puskesmasVisitsCount}×</div><div class="txref-kpi-lbl">🏥 Berobat Puskesmas</div></div>
-        <div class="txref-kpi is-rs"><div class="txref-kpi-val">${pTxStats.rsKlinikVisitsCount}×</div><div class="txref-kpi-lbl">🚑 Rujuk RS / Klinik</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${emrHistory.episodes.length}×</div><div class="txref-kpi-lbl">🔁 Frekuensi Sakit</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${pTxStats.totalRecordsWithTx}×</div><div class="txref-kpi-lbl">🩺 Total Penanganan</div></div>
+        <div class="txref-kpi is-pusk"><div class="txref-kpi-val">${pTxStats.puskesmasVisitsCount}×</div><div class="txref-kpi-lbl">🏥 Ke Puskesmas</div></div>
+        <div class="txref-kpi is-rs"><div class="txref-kpi-val">${pTxStats.rsKlinikVisitsCount}×</div><div class="txref-kpi-lbl">🚑 Ke RS / Klinik</div></div>
+        <div class="txref-kpi is-maknur"><div class="txref-kpi-val">${pTxStats.makNurVisitsCount}×</div><div class="txref-kpi-lbl">💆 Terapi Mak Nur</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${pTxStats.pakMarlanVisitsCount + pTxStats.terapi_gsm}×</div><div class="txref-kpi-lbl">🌿 GSM / Pak Marlan</div></div>
       </div>
       ${p.status === "aktif" ? `<div class="cppt-flow-grid">${renderFlowShiftCol("Pagi", todayShiftsCppt.pagi)}${renderFlowShiftCol("Malam", todayShiftsCppt.malam)}</div>` : ""}
     </div>
@@ -4667,8 +4736,7 @@ function openCppt(patientId) {
 }
 
 function selectCpptPatient(patientId) {
-  state.selectedCpptId = patientId;
-  subscribeCpptCheckins(patientId);
+  openCppt(patientId);
 }
 
 function setShift(shift) {
@@ -4749,7 +4817,7 @@ function refreshAll() {
 window.app = {
   loginWithGoogle, logout, copyPendingEmail,
   switchTab, setShift, setFilter, clearSearch,
-  openCppt, selectCpptPatient, selectRekapDate,
+  openCppt, selectCpptPatient, searchRekamMedis, clearRmSearch, pickRekamMedis, selectRekapDate,
   selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,

@@ -880,8 +880,14 @@ function fmtSuhuIndo(val) {
  * Also cleanly merges duplicate patient entries within the same paste (e.g. Yahya written twice).
  */
 export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift = null) {
-  const cleaned = String(rawText || "").replace(/\u2060|\u200b|\u200e|\u200f|\ufeff/g, "").trim();
-  if (!cleaned) return null;
+  const cleanedRaw = String(rawText || "").replace(/\u2060|\u200b|\u200e|\u200f|\ufeff/g, "").trim();
+  if (!cleanedRaw) return null;
+
+  // Join split-line field headers like "Perkembangan\nMalam: ..." or "Keluhan\nPagi: ..."
+  const cleaned = cleanedRaw.replace(
+    /\b(Keluhan|Penanganan|Perkembangan|Tensi|Suhu|Keterangan|Catatan)\s*\r?\n\s*(Pagi|Malam|Siang|Sore|Awal)\s*[:;]/gi,
+    "$1 $2:"
+  );
 
   const lines = cleaned.split(/\r?\n/);
 
@@ -964,8 +970,14 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
 
       if (target) {
         if (fv && fv !== "-") {
-          if (!current[target] || current[target] === "-") current[target] = fv;
-          else if (!current[target].toLowerCase().includes(fv.toLowerCase())) current[target] = `${current[target]}; ${fv}`;
+          const niceFv = fv
+            .replace(/\balhamdulil+ah\b/gi, "Alhamdulillah")
+            .replace(/\bmasi\b/gi, "masih")
+            .replace(/\bdi\s+lipat\b/gi, "dilipat")
+            .replace(/\bpuskemas\b|\bpukesmas\b/gi, "Puskesmas")
+            .replace(/\bparasetamol\b/gi, "Paracetamol");
+          if (!current[target] || current[target] === "-") current[target] = niceFv;
+          else if (!current[target].toLowerCase().includes(niceFv.toLowerCase())) current[target] = `${current[target]}; ${niceFv}`;
         }
         current.lastField = target;
       }

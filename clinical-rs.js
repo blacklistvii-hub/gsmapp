@@ -97,6 +97,7 @@ export function cleanMedicalText(raw, { capitalize = true } = {}) {
     [/\btgl\b/gi, "tanggal"],
     [/\bsdh\b|\budah\b|\budh\b/gi, "sudah"],
     [/\bblm\b/gi, "belum"],
+    [/\bmasi\b/gi, "masih"],
     [/\btdk\b|\bgak\b|\bnga\b|\bngga\b|\bnda\b/gi, "tidak"],
     [/\bmak\s+nur\b/gi, "Mak Nur"],
     [/\bpak\s+marlan\b/gi, "Pak Marlan"],
@@ -612,8 +613,12 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
   };
   const puskesmasEvents = [];
   const rsKlinikEvents = [];
+  const makNurEvents = [];
+  const pakMarlanEvents = [];
   const seenPuskesmasKey = new Set();
   const seenRsKey = new Set();
+  const seenMakNurKey = new Set();
+  const seenPakMarlanKey = new Set();
 
   for (const r of records) {
     const dt = r.date || "";
@@ -661,31 +666,52 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
         rsKlinikEvents.push({ date: dt, name: pname, patientId: r.patientId || "", detail: joined.slice(0, 120) });
       }
     }
+    const fullTxHay = `${joined} ${r.hasilBerobat || ""} ${r.catatan || ""}`;
+    if (/mak\s*nur/i.test(fullTxHay)) {
+      const mk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
+      if (!seenMakNurKey.has(mk)) {
+        seenMakNurKey.add(mk);
+        makNurEvents.push({ date: dt, name: pname, patientId: r.patientId || "", detail: joined.slice(0, 120) });
+      }
+    }
+    if (/pak\s*marlan/i.test(fullTxHay)) {
+      const pk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
+      if (!seenPakMarlanKey.has(pk)) {
+        seenPakMarlanKey.add(pk);
+        pakMarlanEvents.push({ date: dt, name: pname, patientId: r.patientId || "", detail: joined.slice(0, 120) });
+      }
+    }
   }
 
-  // Group Puskesmas & RS events into distinct visits (gap >= 2 days for same patient = separate visit, avoiding double-counting same visit repeated across daily WA reports!)
-  const collapseVisits = (events) => {
+  // Group Puskesmas & RS events into distinct visits (gap >= 3 days for same patient = separate visit, avoiding double-counting same visit repeated across daily WA reports!)
+  const collapseVisits = (events, gapDays = 3) => {
     const byPerson = new Map();
     events.sort((a, b) => a.date.localeCompare(b.date)).forEach(ev => {
       const k = (ev.patientId || ev.name).toLowerCase();
       if (!byPerson.has(k)) byPerson.set(k, []);
       const arr = byPerson.get(k);
       const last = arr[arr.length - 1];
-      if (!last || Math.round((new Date(ev.date) - new Date(last.date)) / 86400000) >= 3) {
+      if (!last || Math.round((new Date(ev.date) - new Date(last.date)) / 86400000) >= gapDays) {
         arr.push(ev);
       }
     });
     return Array.from(byPerson.values()).flat().sort((a, b) => b.date.localeCompare(a.date));
   };
 
-  const uniquePuskesmasVisits = collapseVisits(puskesmasEvents);
-  const uniqueRsVisits = collapseVisits(rsKlinikEvents);
+  const uniquePuskesmasVisits = collapseVisits(puskesmasEvents, 3);
+  const uniqueRsVisits = collapseVisits(rsKlinikEvents, 3);
+  const uniqueMakNurVisits = collapseVisits(makNurEvents, 2);
+  const uniquePakMarlanVisits = collapseVisits(pakMarlanEvents, 3);
 
   return {
     ...counts,
     puskesmasVisitsCount: uniquePuskesmasVisits.length,
     rsKlinikVisitsCount: uniqueRsVisits.length,
+    makNurVisitsCount: uniqueMakNurVisits.length,
+    pakMarlanVisitsCount: uniquePakMarlanVisits.length,
     puskesmasVisits: uniquePuskesmasVisits,
-    rsKlinikVisits: uniqueRsVisits
+    rsKlinikVisits: uniqueRsVisits,
+    makNurVisits: uniqueMakNurVisits,
+    pakMarlanVisits: uniquePakMarlanVisits
   };
 }
