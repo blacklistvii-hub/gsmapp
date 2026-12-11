@@ -15,6 +15,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -1049,7 +1050,18 @@ function findMasyarakatRecord(pOrId) {
   if (byId) return byId;
   const pk = canonicalKey(pOrId.name, pOrId.group, pOrId.divisi) || pOrId.key;
   if (!pk) return null;
-  return recs.find(r => r.key === pk || canonicalKey(r.name, r.group, r.divisi) === pk) || null;
+  const exact = recs.find(r => r.key === pk || canonicalKey(r.name, r.group, r.divisi) === pk);
+  if (exact) return exact;
+  // Smart unique token match for nicknames like "Asep" -> "Asep Akmal Rizq Ramadhan"
+  const pToks = String(pk).split(/\s+/).filter(w => w.length >= 4);
+  if (pToks.length > 0) {
+    const cands = recs.filter(r => {
+      const rToks = String(r.name || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+      return pToks.every(pt => rToks.some(rt => rt === pt));
+    });
+    if (cands.length === 1) return cands[0];
+  }
+  return null;
 }
 
 function mergeMasterBiodata(p) {
@@ -1061,24 +1073,27 @@ function mergeMasterBiodata(p) {
   for (const [k, v] of Object.entries(liveBio)) {
     if (v != null && String(v).trim() !== "") mergedBio[k] = v;
   }
-  return { ...p, biodata: mergedBio };
+  return { ...p, biodata: mergedBio, _matchedMasyarakatId: mRec.id };
 }
 
 function getAllRekamMedisPatients() {
   const { patients: merged } = getRakerMergedDataset();
   const seenIds = new Set();
   const seenKeys = new Set();
+  const matchedMasyarakatIds = new Set();
   const result = merged.map(p => {
     seenIds.add(p.id);
     const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
     if (k) seenKeys.add(k);
-    return mergeMasterBiodata(p);
+    const enriched = mergeMasterBiodata(p);
+    if (enriched._matchedMasyarakatId) matchedMasyarakatIds.add(enriched._matchedMasyarakatId);
+    return enriched;
   });
 
   // Append all healthy Ponpes Ashqaf & Maryam College directory members not yet in Cloud/Archive
   const mRecs = window.GSM_MASYARAKAT_RM?.records || [];
   for (const mr of mRecs) {
-    if (seenIds.has(mr.id) || (mr.matchedArchiveId && seenIds.has(mr.matchedArchiveId))) continue;
+    if (matchedMasyarakatIds.has(mr.id) || seenIds.has(mr.id) || (mr.matchedArchiveId && seenIds.has(mr.matchedArchiveId))) continue;
     const mk = canonicalKey(mr.name, mr.group, mr.divisi) || mr.key;
     if (mk && seenKeys.has(mk)) continue;
     seenIds.add(mr.id);
@@ -1450,6 +1465,7 @@ function renderCppt() {
       <button class="btn-secondary" onclick="app.openResumeMedisModal('${esc(p.id)}')">📄 Resume Rujukan</button>
       ${!isArchivedOnly && !isMasyarakatOnly && p.status === "aktif" && canWriteClinical() ? `<button class="btn-success" onclick="app.openDischargeModal('${esc(p.id)}')">✅ Nyatakan Sembuh</button>` : ""}
       ${!isArchivedOnly && !isMasyarakatOnly && p.status === "sembuh" && canWriteClinical() ? `<button class="btn-secondary" onclick="app.reactivatePatient('${esc(p.id)}')">🔄 Aktifkan Lagi</button>` : ""}
+      ${!isArchivedOnly && !isMasyarakatOnly && isAdmin() ? `<button class="btn-danger-outline" style="padding:9px 12px;font-size:12.5px;" onclick="app.deletePatientRecord('${esc(p.id)}')">🗑️ Hapus RM</button>` : ""}
     </div>
     ${isMasyarakatOnly ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">🪪 <strong>Direktori Rekam Medis Masyarakat Ponpes Ashqaf</strong> — Belum pernah tercatat sakit di 2026. Klik <strong>+ Daftarkan Sakit Hari Ini</strong> bila suatu saat perlu ditangani GSM.</div>` : ""}
     ${isArchivedOnly ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">📦 <strong>Arsip Historis WA 2026</strong> — Riwayat tercatat dari ${formatDateId(p.firstSeen)} s.d. ${formatDateId(p.lastSeen)}.</div>` : ""}
@@ -4991,6 +5007,49 @@ async function submitNewPatient(e) {
   }
 }
 
+async function deletePatientRecord(patientId) {
+  if (!isAdmin()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) {
+    showToast("ℹ️ Data arsip bawaan tidak perlu dihapus — hanya data duplikat Cloud yang bisa dihapus.");
+    return;
+  }
+  const ok = confirm(`Hapus permanen data Rekam Medis Cloud untuk "${p.name}" (${p.id}) beserta riwayat cek Cloud-nya?\n\nTindakan ini tidak dapat dibatalkan.`);
+  if (!ok) return;
+  try {
+    // 1. Delete checkins subcollection docs
+    const checkSnap = await getDocs(collection(db, "patients", patientId, "checkins"));
+    const batch = writeBatch(db);
+    checkSnap.forEach(d => batch.delete(d.ref));
+    // 2. Delete main patient document
+    batch.delete(doc(db, "patients", patientId));
+    // 3. Remove from Cloud dailyReports entries where present
+    for (const day of state.dailyReports) {
+      if (day?.entries && day.entries[patientId]) {
+        const nextEntries = { ...day.entries };
+        delete nextEntries[patientId];
+        batch.set(doc(db, "dailyReports", day.date), {
+          date: day.date,
+          day: day.day || parseInt(day.date.slice(8, 10), 10),
+          totalSakit: Object.keys(nextEntries).length,
+          shifts: day.shifts || [],
+          entries: nextEntries,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    }
+    await batch.commit();
+    if (state.selectedCpptId === patientId) {
+      state.selectedCpptId = null;
+    }
+    showToast(`🗑️ Data RM "${p.name}" (${patientId}) berhasil dihapus dari Cloud!`);
+    refreshAll();
+  } catch (err) {
+    console.error("Delete patient error:", err);
+    showToast("❌ Gagal menghapus data RM: " + err.message);
+  }
+}
+
 async function reactivatePatient(patientId) {
   if (!canWriteClinical()) return;
   const p = state.patients.find(x => x.id === patientId);
@@ -5299,7 +5358,7 @@ window.app = {
   printRakerPdf, exportRakerCsv,
   openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
   openNewPatientModal, searchNewPatientRm, pickNewPatientRm, openNewPatientFromRm, onNewPatientGroupChange, submitNewPatient,
-  openDischargeModal, submitDischarge, reactivatePatient,
+  openDischargeModal, submitDischarge, reactivatePatient, deletePatientRecord,
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
