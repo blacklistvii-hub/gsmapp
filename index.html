@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=39" />
+  <link rel="stylesheet" href="styles.css?v=40" />
 </head>
 <body>
 
@@ -127,6 +127,7 @@
             </div>
           </div>
           <div class="context-actions">
+            <button class="btn-add-mini btn-soft-emerald" id="btnQuickImtTop" onclick="app.openImtQuick()">📏 Cek IMT</button>
             <button class="btn-add-mini btn-soft-emerald" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
             <button class="btn-add-mini" id="btnAddPatientTop" onclick="app.openNewPatientModal()">+ Pasien Baru</button>
           </div>
@@ -205,28 +206,37 @@
         <div id="patientList" class="patient-list"></div>
       </section>
 
-      <!-- ==================== TAB 2: REKAM MEDIS (PENCARIAN RM & RIWAYAT PASIEN) ==================== -->
+      <!-- ==================== TAB 2: REKAM MEDIS (PENCARIAN RM & PEMERIKSAAN IMT) ==================== -->
       <section id="view-cppt" class="view">
-        <div class="rm-search-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <div>
-              <h2 style="font-size:17px;margin:0;">🗂️ Rekam Medis Pasien (RME)</h2>
-              <p class="muted-sm" style="margin:2px 0 0;">Cari berdasarkan <strong>Nama</strong> atau <strong>No. RM</strong> (misal <code>GSM-2605-36</code>) untuk melihat biodata, frekuensi sakit, riwayat RS, Puskesmas, &amp; Terapi Mak Nur</p>
-            </div>
-            <span class="badge-soft" id="rmTotalDirectoryBadge">0 Rekam Medis</span>
-          </div>
-          <div class="search-box" style="margin-bottom:8px;">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            <input type="text" id="rmSearchInput" placeholder="Ketik Nama Pasien, No. RM (GSM-...), atau Divisi..." oninput="app.searchRekamMedis(this.value)" />
-            <button id="btnClearRmSearch" class="clear-btn hidden" onclick="app.clearRmSearch()">×</button>
-          </div>
-          <div id="rmSearchResults" class="rm-search-results hidden"></div>
-          <div class="cppt-picker-bar" style="margin:0;padding:0;background:transparent;border:none;box-shadow:none;">
-            <label for="cpptPatientSelect" class="field-label-sm">Atau pilih langsung dari daftar Rekam Medis:</label>
-            <select id="cpptPatientSelect" class="select-input" onchange="app.selectCpptPatient(this.value)"></select>
-          </div>
+        <div class="rm-subtabs no-print" role="tablist">
+          <button type="button" id="btnRmSubTabRm" class="rm-subtab-btn active" onclick="app.setRmSubTab('rm')">🗂️ Data Rekam Medis</button>
+          <button type="button" id="btnRmSubTabImt" class="rm-subtab-btn" onclick="app.setRmSubTab('imt')">📏 Pemeriksaan IMT &amp; Rapor Wali</button>
         </div>
-        <div id="cpptContainer"></div>
+
+        <div id="rmPanelProfile">
+          <div class="rm-search-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div>
+                <h2 style="font-size:17px;margin:0;">🗂️ Rekam Medis Pasien (RME)</h2>
+                <p class="muted-sm" style="margin:2px 0 0;">Cari berdasarkan <strong>Nama</strong> atau <strong>No. RM</strong> (misal <code>GSM-2605-36</code>) untuk melihat biodata, frekuensi sakit, riwayat RS, Puskesmas, &amp; Terapi Mak Nur</p>
+              </div>
+              <span class="badge-soft" id="rmTotalDirectoryBadge">0 Rekam Medis</span>
+            </div>
+            <div class="search-box" style="margin-bottom:8px;">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="text" id="rmSearchInput" placeholder="Ketik Nama Pasien, No. RM (GSM-...), atau Divisi..." oninput="app.searchRekamMedis(this.value)" />
+              <button id="btnClearRmSearch" class="clear-btn hidden" onclick="app.clearRmSearch()">×</button>
+            </div>
+            <div id="rmSearchResults" class="rm-search-results hidden"></div>
+            <div class="cppt-picker-bar" style="margin:0;padding:0;background:transparent;border:none;box-shadow:none;">
+              <label for="cpptPatientSelect" class="field-label-sm">Atau pilih langsung dari daftar Rekam Medis:</label>
+              <select id="cpptPatientSelect" class="select-input" onchange="app.selectCpptPatient(this.value)"></select>
+            </div>
+          </div>
+          <div id="cpptContainer"></div>
+        </div>
+
+        <div id="rmPanelImt" class="hidden"></div>
       </section>
 
       <!-- ==================== TAB 3: DASHBOARD LAPORAN RAKER BULANAN ==================== -->
@@ -1902,12 +1912,215 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: INPUT / EDIT PEMERIKSAAN IMT SANTRI ==================== -->
+  <div id="modalImtRecord" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalImtRecord')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="imtModalTitle">📏 Input Pemeriksaan IMT Santri</h3>
+          <div class="muted-sm">Otomatis hitung IMT/U (Permenkes No. 2/2020) &amp; siapkan rapor orang tua</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalImtRecord')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitImtRecord(event, false)">
+        <input type="hidden" id="imtRecordId" />
+        <input type="hidden" id="imtPatientId" />
+
+        <div class="form-group" style="background:#ECFDF5;padding:10px;border-radius:10px;border:1px solid #A7F3D0;">
+          <label style="color:#065F46;">🔍 Ambil Cepat dari Direktori Rekam Medis (Otomatis isi JK, Usia NIK &amp; HP Wali)</label>
+          <input type="text" id="imtRmSearchInput" placeholder="Ketik nama santri atau No. RM..." oninput="app.searchRmForImt(this.value)" />
+          <div id="imtRmLookupResults" class="rm-search-results hidden" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal Pemeriksaan *</label>
+            <input type="date" id="imtDate" required onchange="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>Jenis Laporan *</label>
+            <select id="imtPeriodType">
+              <option value="bulanan">📅 Cek Bulanan (Rapor Awal Bulan)</option>
+              <option value="pekanan">📆 Cek Pekanan (Update Mingguan)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nama Santri *</label>
+            <input type="text" id="imtPatientName" required maxlength="120" placeholder="Nama lengkap / panggilan" />
+          </div>
+          <div class="form-group">
+            <label>Kelompok / Unit *</label>
+            <input type="text" id="imtKelompok" list="imtKelompokDatalist" required maxlength="80" placeholder="Contoh: Cheng Ho / Maryam College" />
+            <datalist id="imtKelompokDatalist">
+              <option value="Ashqaf Putra (Lembar 1)"></option>
+              <option value="Ashqaf Junior (Lembar 2)"></option>
+              <option value="Cheng Ho"></option>
+              <option value="Maryam College"></option>
+              <option value="Maryam Kids"></option>
+              <option value="Baby Tahfidz"></option>
+              <option value="Khusnul Khotimah"></option>
+              <option value="Pengurus"></option>
+            </datalist>
+          </div>
+        </div>
+
+        <div class="three-col">
+          <div class="form-group">
+            <label>Jenis Kelamin *</label>
+            <select id="imtGender" onchange="app.updateImtLivePreview()">
+              <option value="L">Laki-laki</option>
+              <option value="P">Perempuan</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Usia (Thn, u/ IMT/U)</label>
+            <input type="number" id="imtAgeYears" min="0" max="120" placeholder="Contoh: 14" oninput="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>No. HP Wali (Opsional)</label>
+            <input type="tel" id="imtWaliHp" maxlength="30" placeholder="0812xxxxxxxx" />
+          </div>
+        </div>
+
+        <div class="three-col">
+          <div class="form-group">
+            <label>Berat Badan (kg) *</label>
+            <input type="number" id="imtBb" step="0.1" min="2" max="300" required placeholder="46.0" oninput="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>Tinggi Badan (cm) *</label>
+            <input type="number" id="imtTb" step="0.1" min="40" max="250" required placeholder="158.0" oninput="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>Lingkar Perut (cm)</label>
+            <input type="number" id="imtLp" step="0.1" min="20" max="200" placeholder="68.5" oninput="app.updateImtLivePreview()" />
+          </div>
+        </div>
+
+        <div class="four-col">
+          <div class="form-group">
+            <label>Sistolik</label>
+            <input type="number" id="imtSistolik" min="40" max="300" placeholder="115" oninput="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>Diastolik</label>
+            <input type="number" id="imtDiastolik" min="20" max="200" placeholder="70" oninput="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>Nadi (bpm)</label>
+            <input type="number" id="imtNadi" min="20" max="250" placeholder="78" oninput="app.updateImtLivePreview()" />
+          </div>
+          <div class="form-group">
+            <label>Suhu (°C)</label>
+            <input type="number" id="imtSuhu" step="0.1" min="30" max="45" placeholder="36.4" oninput="app.updateImtLivePreview()" />
+          </div>
+        </div>
+
+        <div id="imtLivePreview" style="margin-bottom:10px;"></div>
+
+        <div class="form-group">
+          <label>Catatan Tambahan Petugas (Opsional — ikut tampil di rapor wali)</label>
+          <textarea id="imtNote" rows="2" maxlength="400" placeholder="Contoh: Jadwalkan cek ulang tensi pekan depan, nafsu makan baik"></textarea>
+        </div>
+
+        <div class="modal-footer" style="flex-wrap:wrap;gap:6px;">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalImtRecord')">Batal</button>
+          <button type="button" class="btn-secondary" onclick="app.submitImtRecord(event, true)">⚡ Simpan &amp; Input Berikutnya</button>
+          <button type="submit" id="btnSaveImtRecord" class="btn-primary">☁️ Simpan IMT</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PREVIEW RAPOR WA WALI (PER SANTRI) ==================== -->
+  <div id="modalImtWaPreview" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalImtWaPreview')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:640px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="imtWaModalTitle">📤 Rapor WA Orang Tua</h3>
+          <div class="muted-sm" id="imtWaModalSub">Format siap kirim WhatsApp</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalImtWaPreview')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="imt-fmt-toggle" style="margin-bottom:10px;width:100%;">
+          <button type="button" id="btnImtPrevBulanan" class="imt-fmt-btn active" style="flex:1;" onclick="app.switchImtWaPreviewFormat('bulanan')">📅 Rapor Bulanan Lengkap</button>
+          <button type="button" id="btnImtPrevPekanan" class="imt-fmt-btn" style="flex:1;" onclick="app.switchImtWaPreviewFormat('pekanan')">📆 Update Pekanan Ringkas</button>
+        </div>
+        <textarea id="imtWaPreviewText" class="wa-edit-textarea" rows="16" spellcheck="false" style="border:1.5px solid #CBD5E1;border-radius:10px;"></textarea>
+        <div class="modal-footer" style="margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="app.copyImtWaPreviewText()">📋 Salin Teks</button>
+          <button type="button" class="btn-whatsapp" style="padding:10px 18px;border-radius:10px;border:none;font-weight:700;cursor:pointer;" onclick="app.sendImtWaPreviewToWa()">📤 Kirim Langsung ke WhatsApp</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PASTE IMPOR MASSAL TABEL EXCEL IMT ==================== -->
+  <div id="modalImtImport" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalImtImport')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:680px;">
+      <div class="modal-header">
+        <div>
+          <h3>📥 Impor Massal Tabel IMT (Copy-Paste dari Excel / Sheets)</h3>
+          <div class="muted-sm">Salin baris dari Excel (Nama | TD | DJ | BB | TB | LP | SB) → otomatis cocokkan RM, usia NIK, &amp; hitung IMT/U</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalImtImport')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal Cek</label>
+            <input type="date" id="imtImportDate" />
+          </div>
+          <div class="form-group">
+            <label>Jenis Laporan</label>
+            <select id="imtImportPeriod">
+              <option value="bulanan">📅 Cek Bulanan</option>
+              <option value="pekanan">📆 Cek Pekanan</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Kelompok Default</label>
+            <input type="text" id="imtImportKelompok" list="imtKelompokDatalist" placeholder="Contoh: Maryam College" />
+          </div>
+          <div class="form-group">
+            <label>Jenis Kelamin Default</label>
+            <select id="imtImportGender">
+              <option value="L">Laki-laki</option>
+              <option value="P">Perempuan</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Tempel Baris Data Excel di Sini (Tab / Koma / Titik Koma):</label>
+          <textarea id="imtImportText" class="wa-quick-textarea" rows="7" placeholder="Contoh copy-paste dari Excel:&#10;Alif. Z	119/66	96	46	158	68.9	35.9&#10;Fino	155/65	65	40	148.5	68	36.6"></textarea>
+        </div>
+        <div style="margin-bottom:10px;">
+          <button type="button" class="btn-secondary" onclick="app.previewImtImport()">🔎 Cek &amp; Preview Hasil IMT/U</button>
+        </div>
+        <div id="imtImportPreview"></div>
+        <div class="modal-footer" style="margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalImtImport')">Batal</button>
+          <button type="button" id="btnCommitImtImport" class="btn-primary hidden" onclick="app.commitImtImport()">☁️ Simpan Semua ke Cloud</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Print-only Container: Bulk 1-Page-Per-Santri Parent IMT Reports -->
+  <div id="imtBulkPrintSheet" class="imt-bulk-print-sheet" aria-hidden="true"></div>
+
   <div id="toast" class="toast hidden"></div>
 
   <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive + Direktori RM Masyarakat Ponpes -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
-  <script type="module" src="app.js?v=39"></script>
+  <script type="module" src="app.js?v=40"></script>
 </body>
 </html>

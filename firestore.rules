@@ -601,6 +601,48 @@ service cloud.firestore {
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
 
+    function isValidImtRecord(data, recordId) {
+      return recordId.size() >= 1 && recordId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'date', 'monthId', 'periodType', 'kelompok', 'patientId', 'patientName',
+               'gender', 'ageYears', 'bb', 'tb', 'lp', 'sistolik', 'diastolik', 'nadi', 'suhu',
+               'imt', 'imtCategory', 'standardUsed', 'flags', 'note', 'waliHp',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'periodType', 'kelompok', 'patientId', 'patientName',
+               'gender', 'bb', 'tb', 'imt', 'imtCategory', 'standardUsed', 'flags',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == recordId &&
+             data.date is string && data.date.size() == 10 &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.periodType in ['bulanan', 'pekanan'] &&
+             data.kelompok is string && data.kelompok.size() <= 80 &&
+             data.patientId is string && data.patientId.size() <= 64 &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
+             data.gender in ['L', 'P'] &&
+             (!('ageYears' in data) || data.ageYears == null || (data.ageYears is int && data.ageYears >= 0 && data.ageYears <= 120)) &&
+             data.bb is number && data.bb >= 2 && data.bb <= 300 &&
+             data.tb is number && data.tb >= 40 && data.tb <= 250 &&
+             (!('lp' in data) || data.lp == null || (data.lp is number && data.lp >= 20 && data.lp <= 200)) &&
+             (!('sistolik' in data) || data.sistolik == null || (data.sistolik is int && data.sistolik >= 40 && data.sistolik <= 300)) &&
+             (!('diastolik' in data) || data.diastolik == null || (data.diastolik is int && data.diastolik >= 20 && data.diastolik <= 200)) &&
+             (!('nadi' in data) || data.nadi == null || (data.nadi is int && data.nadi >= 20 && data.nadi <= 250)) &&
+             (!('suhu' in data) || data.suhu == null || (data.suhu is number && data.suhu >= 30 && data.suhu <= 45)) &&
+             data.imt is number && data.imt >= 5 && data.imt <= 80 &&
+             data.imtCategory is string && data.imtCategory.size() >= 1 && data.imtCategory.size() <= 60 &&
+             data.standardUsed in ['IMT/U (5-18 thn)', 'IMT Dewasa'] &&
+             data.flags is list && data.flags.size() <= 15 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+             (!('waliHp' in data) || (data.waliHp is string && data.waliHp.size() <= 30)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -791,6 +833,20 @@ service cloud.firestore {
 
       allow update: if isAdmin() &&
                        isValidP3aiCashflow(request.resource.data, txId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 14. Pemeriksaan IMT & Rapor Kesehatan Orang Tua (clinical writers create/update, admin delete)
+    match /imtRecords/{recordId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidImtRecord(request.resource.data, recordId);
+
+      allow update: if isClinicalWriter() &&
+                       isValidImtRecord(request.resource.data, recordId) &&
                        areImmutableFieldsUnchanged(['id', 'createdBy']);
 
       allow delete: if isAdmin();

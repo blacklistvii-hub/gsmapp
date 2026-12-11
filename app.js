@@ -63,6 +63,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
+import { createImtController } from "./imt-ui.js?v=40";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -144,6 +145,7 @@ const state = {
   viewDateIso: getLocalTodayIso(),
   currentShift: defaultShiftByClock(),
   currentTab: "dashboard",
+  rmSubTab: "rm", // 'rm' (Rekam Medis) | 'imt' (Pemeriksaan IMT & Rapor Wali)
   currentFilter: "aktif",
   selectedCpptId: null,
   selectedRekapDate: null,
@@ -205,6 +207,17 @@ const kpiCtrl = createKpiController({
 const p3aiCtrl = createP3aiController({
   db, collection, doc, setDoc, deleteDoc, onSnapshot,
   getState: () => state,
+  isAdmin,
+  showToast,
+  closeModal
+});
+
+const imtCtrl = createImtController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
+  getState: () => state,
+  getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
+  getRakerMergedDataset: () => getRakerMergedDataset(),
+  canWriteClinical,
   isAdmin,
   showToast,
   closeModal
@@ -351,6 +364,7 @@ function cleanupListeners() {
   financeCtrl.cleanup();
   kpiCtrl.cleanup();
   p3aiCtrl.cleanup();
+  imtCtrl.cleanup();
 }
 
 async function handleSignedInUser(user) {
@@ -485,6 +499,9 @@ function startRealtimeListeners() {
 
   // 7. P3AI Kalimantan Barat Listeners (p3aiCashflow)
   p3aiCtrl.startListeners();
+
+  // 8. Pemeriksaan IMT & Rapor Orang Tua Listeners (imtRecords)
+  imtCtrl.startListeners();
 }
 
 function subscribeCpptCheckins(patientId) {
@@ -5247,7 +5264,11 @@ function switchTab(tab) {
     btn.classList.toggle("active", btn.dataset.tab === tab);
   });
   if (tab === "dashboard") renderDashboard();
-  if (tab === "cppt") renderCppt();
+  if (tab === "cppt") {
+    syncRmSubTabDom();
+    if (state.rmSubTab === "imt") imtCtrl.render();
+    else renderCppt();
+  }
   if (tab === "rekap") renderRekap();
   if (tab === "finance") financeCtrl.render();
   if (tab === "p3ai") p3aiCtrl.render();
@@ -5255,7 +5276,28 @@ function switchTab(tab) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+function syncRmSubTabDom() {
+  const isImt = state.rmSubTab === "imt";
+  document.getElementById("btnRmSubTabRm")?.classList.toggle("active", !isImt);
+  document.getElementById("btnRmSubTabImt")?.classList.toggle("active", isImt);
+  document.getElementById("rmPanelProfile")?.classList.toggle("hidden", isImt);
+  document.getElementById("rmPanelImt")?.classList.toggle("hidden", !isImt);
+}
+
+function setRmSubTab(sub) {
+  state.rmSubTab = sub === "imt" ? "imt" : "rm";
+  syncRmSubTabDom();
+  if (state.rmSubTab === "imt") imtCtrl.render();
+  else renderCppt();
+}
+
+function openImtQuick() {
+  state.rmSubTab = "imt";
+  switchTab("cppt");
+}
+
 function openCppt(patientId) {
+  state.rmSubTab = "rm";
   state.selectedCpptId = patientId;
   const isLive = state.patients.some(p => p.id === patientId);
   if (isLive) {
@@ -5339,7 +5381,10 @@ function exportBackupJson() {
 
 function refreshAll() {
   renderDashboard();
-  if (state.currentTab === "cppt") renderCppt();
+  if (state.currentTab === "cppt") {
+    if (state.rmSubTab === "imt") imtCtrl.render();
+    else renderCppt();
+  }
   if (state.currentTab === "rekap") renderRekap();
   if (state.currentTab === "finance") financeCtrl.render();
   if (state.currentTab === "p3ai") p3aiCtrl.render();
@@ -5441,7 +5486,38 @@ window.app = {
   seedP3aiInitialData: () => p3aiCtrl.seedInitialData(),
   copyP3aiWaReport: () => p3aiCtrl.copyWaReport(),
   exportP3aiCsv: () => p3aiCtrl.exportCsv(),
-  printP3aiPdf: () => p3aiCtrl.printPdf()
+  printP3aiPdf: () => p3aiCtrl.printPdf(),
+  // Pemeriksaan IMT & Rapor Wali API
+  setRmSubTab,
+  openImtQuick,
+  seedImtNovember: () => imtCtrl.seedNovemberExcel(),
+  selectImtMonth: (m) => imtCtrl.selectMonth(m),
+  setImtKelompokFilter: (k) => imtCtrl.setKelompokFilter(k),
+  setImtCategoryFilter: (c) => imtCtrl.setCategoryFilter(c),
+  setImtSearch: (q) => imtCtrl.setSearch(q),
+  setImtReportFormat: (f) => imtCtrl.setReportFormat(f),
+  setImtViewMode: (v) => imtCtrl.setViewMode(v),
+  openImtModal: (id) => imtCtrl.openModal(id),
+  searchRmForImt: (q) => imtCtrl.searchRmForImt(q),
+  pickImtRmPatient: (id) => imtCtrl.pickRmPatient(id),
+  updateImtLivePreview: () => imtCtrl.updateLivePreview(),
+  submitImtRecord: (e, next) => imtCtrl.submitRecord(e, next),
+  deleteImtRecord: (id) => imtCtrl.deleteRecord(id),
+  openImtWaPreview: (id) => imtCtrl.openWaPreview(id),
+  switchImtWaPreviewFormat: (f) => imtCtrl.switchWaPreviewFormat(f),
+  copyImtWaPreviewText: () => imtCtrl.copyWaPreviewText(),
+  sendImtWaPreviewToWa: () => imtCtrl.sendWaPreviewToWa(),
+  copyImtSingleWa: (id) => imtCtrl.copySingleWa(id),
+  sendImtSingleWa: (id, m) => imtCtrl.sendSingleWa(id, m),
+  toggleImtSent: (id, v) => imtCtrl.toggleSent(id, v),
+  resetImtSentQueue: () => imtCtrl.resetSentQueue(),
+  downloadImtAllWaTxt: () => imtCtrl.downloadAllWaTxt(),
+  copyImtAllWaText: () => imtCtrl.copyAllWaText(),
+  printImtBulkPdf: () => imtCtrl.printBulkPdf(),
+  exportImtCsv: () => imtCtrl.exportCsv(),
+  openImtImportModal: () => imtCtrl.openImportModal(),
+  previewImtImport: () => imtCtrl.previewImport(),
+  commitImtImport: () => imtCtrl.commitImport()
 };
 
 // Bootstrap Auth Listener
