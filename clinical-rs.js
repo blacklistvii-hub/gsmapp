@@ -339,11 +339,13 @@ export function getPatientTodayShifts(p, todayReport, todayIso) {
 export function buildDailyAppWaPengasuh({
   dateIso,
   activePatients = [],
+  dischargedPatients = [],
   todayReport = null,
   inferPondokRoleFn = null,
   getEffectiveHariKeFn = null,
   includeTtv = false,
-  onlyCheckedToday = false
+  onlyCheckedToday = false,
+  includeDischargedToday = true
 }) {
   const buckets = Object.fromEntries(WA_SECTION_ORDER.map(s => [s.key, []]));
   let includedCount = 0;
@@ -356,7 +358,8 @@ export function buildDailyAppWaPengasuh({
     includedCount += 1;
     const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
     const section = resolveSectionForPatient(p, pondokRole);
-    const hariKe = typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p) : (p.currentHariKe || 1);
+    const entryHari = todayReport?.entries?.[p.id]?.hariKe;
+    const hariKe = entryHari || (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1));
     const prevLc = p.latestCheckin || {};
 
     const kelPagi = cleanMedicalText(pagi?.keluhan || (!pagi && !malam ? prevLc.keluhan : ""));
@@ -376,11 +379,14 @@ export function buildDailyAppWaPengasuh({
 
     const ttvPagi = fmtTtvShort(pagi);
     const ttvMalam = fmtTtvShort(malam);
+    const locNote = malam?.locationNote || pagi?.locationNote || prevLc.locationNote || "";
+    const isOneLineRecovery = /masa\s+pemulihan|sudah\s+sehat/i.test(locNote) && !kelPagi && !kelMalam;
 
     buckets[section].push({
       name: p.name,
       divisi: p.divisi || pondokRole || "Umum",
-      locationNote: malam?.locationNote || pagi?.locationNote || prevLc.locationNote || "",
+      locationNote: locNote,
+      isOneLineStatus: isOneLineRecovery,
       hariKe,
       kelPagi: kelPagi || "-",
       kelMalam: kelMalam || "-",
@@ -392,6 +398,29 @@ export function buildDailyAppWaPengasuh({
       ttvPagi,
       ttvMalam
     });
+  }
+
+  // Also include patients who recovered / entered recovery on this date (1-line status announcement!)
+  if (includeDischargedToday && Array.isArray(dischargedPatients)) {
+    for (const p of dischargedPatients) {
+      if (p.status !== "sembuh") continue;
+      includedCount += 1;
+      const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
+      const section = resolveSectionForPatient(p, pondokRole);
+      const lc = p.latestCheckin || {};
+      const pinNote = lc.locationNote || (
+        /pemulihan/i.test(lc.perkembangan || "")
+          ? "Alhamdulillah sudah masa pemulihan"
+          : "Alhamdulillah sudah sehat kembali"
+      );
+      buckets[section].push({
+        name: p.name,
+        divisi: p.divisi || pondokRole || "Umum",
+        locationNote: pinNote,
+        isOneLineStatus: true,
+        hariKe: p.currentHariKe || 1
+      });
+    }
   }
 
   const out = [];
@@ -413,7 +442,10 @@ export function buildDailyAppWaPengasuh({
       }
       const pin = it.locationNote ? ` 📌 ${it.locationNote}` : "";
       out.push(`*${num++}. ${it.name}*${pin}`);
-      out.push(`• *Nama:* ${it.name}`);
+      if (it.isOneLineStatus) {
+        out.push("");
+        continue;
+      }
       out.push(`• *Keluhan pagi:* ${it.kelPagi}`);
       out.push(`• *Keluhan malam:* ${it.kelMalam}`);
       out.push(`• *Penanganan pagi:* ${it.penPagi}`);
@@ -492,7 +524,7 @@ export function buildDailyAppDoctorSbar({
     const latest = malam || pagi || p.latestCheckin || {};
     const ews = computeEwsNews2(latest);
     const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
-    const hariKe = typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p) : (p.currentHariKe || 1);
+    const hariKe = (todayReport?.entries?.[p.id]?.hariKe) || (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1));
 
     const kelLatest = cleanMedicalText(latest.keluhan || "");
     const alerts = [...ews.reasons];

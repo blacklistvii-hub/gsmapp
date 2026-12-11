@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=37" />
+  <link rel="stylesheet" href="styles.css?v=38" />
 </head>
 <body>
 
@@ -445,12 +445,16 @@
             </div>
             <div id="waAppOptsWrap" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #E2E8F0;">
               <label class="toggle-row" style="margin:0;font-size:12.5px;">
+                <input type="checkbox" id="optWaAppIncludeDischarged" checked onchange="app.renderWaAppReport(true)" />
+                <span>Sertakan yang baru sembuh / masa pemulihan hari ini</span>
+              </label>
+              <label class="toggle-row" style="margin:0;font-size:12.5px;">
                 <input type="checkbox" id="optWaAppIncludeTtv" onchange="app.renderWaAppReport(true)" />
-                <span>Sertakan baris TTV (Suhu / Tensi / Nadi) di laporan Grup WA</span>
+                <span>Sertakan baris TTV (Suhu / Tensi / Nadi)</span>
               </label>
               <label class="toggle-row" style="margin:0;font-size:12.5px;">
                 <input type="checkbox" id="optWaAppOnlyToday" onchange="app.renderWaAppReport(true)" />
-                <span>Hanya pasien yang sudah dicek hari ini</span>
+                <span>Hanya yang dicek pada tanggal ini</span>
               </label>
             </div>
           </div>
@@ -892,6 +896,16 @@
               <option value="hijau">🟢 Hijau (Pemulihan)</option>
             </select>
           </div>
+        </div>
+        <div class="form-group">
+          <label>Status Lokasi / Keterangan Khusus 📌 (Opsional — muncul di sebelah nama di WA)</label>
+          <input type="text" id="ciLocationNote" list="ciLocationPresets" maxlength="120" placeholder="Kosongkan jika di pondok, atau pilih misal: Istirahat di rumah / Alhamdulillah masa pemulihan" />
+          <datalist id="ciLocationPresets">
+            <option value="Istirahat di rumah"></option>
+            <option value="Alhamdulillah sudah masa pemulihan"></option>
+            <option value="Kontrol / Rawat Jalan RS"></option>
+            <option value="Sudah pulang dari RS"></option>
+          </datalist>
         </div>
         <div class="form-group">
           <label>Catatan / Rencana Kontrol / Pantangan</label>
@@ -1867,12 +1881,16 @@
         </div>
         <div id="dailyWaModalOpts" style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
           <label class="toggle-row" style="margin:0;font-size:12px;">
+            <input type="checkbox" id="optModalWaDischarged" checked onchange="app.refreshDailyWaModalText()" />
+            <span>Sertakan yang baru sembuh / pemulihan</span>
+          </label>
+          <label class="toggle-row" style="margin:0;font-size:12px;">
             <input type="checkbox" id="optModalWaTtv" onchange="app.refreshDailyWaModalText()" />
             <span>Sertakan baris TTV</span>
           </label>
           <label class="toggle-row" style="margin:0;font-size:12px;">
             <input type="checkbox" id="optModalWaOnlyToday" onchange="app.refreshDailyWaModalText()" />
-            <span>Hanya yang dicek hari ini</span>
+            <span>Hanya yang dicek tanggal ini</span>
           </label>
         </div>
         <textarea id="dailyWaModalText" class="wa-edit-textarea" rows="16" spellcheck="false" style="border:1.5px solid #CBD5E1;border-radius:10px;"></textarea>
@@ -1890,6 +1908,6 @@
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
-  <script type="module" src="app.js?v=37"></script>
+  <script type="module" src="app.js?v=38"></script>
 </body>
 </html>

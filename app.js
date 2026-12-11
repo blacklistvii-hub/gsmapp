@@ -46,7 +46,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=36";
+} from "./wa-import.js?v=38";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -58,7 +58,7 @@ import {
   buildDailyAppWaPengasuh,
   buildDailyAppDoctorSbar,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=33";
+} from "./clinical-rs.js?v=38";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -912,12 +912,22 @@ function renderDashboard() {
   container.innerHTML = list.map(renderPatientCard).join("");
 }
 
+function getEffectiveHariKeForDate(p, targetIso) {
+  if (!p) return 1;
+  const base = Math.max(1, parseInt(p.currentHariKe, 10) || 1);
+  if (p.status !== "aktif" || !p.lastSeen || !targetIso || targetIso.length !== 10) return base;
+  const rep = state.dailyReports.find(d => d.date === targetIso);
+  if (rep?.entries?.[p.id]?.hariKe) return rep.entries[p.id].hariKe;
+  if (targetIso <= p.lastSeen) return Math.max(1, base - daysBetween(targetIso, p.lastSeen));
+  return Math.max(1, base + daysBetween(p.lastSeen, targetIso));
+}
+
 function renderPatientCard(p) {
   const viewIso = state.viewDateIso || state.todayIso;
   const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const todayShifts = getPatientTodayShifts(p, todayRep, viewIso);
   const latest = todayShifts.malam || todayShifts.pagi || p.latestCheckin || {};
-  const hariKe = getEffectiveHariKe(p);
+  const hariKe = getEffectiveHariKeForDate(p, viewIso);
   const triageLabel = { merah: "🔴 Merah", kuning: "🟡 Kuning", hijau: "🟢 Hijau", sembuh: "✅ Sembuh" }[p.triage] || "🟡";
   const trendIcon = { membaik: "⬆️ Membaik", stabil: "➡️ Stabil", waspada: "⬇️ Waspada" }[p.trend] || "";
   const ews = computeEwsNews2(latest);
@@ -1018,7 +1028,9 @@ function renderPatientCard(p) {
           <button class="btn-sm" onclick="app.openCppt('${p.id}')">🗂️ Rekam Medis</button>
           ${p.status === "aktif" && canWriteClinical()
             ? `<button class="btn-sm" style="color:#047857;border-color:#A7F3D0;background:#ECFDF5;" onclick="app.openDischargeModal('${p.id}')">✅ Sembuh</button>`
-            : ""}
+            : (p.status === "sembuh" && canWriteClinical()
+              ? `<button class="btn-sm" style="color:#B45309;border-color:#FDE68A;background:#FFFBEB;" onclick="app.reactivatePatient('${p.id}')">🔄 Aktifkan Lagi</button>`
+              : "")}
         </div>
       </div>
     </article>
@@ -1437,6 +1449,7 @@ function renderCppt() {
       ${!isArchivedOnly && !isMasyarakatOnly && canWriteClinical() ? `<button class="btn-secondary" onclick="app.openDoctorOrderModal('${esc(p.id)}')">🩺 + Instruksi Dokter</button>` : ""}
       <button class="btn-secondary" onclick="app.openResumeMedisModal('${esc(p.id)}')">📄 Resume Rujukan</button>
       ${!isArchivedOnly && !isMasyarakatOnly && p.status === "aktif" && canWriteClinical() ? `<button class="btn-success" onclick="app.openDischargeModal('${esc(p.id)}')">✅ Nyatakan Sembuh</button>` : ""}
+      ${!isArchivedOnly && !isMasyarakatOnly && p.status === "sembuh" && canWriteClinical() ? `<button class="btn-secondary" onclick="app.reactivatePatient('${esc(p.id)}')">🔄 Aktifkan Lagi</button>` : ""}
     </div>
     ${isMasyarakatOnly ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">🪪 <strong>Direktori Rekam Medis Masyarakat Ponpes Ashqaf</strong> — Belum pernah tercatat sakit di 2026. Klik <strong>+ Daftarkan Sakit Hari Ini</strong> bila suatu saat perlu ditangani GSM.</div>` : ""}
     ${isArchivedOnly ? `<div class="info-strip-soap" style="margin-top:10px;margin-bottom:0;">📦 <strong>Arsip Historis WA 2026</strong> — Riwayat tercatat dari ${formatDateId(p.firstSeen)} s.d. ${formatDateId(p.lastSeen)}.</div>` : ""}
@@ -4070,9 +4083,10 @@ function setWaAppVersion(ver) {
     : "📋 Versi 2: Format Grup WA (Pagi + Malam, bebas typo) siap!");
 }
 
-function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = false } = {}) {
+function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = false, includeDischargedToday = true } = {}) {
   const viewIso = state.viewDateIso || state.todayIso;
   const active = state.patients.filter(p => p.status === "aktif");
+  const dischargedOnDate = state.patients.filter(p => p.status === "sembuh" && p.checkinCount > 0 && (p.dischargedDate === viewIso || p.lastSeen === viewIso));
   const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const { dailyReports: allDaily } = getRakerMergedDataset();
   if (version === "dokter") {
@@ -4082,17 +4096,19 @@ function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = fals
       todayReport: todayRep,
       allDailyReports: allDaily,
       inferPondokRoleFn: inferPondokRole,
-      getEffectiveHariKeFn: getEffectiveHariKe
+      getEffectiveHariKeFn: getEffectiveHariKeForDate
     });
   }
   return buildDailyAppWaPengasuh({
     dateIso: viewIso,
     activePatients: active,
+    dischargedPatients: dischargedOnDate,
     todayReport: todayRep,
     inferPondokRoleFn: inferPondokRole,
-    getEffectiveHariKeFn: getEffectiveHariKe,
+    getEffectiveHariKeFn: getEffectiveHariKeForDate,
     includeTtv,
-    onlyCheckedToday
+    onlyCheckedToday,
+    includeDischargedToday
   });
 }
 
@@ -4100,7 +4116,8 @@ function renderWaAppReport(forceOverwrite = false) {
   const isDoc = state.waAppVersion === "dokter";
   const includeTtv = document.getElementById("optWaAppIncludeTtv")?.checked || false;
   const onlyToday = document.getElementById("optWaAppOnlyToday")?.checked || false;
-  const res = composeAppDualWa(state.waAppVersion, { includeTtv, onlyCheckedToday: onlyToday });
+  const includeDischarged = document.getElementById("optWaAppIncludeDischarged")?.checked ?? true;
+  const res = composeAppDualWa(state.waAppVersion, { includeTtv, onlyCheckedToday: onlyToday, includeDischargedToday: includeDischarged });
 
   const bDoc = document.getElementById("btnWaAppDoc");
   const bPng = document.getElementById("btnWaAppPengasuh");
@@ -4138,7 +4155,8 @@ function refreshDailyWaModalText() {
   const isDoc = state.dailyWaModalVersion === "dokter";
   const includeTtv = document.getElementById("optModalWaTtv")?.checked || false;
   const onlyToday = document.getElementById("optModalWaOnlyToday")?.checked || false;
-  const res = composeAppDualWa(state.dailyWaModalVersion, { includeTtv, onlyCheckedToday: onlyToday });
+  const includeDischarged = document.getElementById("optModalWaDischarged")?.checked ?? true;
+  const res = composeAppDualWa(state.dailyWaModalVersion, { includeTtv, onlyCheckedToday: onlyToday, includeDischargedToday: includeDischarged });
 
   const bDoc = document.getElementById("btnModalWaDoc");
   const bPng = document.getElementById("btnModalWaPengasuh");
@@ -4529,6 +4547,8 @@ function setCheckinModalShift(shift) {
   document.getElementById("ciHasilBerobat").value = existing?.hasilBerobat || "";
   document.getElementById("ciPerkembangan").value = existing?.perkembangan || "";
   document.getElementById("ciCatatan").value = existing?.catatan || "";
+  const locEl = document.getElementById("ciLocationNote");
+  if (locEl) locEl.value = existing?.locationNote || p.latestCheckin?.locationNote || "";
 
   state.ciSelectedTindakanTags = existing ? inferTindakanTags(existing.penanganan || "", existing.tindakanTags) : [];
   state.ciSelectedKeluhanTags = existing?.keluhanTags ? [...existing.keluhanTags] : [];
@@ -4619,6 +4639,7 @@ async function submitCheckin(e) {
     const penanganan = (cleanMedicalText(document.getElementById("ciPenanganan").value) || "-").slice(0, 500);
     const hasilBerobat = cleanMedicalText(document.getElementById("ciHasilBerobat")?.value || p.latestCheckin?.hasilBerobat || "").slice(0, 500);
     const catatan = cleanMedicalText(document.getElementById("ciCatatan").value).slice(0, 400);
+    const locationNote = (document.getElementById("ciLocationNote")?.value || "").trim().slice(0, 120);
     const trend = document.getElementById("ciTrend").value;
     const triage = document.getElementById("ciTriage").value;
 
@@ -4649,7 +4670,7 @@ async function submitCheckin(e) {
       hasilBerobat,
       perkembangan,
       catatan,
-      locationNote: "",
+      locationNote,
       suhu, sistolik, diastolik, nadi, rr, spo2, asamUrat: null,
       kesadaran,
       nyeri,
@@ -4713,6 +4734,7 @@ async function submitCheckin(e) {
       perkembangan,
       catatan,
       hasilBerobat,
+      locationNote,
       suhu, sistolik, diastolik, nadi, rr, spo2,
       kesadaran, nyeri,
       ewsScore: ews.score,
@@ -4966,6 +4988,25 @@ async function submitNewPatient(e) {
     showToast("❌ Gagal mendaftarkan pasien: " + err.message);
   } finally {
     btn.disabled = false;
+  }
+}
+
+async function reactivatePatient(patientId) {
+  if (!canWriteClinical()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) return;
+  try {
+    await setDoc(doc(db, "patients", p.id), {
+      status: "aktif",
+      triage: "kuning",
+      dischargedDate: null,
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    }, { merge: true });
+    showToast(`🔄 ${p.name} diaktifkan kembali ke daftar pantauan Tab Hari Ini!`);
+  } catch (err) {
+    console.error("Reactivate error:", err);
+    showToast("❌ Gagal mengaktifkan kembali: " + err.message);
   }
 }
 
@@ -5258,7 +5299,7 @@ window.app = {
   printRakerPdf, exportRakerCsv,
   openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
   openNewPatientModal, searchNewPatientRm, pickNewPatientRm, openNewPatientFromRm, onNewPatientGroupChange, submitNewPatient,
-  openDischargeModal, submitDischarge,
+  openDischargeModal, submitDischarge, reactivatePatient,
   openStaffModal, addAllowedUser, removeAllowedUser,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,

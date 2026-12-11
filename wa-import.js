@@ -254,7 +254,7 @@ function parseReportBody(body) {
     { re: /^DEWAN\s+GURU/i, val: "Dewan Guru" }
   ];
 
-  const fieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+awal(?:\s*[-–]\s*kemar[ei]n)?|\s+hari\s+ini|\s+pagi|\s+malam|\s+siang|\s+sore)?|penanganan(?:\s+awal|\s+pagi|\s+malam|\s+siang|\s+sore|\s+yg\s+telah\s+diberikan)?|keterangan|keterancgan|suhu(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|tensi(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|perkembangan(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|perkembangn|catatan(?:\s+terapi)?|note|pantangan|hasil\s+berobat|hasil\s+lab|asam\s+urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
+  const fieldRe = /^[-•–*]?\s*\*?\s*(nama|keluhan(?:\s+awal(?:\s*[-–]\s*kemar[ei]n)?|\s+hari\s+ini|\s+pagi|\s+malam|\s+siang|\s+sore)?|penanganan(?:\s+awal|\s+pagi|\s+malam|\s+siang|\s+sore|\s+yg\s+telah\s+diberikan)?|lama\s+sakit|keterangan|keterancgan|suhu(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|tensi(?:\s+pagi|\s+malam|\s+siang|\s+sore)?|perkembangan(?:\s+\d{1,2}\s+[a-zA-Z]+|\s+pagi|\s+malam|\s+siang|\s+sore)?|perkembangn|catatan(?:\s+terapi)?|note|pantangan|hasil\s+berobat|hasil\s+lab|asam\s+urat|nadi|tindakan|obat|diagnosa|diagnosis|status)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i].replace(/[\u2060\u200b\u200e\u200f]/g, "").trim();
@@ -295,10 +295,13 @@ function parseReportBody(body) {
         // Capture inline Keluhan if written on the same line as Name (e.g. "Aliska Keluhan: demam")
         const inlineKeluhanMatch = candidate.match(/\bkeluhan\s*[:;]\s*(.+)$/i);
         const inlineKeluhan = inlineKeluhanMatch ? inlineKeluhanMatch[1].trim() : "";
-        const locationNote = /istirahat di rumah/i.test(candidate) ? "Istirahat di rumah"
-          : /rawat inap/i.test(candidate) ? "Rawat Inap RS"
-          : /observasi/i.test(candidate) ? "Observasi" : "";
-        const nameClean = cleanName(candidate);
+        const pinMatch = candidate.match(/📌\s*(.+)$/);
+        const locationNote = pinMatch
+          ? pinMatch[1].trim().slice(0, 120)
+          : (/istirahat di\s*rumah/i.test(candidate) ? "Istirahat di rumah"
+            : /rawat inap/i.test(candidate) ? "Rawat Inap RS"
+            : /observasi/i.test(candidate) ? "Observasi" : "");
+        const nameClean = cleanName(candidate.replace(/📌[\s\S]*$/, ""));
         const key = canonicalKey(nameClean, currentGroup, currentDivisi);
         let grp = currentGroup;
         let div = currentDivisi;
@@ -321,6 +324,12 @@ function parseReportBody(body) {
           hasilBerobat: "",
           perkembangan: "",
           catatan: "",
+          keluhanPagi: "",
+          keluhanMalam: "",
+          penangananPagi: "",
+          penangananMalam: "",
+          perkembanganPagi: "",
+          perkembanganMalam: "",
           lastField: null
         };
         continue;
@@ -333,10 +342,19 @@ function parseReportBody(body) {
     if (fm) {
       let fk = fm[1].toLowerCase().replace(/\s+/g, " ").trim();
       const fv = fm[2].replace(/^\*+|\*+$/g, "").trim();
+      if (fk === "nama") { current.lastField = null; continue; }
       const isPantangan = fk === "pantangan";
+      // Capture Pagi/Malam shift-specific fields for dual-shift WA format!
+      if (fk === "keluhan pagi" && fv && fv !== "-") current.keluhanPagi = fv;
+      if (fk === "keluhan malam" && fv && fv !== "-") current.keluhanMalam = fv;
+      if (fk === "penanganan pagi" && fv && fv !== "-") current.penangananPagi = fv;
+      if (fk === "penanganan malam" && fv && fv !== "-") current.penangananMalam = fv;
+      if (fk === "perkembangan pagi" && fv && fv !== "-") current.perkembanganPagi = fv;
+      if (fk === "perkembangan malam" && fv && fv !== "-") current.perkembanganMalam = fv;
+
       if (fk.startsWith("keluhan")) fk = "keluhan";
       else if (fk.startsWith("penanganan")) fk = "penanganan";
-      else if (fk === "keterancgan") fk = "keterangan";
+      else if (fk === "keterancgan" || fk === "lama sakit") fk = "keterangan";
       else if (fk.startsWith("suhu")) fk = "suhu";
       else if (fk.startsWith("tensi")) fk = "tensi";
       else if (fk.startsWith("perkembangan") || fk === "perkembangn") fk = "perkembangan";
@@ -640,13 +658,16 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
 
       // Merge into dailyReports map WITH Pagi/Malam shift snapshots so Tab Hari Ini & Tab RM sync 100%!
       const prevEntry = dayBucket.entries[rec.id] || {};
-      const entryShifts = Array.from(new Set([...(prevEntry.shifts || []), rep.shift]));
-      const shiftSnap = {
-        keluhan: checkinDoc.keluhan,
-        penanganan: checkinDoc.penanganan,
-        perkembangan: checkinDoc.perkembangan,
+      const hasBothInMsg = Boolean(e.keluhanPagi || e.penangananPagi || e.perkembanganPagi) && Boolean(e.keluhanMalam || e.penangananMalam || e.perkembanganMalam);
+      const addedShifts = hasBothInMsg ? ["Pagi", "Malam"] : [rep.shift];
+      const entryShifts = Array.from(new Set([...(prevEntry.shifts || []), ...addedShifts]));
+      const makeSnap = (kel, pen, perk) => ({
+        keluhan: (kel || checkinDoc.keluhan).slice(0, 500),
+        penanganan: (pen || checkinDoc.penanganan).slice(0, 500),
+        perkembangan: (perk || checkinDoc.perkembangan).slice(0, 500),
         catatan: checkinDoc.catatan,
         hasilBerobat: checkinDoc.hasilBerobat,
+        locationNote: checkinDoc.locationNote,
         suhu: checkinDoc.suhu,
         sistolik: checkinDoc.sistolik,
         diastolik: checkinDoc.diastolik,
@@ -655,7 +676,15 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
         spo2: checkinDoc.spo2,
         time: checkinDoc.time,
         petugas: checkinDoc.petugas
-      };
+      });
+      const shiftPatch = hasBothInMsg
+        ? {
+            pagi: makeSnap(e.keluhanPagi, e.penangananPagi, e.perkembanganPagi),
+            malam: makeSnap(e.keluhanMalam, e.penangananMalam, e.perkembanganMalam)
+          }
+        : (rep.shift === "Pagi"
+            ? { pagi: makeSnap(e.keluhanPagi || checkinDoc.keluhan, e.penangananPagi || checkinDoc.penanganan, e.perkembanganPagi || checkinDoc.perkembangan) }
+            : { malam: makeSnap(e.keluhanMalam || checkinDoc.keluhan, e.penangananMalam || checkinDoc.penanganan, e.perkembanganMalam || checkinDoc.perkembangan) });
       dayBucket.entries[rec.id] = {
         ...prevEntry,
         patientId: rec.id,
@@ -667,7 +696,7 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
         hariKe: checkinDoc.hariKe || prevEntry?.hariKe || null,
         suhu: checkinDoc.suhu ?? prevEntry?.suhu ?? null,
         shifts: entryShifts,
-        ...(rep.shift === "Pagi" ? { pagi: shiftSnap } : { malam: shiftSnap })
+        ...shiftPatch
       };
     }
   }
@@ -752,11 +781,16 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
     const firstSeen = (ex && typeof ex.firstSeen === "string" && ex.firstSeen.length === 10)
       ? ex.firstSeen
       : rec.checkins[0].date; // preserve immutable firstSeen & guarantee never undefined!
-    const isExplicitSembuh = /alhamdulillah\s+sudah\s+sembuh|sudah\s+sembuh/i.test(lastImp.perkembangan || "") ||
+    const isExplicitSembuh = /alhamdulillah\s+sudah\s+sembuh|sudah\s+sembuh|sudah\s+sehat\s+kembali/i.test(`${lastImp.perkembangan || ""} ${lastImp.locationNote || ""}`) ||
       (autoDischargeMissing && !latestRepKeys.has(rec.key));
+    const isPemulihanPin = /masa\s+pemulihan/i.test(lastImp.locationNote || "");
 
     const effHari = lastImp.hariKe || 1;
     const ev = evalFlagsAndTriage(lastImp, effHari, isExplicitSembuh);
+    if (!isExplicitSembuh && isPemulihanPin) {
+      ev.triage = "hijau";
+      ev.trend = "membaik";
+    }
 
     // Estimate updated checkinCount conservatively
     const addedUniqueDates = rec.checkins.filter(c => !ex || c.date > (ex.lastSeen || "") || (c.date === ex.lastSeen && c.shift !== ex.lastShiftChecked?.shift)).length;
