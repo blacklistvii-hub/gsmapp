@@ -213,7 +213,9 @@ export function evaluateImtFlags(rec) {
 export function buildAutoConclusion(rec, prevRec, sickSummary) {
   const parts = [];
   const cat = rec.imtCategory || "";
-  if (/Gizi Baik|Normal/i.test(cat)) {
+  if (/Menunggu TB/i.test(cat) || rec.imt == null) {
+    parts.push("Berat badan & tanda vital telah tercatat; pengukuran tinggi badan (TB) akan dilengkapi pada pengecekan berikutnya untuk menghitung kategori IMT lengkap.");
+  } else if (/Gizi Baik|Normal/i.test(cat)) {
     parts.push("Pertumbuhan dan status gizi Ananda berada dalam kategori *baik/normal*. Pertahankan pola makan seimbang, cukup minum air putih, dan istirahat teratur.");
   } else if (/Gizi Buruk|Gizi Kurang|Kurus/i.test(cat)) {
     parts.push("Berat badan Ananda masih di bawah rentang ideal. Disarankan menambah asupan protein (telur, ikan, ayam, susu/kacang-kacangan), makan teratur 3× sehari + camilan bergizi, serta pantau kenaikan BB bulan depan.");
@@ -330,8 +332,8 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
       `Yth. Orang Tua / Wali Ananda *${rec.patientName}*`,
       `Kelompok: ${rec.kelompok || "-"}${rec.ageYears != null ? ` • Usia: ${ageStr}` : ""}`,
       "",
-      `• *Berat / Tinggi Badan:* ${fmtNumId(rec.bb)} kg${bbDiffStr} / ${fmtNumId(rec.tb)} cm${tbDiffStr}`,
-      `• *Nilai IMT:* ${fmtNumId(rec.imt)} — *${rec.imtCategory}* _(${rec.standardUsed})_`,
+      `• *Berat / Tinggi Badan:* ${fmtNumId(rec.bb)} kg${bbDiffStr} / ${rec.tb != null ? `${fmtNumId(rec.tb)} cm${tbDiffStr}` : "Belum diukur"}`,
+      `• *Nilai IMT:* ${rec.imt != null ? `${fmtNumId(rec.imt)} — *${rec.imtCategory}* _(${rec.standardUsed})_` : "*Menunggu pengukuran TB*"}`,
       `• *Lingkar Perut:* ${lpStr}`,
       `• *TTV:* Tensi ${tdStr} | Nadi ${djStr} | Suhu ${suhuStr}`,
       `• *Catatan GSM:* ${conclusion}`,
@@ -352,9 +354,9 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
     "",
     "*1. PERTUMBUHAN & STATUS GIZI (IMT)*",
     `• Berat Badan (BB): ${fmtNumId(rec.bb)} kg${bbDiffStr}`,
-    `• Tinggi Badan (TB): ${fmtNumId(rec.tb)} cm${tbDiffStr}`,
+    `• Tinggi Badan (TB): ${rec.tb != null ? `${fmtNumId(rec.tb)} cm${tbDiffStr}` : "Belum diukur"}`,
     `• Lingkar Perut (LP): ${lpStr}`,
-    `• Nilai IMT: *${fmtNumId(rec.imt)}* — *${rec.imtCategory}*`,
+    `• Nilai IMT: ${rec.imt != null ? `*${fmtNumId(rec.imt)}* — *${rec.imtCategory}*` : "*Menunggu pengukuran TB*"}`,
     `  _(Acuan: Kemenkes RI — ${rec.standardUsed})_`,
     "",
     "*2. TANDA-TANDA VITAL (TTV)*",
@@ -496,7 +498,8 @@ export function createImtController(deps) {
   } = deps;
 
   const imtState = {
-    records: [],               // Live from /imtRecords
+    cloudRecords: [],          // Live from /imtRecords
+    records: [],               // Merged (Cloud overrides window.GSM_IMT_ARCHIVE_2026)
     selectedMonth: "2026-11",  // Auto-picks latest available month on first load
     monthAutoPicked: false,
     filterKelompok: "semua",
@@ -509,6 +512,23 @@ export function createImtController(deps) {
     importDraftRows: [],
     unsub: null
   };
+
+  function rebuildMergedRecords() {
+    const byId = new Map();
+    const archList = window.GSM_IMT_ARCHIVE_2026?.records || [];
+    archList.forEach(r => byId.set(r.id, { ...r, _fromArchive: true }));
+    imtState.cloudRecords.forEach(r => byId.set(r.id, { ...r, _fromArchive: false }));
+    imtState.records = Array.from(byId.values()).sort((a, b) =>
+      (b.date || "").localeCompare(a.date || "") ||
+      (a.kelompok || "").localeCompare(b.kelompok || "") ||
+      (a.patientName || "").localeCompare(b.patientName || "")
+    );
+    if (!imtState.monthAutoPicked && imtState.records.length > 0) {
+      imtState.selectedMonth = imtState.records[0].monthId || imtState.records[0].date.slice(0, 7);
+      imtState.monthAutoPicked = true;
+    }
+  }
+  rebuildMergedRecords();
 
   function sentStorageKey() {
     return `gsm_imt_sent_${imtState.selectedMonth}_${imtState.reportFormat}`;
@@ -538,16 +558,12 @@ export function createImtController(deps) {
 
   function startListeners() {
     cleanup();
+    rebuildMergedRecords();
     imtState.unsub = onSnapshot(
       collection(db, "imtRecords"),
       (snap) => {
-        imtState.records = snap.docs
-          .map(d => ({ ...d.data(), id: d.id }))
-          .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (a.kelompok || "").localeCompare(b.kelompok || "") || (a.patientName || "").localeCompare(b.patientName || ""));
-        if (!imtState.monthAutoPicked && imtState.records.length > 0) {
-          imtState.selectedMonth = imtState.records[0].monthId || imtState.records[0].date.slice(0, 7);
-          imtState.monthAutoPicked = true;
-        }
+        imtState.cloudRecords = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+        rebuildMergedRecords();
         const st = getState();
         if (st.currentTab === "cppt" && st.rmSubTab === "imt") render();
       },
@@ -586,15 +602,20 @@ export function createImtController(deps) {
     return m || null;
   }
 
+  function getPersonHistory(rec) {
+    const cleanKey = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const recKey = cleanKey(rec.patientName);
+    return imtState.records
+      .filter(r => {
+        if (rec.patientId && r.patientId) return r.patientId === rec.patientId;
+        return cleanKey(r.patientName) === recKey;
+      })
+      .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  }
+
   function getPreviousRecord(rec) {
-    const samePerson = imtState.records.filter(r => {
-      if (r.id === rec.id) return false;
-      if ((r.date || "") >= (rec.date || "")) return false;
-      if (rec.patientId && r.patientId) return r.patientId === rec.patientId;
-      return (r.patientName || "").toLowerCase() === (rec.patientName || "").toLowerCase();
-    });
-    samePerson.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-    return samePerson[0] || null;
+    const hist = getPersonHistory(rec).filter(r => r.id !== rec.id && (r.date || "") < (rec.date || ""));
+    return hist.length ? hist[hist.length - 1] : null;
   }
 
   function getMonthlySickSummary(rec) {
@@ -698,43 +719,53 @@ export function createImtController(deps) {
     return "";
   }
 
-  // ==================== SEED NOVEMBER 2026 (24 SANTRI EXCEL) ====================
+  // ==================== SYNC FULL 2026 IMT ARCHIVE (JAN–NOV) TO CLOUD ====================
   async function seedNovemberExcel() {
     if (!canWriteClinical()) {
-      showToast("⚠️ Hanya Admin/Petugas yang dapat memuat data IMT.");
+      showToast("⚠️ Hanya Admin/Petugas yang dapat menyinkronkan data IMT ke Cloud.");
       return;
     }
+    const sourceList = window.GSM_IMT_ARCHIVE_2026?.records || SEED_IMT_NOV_2026;
+    const cloudIds = new Set(imtState.cloudRecords.map(r => r.id));
+    const toUpload = sourceList.filter(r => !cloudIds.has(r.id));
+    if (toUpload.length === 0) {
+      showToast("✅ Seluruh data IMT 2026 sudah tersinkron di Cloud Firestore!");
+      return;
+    }
+
     const email = getState().profile?.email || "system@gsm";
     const nowIso = new Date().toISOString();
     const batch = writeBatch(db);
     let count = 0;
 
-    for (const raw of SEED_IMT_NOV_2026) {
-      const cls = classifyImt({ bb: raw.bb, tb: raw.tb, gender: raw.gender, ageYears: raw.ageYears });
-      const flags = evaluateImtFlags(raw);
+    for (const raw of toUpload) {
+      const cls = raw.tb != null
+        ? classifyImt({ bb: raw.bb, tb: raw.tb, gender: raw.gender, ageYears: raw.ageYears })
+        : { imt: null, category: raw.imtCategory || "Menunggu TB", standardUsed: raw.standardUsed || "IMT Dewasa" };
+      const flags = Array.isArray(raw.flags) ? raw.flags : evaluateImtFlags(raw);
       const payload = {
         id: raw.id,
         date: raw.date,
-        monthId: raw.date.slice(0, 7),
-        periodType: raw.periodType,
-        kelompok: raw.kelompok,
+        monthId: raw.monthId || raw.date.slice(0, 7),
+        periodType: raw.periodType || "bulanan",
+        kelompok: raw.kelompok || "Umum",
         patientId: raw.patientId || "",
         patientName: raw.patientName,
-        gender: raw.gender,
+        gender: raw.gender || "L",
         ageYears: raw.ageYears ?? null,
         bb: raw.bb,
-        tb: raw.tb,
+        tb: raw.tb ?? null,
         lp: raw.lp ?? null,
         sistolik: raw.sistolik ?? null,
         diastolik: raw.diastolik ?? null,
         nadi: raw.nadi ?? null,
         suhu: raw.suhu ?? null,
-        imt: cls.imt,
+        imt: cls.imt ?? null,
         imtCategory: cls.category,
         standardUsed: cls.standardUsed,
         flags,
-        note: "",
-        waliHp: "",
+        note: raw.note || "",
+        waliHp: raw.waliHp || "",
         createdBy: email,
         updatedAt: nowIso,
         updatedBy: email
@@ -744,13 +775,11 @@ export function createImtController(deps) {
     }
     try {
       await batch.commit();
-      imtState.selectedMonth = "2026-11";
-      imtState.monthAutoPicked = true;
-      showToast(`✅ ${count} data IMT November 2026 berhasil dimuat ke Cloud!`);
+      showToast(`✅ ${count} data IMT 2026 (Jan–Nov) berhasil disinkronkan ke Cloud!`);
       render();
     } catch (err) {
-      console.error("IMT seed error:", err);
-      showToast("❌ Gagal memuat data IMT: " + err.message);
+      console.error("IMT sync error:", err);
+      showToast("❌ Gagal menyinkronkan data IMT: " + err.message);
     }
   }
 
@@ -771,21 +800,23 @@ export function createImtController(deps) {
     const underCount = allInMonth.filter(r => ["danger", "under"].includes(getToneOfRecord(r))).length;
     const overCount = allInMonth.filter(r => ["over", "obese"].includes(getToneOfRecord(r))).length;
     const flagCount = allInMonth.filter(r => (r.flags || []).some(f => !/Efek AC/i.test(f))).length;
-    const avgImt = totalCount > 0
-      ? (allInMonth.reduce((s, r) => s + (Number(r.imt) || 0), 0) / totalCount).toFixed(1).replace(".", ",")
+    const withImtList = allInMonth.filter(r => r.imt != null && Number.isFinite(Number(r.imt)));
+    const avgImt = withImtList.length > 0
+      ? (withImtList.reduce((s, r) => s + Number(r.imt), 0) / withImtList.length).toFixed(1).replace(".", ",")
       : "-";
 
     const sentSet = getSentSet();
     const sentCount = rows.filter(r => sentSet.has(r.id)).length;
     const writable = canWriteClinical();
+    const unsyncedArchCount = imtState.records.filter(r => r._fromArchive).length;
 
-    const seedBannerHtml = (imtState.records.length === 0 && writable) ? `
-      <div class="seed-banner" style="margin-bottom:12px;">
-        <div class="seed-banner-head">
-          <strong>📏 Data IMT Cloud Masih Kosong — Siap Muat 24 Santri November 2026!</strong>
-          <p>Klik tombol di bawah untuk mengimpor langsung <strong>24 data santri</strong> dari Excel <em>Data Pemeriksaan IMT</em> (Lembar 1, Lembar 2 &amp; Cheng Ho), lengkap dengan klasifikasi <strong>IMT/U Kemenkes RI (Permenkes No. 2/2020)</strong> untuk uji coba rapor WA wali.</p>
+    const seedBannerHtml = (unsyncedArchCount > 0 && writable) ? `
+      <div class="info-strip-soap" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <strong>📂 Arsip Excel IMT 2026 (Jan–Nov) Otomatis Termuat!</strong>
+          <div class="muted-sm">Tersedia <strong>${imtState.records.length} data IMT</strong> lintas 7 bulan (Jan, Feb, Apr, Mei, Jun, Jul, Nov 2026). ${unsyncedArchCount} data masih di arsip lokal — klik tombol untuk sinkron ke Cloud (atau langsung edit baris mana saja).</div>
         </div>
-        <button type="button" class="btn-primary" style="margin-top:10px;width:100%;" onclick="app.seedImtNovember()">🚀 Muat 24 Data IMT November 2026 ke Cloud</button>
+        <button type="button" class="btn-primary" style="white-space:nowrap;" onclick="app.seedImtNovember()">☁️ Sinkron ${unsyncedArchCount} Data ke Cloud</button>
       </div>
     ` : "";
 
@@ -918,6 +949,14 @@ export function createImtController(deps) {
           const realFlags = (r.flags || []).filter(f => !/Efek AC/i.test(f));
           const acFlag = (r.flags || []).find(f => /Efek AC/i.test(f));
           const waliHp = resolveWaliHp(r);
+          const hist = getPersonHistory(r);
+          const shortM = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
+          const histStr = hist.length >= 2
+            ? hist.map(h => {
+                const mIdx = parseInt((h.monthId || h.date || "").slice(5, 7), 10) - 1;
+                return `${shortM[mIdx] || "?"} ${fmtNumId(h.bb)}`;
+              }).join(" → ") + " kg"
+            : "";
           return `
             <div class="imt-row-card is-${tone}">
               <div class="imt-row-head">
@@ -935,19 +974,22 @@ export function createImtController(deps) {
                   </div>
                 </div>
                 <div class="imt-badge-col">
-                  <span class="imt-cat-pill is-${tone}">IMT ${fmtNumId(r.imt)} • ${esc(r.imtCategory)}</span>
+                  <span class="imt-cat-pill is-${tone}">${r.imt != null ? `IMT ${fmtNumId(r.imt)} • ` : ""}${esc(r.imtCategory)}</span>
                   <span class="imt-std-tag">${esc(r.standardUsed)}</span>
                 </div>
               </div>
 
               <div class="imt-metrics-strip">
                 <span><strong>BB:</strong> ${fmtNumId(r.bb)} kg</span>
-                <span><strong>TB:</strong> ${fmtNumId(r.tb)} cm</span>
+                <span><strong>TB:</strong> ${r.tb != null ? `${fmtNumId(r.tb)} cm` : "<em>Belum diisi</em>"}</span>
                 <span><strong>LP:</strong> ${r.lp != null ? `${fmtNumId(r.lp)} cm` : "-"}</span>
                 <span><strong>TD:</strong> ${tdStr}</span>
                 <span><strong>Nadi:</strong> ${r.nadi != null ? `${r.nadi} bpm` : "-"}</span>
                 <span><strong>Suhu:</strong> ${r.suhu != null ? `${fmtNumId(r.suhu)}°C` : "-"}</span>
               </div>
+
+              ${histStr ? `<div class="muted-sm" style="margin-top:5px;color:#065F46;font-weight:600;">📈 Tren BB 2026 (${hist.length}× cek): ${esc(histStr)}</div>` : ""}
+              ${r.note ? `<div class="muted-sm" style="margin-top:3px;">📝 ${esc(r.note)}</div>` : ""}
 
               ${realFlags.length > 0 ? `
                 <div class="imt-flags-row">
@@ -1209,8 +1251,8 @@ export function createImtController(deps) {
           <div class="imt-p-hero is-${tone}">
             <div>
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Status Gizi &amp; Indeks Massa Tubuh</div>
-              <div style="font-size:24px;font-weight:800;margin-top:2px;">IMT ${fmtNumId(r.imt)} — ${esc(r.imtCategory)}</div>
-              <div style="font-size:11.5px;margin-top:2px;opacity:0.9;">${esc(clsInfo.detail)}</div>
+              <div style="font-size:24px;font-weight:800;margin-top:2px;">${r.imt != null ? `IMT ${fmtNumId(r.imt)} — ` : ""}${esc(r.imtCategory)}</div>
+              <div style="font-size:11.5px;margin-top:2px;opacity:0.9;">${esc(clsInfo.detail || "Lengkapi Tinggi Badan (TB) untuk perhitungan IMT lengkap")}</div>
             </div>
             <div style="text-align:right;font-size:12px;">
               <div>Tren BB: <strong>${esc(bbDelta)}</strong></div>
@@ -1220,7 +1262,7 @@ export function createImtController(deps) {
           <div class="imt-p-sec-title">1. Data Antropometri &amp; Tanda-Tanda Vital (TTV)</div>
           <div class="imt-p-grid6">
             <div class="imt-p-box"><span>Berat Badan</span><strong>${fmtNumId(r.bb)} kg</strong></div>
-            <div class="imt-p-box"><span>Tinggi Badan</span><strong>${fmtNumId(r.tb)} cm</strong></div>
+            <div class="imt-p-box"><span>Tinggi Badan</span><strong>${r.tb != null ? `${fmtNumId(r.tb)} cm` : "-"}</strong></div>
             <div class="imt-p-box"><span>Lingkar Perut</span><strong>${r.lp != null ? `${fmtNumId(r.lp)} cm` : "-"}</strong></div>
             <div class="imt-p-box"><span>Tekanan Darah</span><strong>${tdStr}</strong></div>
             <div class="imt-p-box"><span>Denyut Jantung</span><strong>${r.nadi != null ? `${r.nadi} bpm` : "-"}</strong></div>
@@ -1427,7 +1469,8 @@ export function createImtController(deps) {
       const ageRaw = document.getElementById("imtAgeYears").value.trim();
       const ageYears = ageRaw !== "" ? Math.max(0, Math.min(120, parseInt(ageRaw, 10))) : null;
       const bb = Math.round(parseFloat(document.getElementById("imtBb").value) * 10) / 10;
-      const tb = Math.round(parseFloat(document.getElementById("imtTb").value) * 10) / 10;
+      const tbRaw = document.getElementById("imtTb").value.trim();
+      const tb = tbRaw !== "" ? Math.round(parseFloat(tbRaw) * 10) / 10 : null;
       const lpRaw = document.getElementById("imtLp").value.trim();
       const lp = lpRaw !== "" ? Math.round(parseFloat(lpRaw) * 10) / 10 : null;
       const sisRaw = document.getElementById("imtSistolik").value.trim();
@@ -1441,11 +1484,13 @@ export function createImtController(deps) {
       const note = (document.getElementById("imtNote").value || "").trim().slice(0, 400);
       const waliHp = (document.getElementById("imtWaliHp").value || "").trim().slice(0, 30);
 
-      if (!patientName || !Number.isFinite(bb) || !Number.isFinite(tb)) {
-        throw new Error("Nama santri, BB, dan TB wajib diisi dengan angka valid.");
+      if (!patientName || !Number.isFinite(bb)) {
+        throw new Error("Nama santri dan Berat Badan (BB) wajib diisi dengan angka valid.");
       }
 
-      const cls = classifyImt({ bb, tb, gender, ageYears });
+      const cls = (tb != null && Number.isFinite(tb))
+        ? classifyImt({ bb, tb, gender, ageYears })
+        : { imt: null, category: "Menunggu TB", standardUsed: (ageYears != null && ageYears >= 5 && ageYears <= 18) ? "IMT/U (5-18 thn)" : "IMT Dewasa" };
       const flags = evaluateImtFlags({ gender, ageYears, lp, sistolik, diastolik, nadi, suhu });
       const existing = imtState.editingId ? imtState.records.find(r => r.id === imtState.editingId) : null;
       const id = existing ? existing.id : slugId("imt");
@@ -1454,7 +1499,7 @@ export function createImtController(deps) {
       const payload = {
         id, date, monthId, periodType, kelompok, patientId, patientName, gender, ageYears,
         bb, tb, lp, sistolik, diastolik, nadi, suhu,
-        imt: cls.imt,
+        imt: cls.imt ?? null,
         imtCategory: cls.category,
         standardUsed: cls.standardUsed,
         flags, note, waliHp,
@@ -1466,7 +1511,7 @@ export function createImtController(deps) {
       await setDoc(doc(db, "imtRecords", id), payload);
       imtState.selectedMonth = monthId;
       imtState.monthAutoPicked = true;
-      showToast(`✅ IMT ${patientName} (${cls.imt} — ${cls.category}) tersimpan!`);
+      showToast(`✅ IMT ${patientName} (${cls.imt != null ? `${cls.imt} — ` : ""}${cls.category}) tersimpan!`);
 
       if (saveAndNext) {
         // Keep date, periodType, kelompok, gender — clear patient fields for fast rounding!

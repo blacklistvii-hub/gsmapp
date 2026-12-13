@@ -1991,8 +1991,8 @@
             <input type="number" id="imtBb" step="0.1" min="2" max="300" required placeholder="46.0" oninput="app.updateImtLivePreview()" />
           </div>
           <div class="form-group">
-            <label>Tinggi Badan (cm) *</label>
-            <input type="number" id="imtTb" step="0.1" min="40" max="250" required placeholder="158.0" oninput="app.updateImtLivePreview()" />
+            <label>Tinggi Badan (cm)</label>
+            <input type="number" id="imtTb" step="0.1" min="40" max="250" placeholder="158.0" oninput="app.updateImtLivePreview()" />
           </div>
           <div class="form-group">
             <label>Lingkar Perut (cm)</label>
@@ -2117,10 +2117,11 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive + Direktori RM Masyarakat Ponpes -->
+  <!-- Preloaded November 2026 Seed Dataset + Full Year 2026 WA Archive + Direktori RM + Arsip IMT 2026 -->
   <script src="data.js?v=15"></script>
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
-  <script type="module" src="app.js?v=41"></script>
+  <script src="imt-archive-2026.js?v=42"></script>
+  <script type="module" src="app.js?v=42"></script>
 </body>
 </html>
