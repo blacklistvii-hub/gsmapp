@@ -4,6 +4,8 @@
 // Fitur: Input Cepat, Impor Excel/Tabel, Antrean WA Massal, PDF 1 Hal/Santri
 // ===============================================================
 
+import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=41";
+
 // WHO 2007 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age (5..18 thn)
 // Format per usia: [sdMinus3, sdMinus2, sdPlus1, sdPlus2]
 export const IMTU_BOYS = {
@@ -40,16 +42,7 @@ export const IMTU_GIRLS = {
   18: [14.7, 16.4, 24.8, 29.5]
 };
 
-export const IMT_KELOMPOK_PRESETS = [
-  "Ashqaf Putra (Lembar 1)",
-  "Ashqaf Junior (Lembar 2)",
-  "Cheng Ho",
-  "Maryam College",
-  "Maryam Kids",
-  "Baby Tahfidz",
-  "Khusnul Khotimah",
-  "Pengurus"
-];
+export const IMT_KELOMPOK_PRESETS = [...PONDOK_ROLES];
 
 // 24 Santri Asli dari D:\Syam Ajmal\Data Pemeriksaan IMT.xlsx (November 2026)
 // Sudah dihubungkan ke No. RM resmi & usia hasil pembacaan NIK Direktori Ponpes
@@ -330,7 +323,7 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
       "",
       "Assalamu'alaikum Wr. Wb.",
       `Yth. Orang Tua / Wali Ananda *${rec.patientName}*`,
-      `Kelompok: ${rec.kelompok || "-"}${rec.ageYears != null ? ` • Usia: ${ageStr}` : ""}`,
+      `Kategori: ${rec.kelompok || "-"}${rec.rmDivisi ? ` (${rec.rmDivisi})` : ""}${rec.ageYears != null ? ` • Usia: ${ageStr}` : ""}`,
       "",
       `• *Berat / Tinggi Badan:* ${fmtNumId(rec.bb)} kg${bbDiffStr} / ${rec.tb != null ? `${fmtNumId(rec.tb)} cm${tbDiffStr}` : "Belum diukur"}`,
       `• *Nilai IMT:* ${rec.imt != null ? `${fmtNumId(rec.imt)} — *${rec.imtCategory}* _(${rec.standardUsed})_` : "*Menunggu pengukuran TB*"}`,
@@ -350,7 +343,7 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
     "",
     "Assalamu'alaikum Wr. Wb.",
     `Yth. Orang Tua / Wali dari Ananda *${rec.patientName}*`,
-    `Kelompok: ${rec.kelompok || "-"}${rec.ageYears != null ? ` • Usia: ${ageStr}` : ""}${rec.patientId ? ` • No. RM: ${rec.patientId}` : ""}`,
+    `Kategori: ${rec.kelompok || "-"}${rec.rmDivisi ? ` (${rec.rmDivisi})` : ""}${rec.ageYears != null ? ` • Usia: ${ageStr}` : ""}${rec.patientId ? ` • No. RM: ${rec.patientId}` : ""}`,
     "",
     "*1. PERTUMBUHAN & STATUS GIZI (IMT)*",
     `• Berat Badan (BB): ${fmtNumId(rec.bb)} kg${bbDiffStr}`,
@@ -383,7 +376,7 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
  * - [No, Kelompok, Nama, TD, DJ, BB, TB, LP, SB] (9 kolom — Rekap Gabungan)
  * - [Nama, BB, TB] atau [Nama, BB, TB, LP] (minimal 3 kolom)
  */
-export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf Putra (Lembar 1)", defaultGender = "L") {
+export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGender = "L") {
   const lines = String(rawText || "")
     .split(/\r?\n/)
     .map(l => l.trim())
@@ -513,16 +506,54 @@ export function createImtController(deps) {
     unsub: null
   };
 
+  function normalizeLegacyKelompok(rawKel) {
+    const s = String(rawKel || "").trim();
+    if (!s) return "Ashqaf";
+    if (PONDOK_ROLES.includes(s)) return s;
+    if (/junior|lembar\s*2/i.test(s)) return "Ashqaf Junior";
+    if (/ashqaf|cheng\s*ho|lembar\s*1/i.test(s)) return "Ashqaf";
+    if (/maryam\s*kids/i.test(s)) return "Maryam Kids";
+    if (/maryam/i.test(s)) return "Maryam College";
+    if (/baby/i.test(s)) return "Baby Tahfidz";
+    if (/auladul|sd/i.test(s)) return "Auladul Jannah & SD";
+    if (/khusnul|husnul/i.test(s)) return "Khusnul Khotimah";
+    if (/ketua\s*divisi/i.test(s)) return "Ketua Divisi";
+    if (/wakil\s*wakil/i.test(s)) return "Wakil Wakil Pengasuh";
+    if (/wakil\s*pengasuh/i.test(s)) return "Wakil Pengasuh";
+    if (/pengurus/i.test(s)) return "Pengurus";
+    return s;
+  }
+
+  function enrichWithLiveRm(rawRec, rmById) {
+    const rm = rawRec.patientId ? rmById.get(rawRec.patientId) : null;
+    const kelompok = rm
+      ? inferPondokRole(rm)
+      : normalizeLegacyKelompok(rawRec.kelompok);
+    const rmDivisi = (rm?.divisi || rawRec.divisi || "").trim();
+    const waliHp = (rawRec.waliHp && rawRec.waliHp.trim())
+      ? rawRec.waliHp.trim()
+      : (rm?.biodata?.waliHp || "");
+    return {
+      ...rawRec,
+      kelompok,
+      rmDivisi,
+      waliHp
+    };
+  }
+
   function rebuildMergedRecords() {
     const byId = new Map();
     const archList = window.GSM_IMT_ARCHIVE_2026?.records || [];
     archList.forEach(r => byId.set(r.id, { ...r, _fromArchive: true }));
     imtState.cloudRecords.forEach(r => byId.set(r.id, { ...r, _fromArchive: false }));
-    imtState.records = Array.from(byId.values()).sort((a, b) =>
-      (b.date || "").localeCompare(a.date || "") ||
-      (a.kelompok || "").localeCompare(b.kelompok || "") ||
-      (a.patientName || "").localeCompare(b.patientName || "")
-    );
+    const rmById = new Map((getAllRekamMedisPatients() || []).map(p => [p.id, p]));
+    imtState.records = Array.from(byId.values())
+      .map(r => enrichWithLiveRm(r, rmById))
+      .sort((a, b) =>
+        (b.date || "").localeCompare(a.date || "") ||
+        (a.kelompok || "").localeCompare(b.kelompok || "") ||
+        (a.patientName || "").localeCompare(b.patientName || "")
+      );
     if (!imtState.monthAutoPicked && imtState.records.length > 0) {
       imtState.selectedMonth = imtState.records[0].monthId || imtState.records[0].date.slice(0, 7);
       imtState.monthAutoPicked = true;
@@ -787,6 +818,8 @@ export function createImtController(deps) {
   function render() {
     const container = document.getElementById("rmPanelImt");
     if (!container) return;
+    // Always refresh RM role/divisi mapping so edits in Tab Rekam Medis reflect immediately
+    rebuildMergedRecords();
 
     const months = getAvailableMonths();
     const kelompokOpts = getKelompokOptions();
@@ -967,7 +1000,7 @@ export function createImtController(deps) {
                     ${r.patientId ? `<span class="rm-id-tag">${esc(r.patientId)}</span>` : ""}
                   </div>
                   <div class="imt-row-meta">
-                    <span>${esc(r.kelompok || "Umum")}</span> •
+                    <span>🏛️ ${esc(r.kelompok || "Ashqaf")}${r.rmDivisi && r.rmDivisi !== r.kelompok ? ` • ${esc(r.rmDivisi)}` : ""}</span> •
                     <span>${r.gender === "P" ? "Perempuan" : "Laki-laki"}</span> •
                     <span>${r.ageYears != null ? `${r.ageYears} thn` : "Usia belum diisi"}</span> •
                     <span>${esc(fmtDateId(r.date))}</span>
@@ -1407,15 +1440,17 @@ export function createImtController(deps) {
     if (!p) return;
     const dateVal = document.getElementById("imtDate").value || getState().todayIso;
     const age = resolvePatientAgeYears(p, dateVal);
+    const rmRole = inferPondokRole(p);
     document.getElementById("imtPatientId").value = p.id;
     document.getElementById("imtPatientName").value = p.name;
+    document.getElementById("imtKelompok").value = rmRole;
     document.getElementById("imtGender").value = p.gender === "P" ? "P" : "L";
     if (age != null) document.getElementById("imtAgeYears").value = age;
     if (p.biodata?.waliHp) document.getElementById("imtWaliHp").value = p.biodata.waliHp;
     document.getElementById("imtRmLookupResults").classList.add("hidden");
     document.getElementById("imtRmSearchInput").value = "";
     updateLivePreview();
-    showToast(`✅ Data ${p.name} (${age != null ? `${age} thn` : "usia manual"}) diisi otomatis!`);
+    showToast(`✅ Data ${p.name} (${rmRole}${age != null ? `, ${age} thn` : ""}) diisi otomatis!`);
   }
 
   function updateLivePreview() {
@@ -1582,10 +1617,12 @@ export function createImtController(deps) {
       const m = matchPatientFromDirectory(r.patientName);
       const g = m?.gender === "P" || m?.gender === "L" ? m.gender : r.gender;
       const age = m ? resolvePatientAgeYears(m, date) : null;
+      const rmRole = m ? inferPondokRole(m) : normalizeLegacyKelompok(r.kelompok);
       const cls = classifyImt({ bb: r.bb, tb: r.tb, gender: g, ageYears: age });
       const flags = evaluateImtFlags({ ...r, gender: g, ageYears: age });
       return {
         ...r,
+        kelompok: rmRole,
         patientId: m?.id || "",
         patientName: m ? `${m.name}${m.name.toLowerCase().includes(r.patientName.toLowerCase()) ? "" : ` (${r.patientName})`}` : r.patientName,
         gender: g,

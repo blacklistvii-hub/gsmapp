@@ -1,13 +1,10 @@
-// Auto-generated IMT 2026 Archive (Jan–Nov 2026)
+// Auto-generated IMT 2026 Archive (Jan–Nov 2026) — Aligned with Rekam Medis Categories
 // Sources:
 // 1. D:\Syam Ajmal\Berkas Raker-Data IMT Ashqaf 2.xlsx (JAN 2026 – JUL 2026)
 // 2. D:\Syam Ajmal\Data Pemeriksaan IMT.xlsx (NOV 2026)
 window.GSM_IMT_ARCHIVE_2026 = {
-  generatedAt: "2026-12-13T11:29:25.496Z",
-  sources: [
-    "Berkas Raker-Data IMT Ashqaf 2.xlsx (Jan–Jul 2026)",
-    "Data Pemeriksaan IMT.xlsx (Nov 2026)"
-  ],
+  generatedAt: "2026-12-13T11:41:20.559Z",
+  sources: ["Berkas Raker-Data IMT Ashqaf 2.xlsx (Jan–Jul 2026)","Data Pemeriksaan IMT.xlsx (Nov 2026)"],
   countsByMonth: {"2026-01":14,"2026-02":14,"2026-04":15,"2026-05":17,"2026-06":17,"2026-07":11,"2026-11":24},
   records: [
   {
@@ -15,7 +12,7 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-049",
     "patientName": "Rahmad Dani Ramadhan (Rahmat Dani)",
     "gender": "L",
@@ -34,14 +31,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (33.4°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-02",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-048",
     "patientName": "Ibnu Rafi",
     "gender": "L",
@@ -58,14 +56,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-03",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Darwisy",
     "gender": "L",
@@ -82,14 +81,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2601-04",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -108,14 +108,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (118/90 mmHg) — Cek Ulang"
     ],
     "note": "TB merujuk pengukuran Jul 2026 (160 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-05",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tijaroh Ashqaf",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Rafi Ajmar",
     "gender": "L",
@@ -132,14 +133,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2601-06",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-062",
     "patientName": "Muhammad Azzukhrufi (M. Zukhrufi)",
     "gender": "L",
@@ -156,14 +158,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-07",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-060",
     "patientName": "M. Darul Salam",
     "gender": "L",
@@ -182,14 +185,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.5°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-08",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "M. Zidan Mubarok",
     "gender": "L",
@@ -209,14 +213,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.4°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2601-09",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-047",
     "patientName": "Jaya Adita Adi Putra",
     "gender": "L",
@@ -235,14 +240,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.5°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-10",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-063",
     "patientName": "Farel Varrera (Varel)",
     "gender": "L",
@@ -259,14 +265,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-11",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Advertiser",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-052",
     "patientName": "Andi Muhammad Ghalib (Andi Galib)",
     "gender": "L",
@@ -285,14 +292,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.8°C — Cek Ulang/Efek AC)"
     ],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2601-12",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ketua Divisi",
     "patientId": "GSM-2610-120",
     "patientName": "Syam Dwiky Amaldy",
     "gender": "L",
@@ -309,16 +317,17 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. GSA"
   },
   {
     "id": "imt-2601-13",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ashqaf",
     "patientId": "",
-    "patientName": "Sy. Fahri",
+    "patientName": "Sy. Muhammad Fahri",
     "gender": "L",
     "ageYears": null,
     "bb": 53,
@@ -333,14 +342,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2601-14",
     "date": "2026-01-15",
     "monthId": "2026-01",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Pembangunan & Peternakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-2611-123",
     "patientName": "Harif Hasbillah",
     "gender": "L",
@@ -357,14 +367,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. M&E"
   },
   {
     "id": "imt-2602-01",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-049",
     "patientName": "Rahmad Dani Ramadhan (Rahmat Dani)",
     "gender": "L",
@@ -383,14 +394,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (33.4°C — Cek Ulang/Efek AC)"
     ],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-02",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-048",
     "patientName": "Ibnu Rafi",
     "gender": "L",
@@ -407,14 +419,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-03",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Darwisy",
     "gender": "L",
@@ -431,14 +444,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2602-04",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -457,14 +471,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (118/90 mmHg) — Cek Ulang"
     ],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2); TB merujuk pengukuran Jul 2026 (160 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-05",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tijaroh Ashqaf",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Rafi Ajmar",
     "gender": "L",
@@ -481,14 +496,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2602-06",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-062",
     "patientName": "Muhammad Azzukhrufi (M. Zukhrufi)",
     "gender": "L",
@@ -505,14 +521,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-07",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-060",
     "patientName": "M. Darul Salam",
     "gender": "L",
@@ -531,14 +548,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.5°C — Cek Ulang/Efek AC)"
     ],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-08",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "M. Zidan Mubarok",
     "gender": "L",
@@ -558,14 +576,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.4°C — Cek Ulang/Efek AC)"
     ],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2602-09",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-047",
     "patientName": "Jaya Adita Adi Putra",
     "gender": "L",
@@ -584,14 +603,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.5°C — Cek Ulang/Efek AC)"
     ],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-10",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-063",
     "patientName": "Farel Varrera (Varel)",
     "gender": "L",
@@ -608,14 +628,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-11",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Advertiser",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-052",
     "patientName": "Andi Muhammad Ghalib (Andi Galib)",
     "gender": "L",
@@ -634,14 +655,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.8°C — Cek Ulang/Efek AC)"
     ],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2); TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2602-12",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ketua Divisi",
     "patientId": "GSM-2610-120",
     "patientName": "Syam Dwiky Amaldy",
     "gender": "L",
@@ -658,16 +680,17 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. GSA"
   },
   {
     "id": "imt-2602-13",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ashqaf",
     "patientId": "",
-    "patientName": "Sy. Fahri",
+    "patientName": "Sy. Muhammad Fahri",
     "gender": "L",
     "ageYears": null,
     "bb": 53,
@@ -682,14 +705,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2602-14",
     "date": "2026-02-15",
     "monthId": "2026-02",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Pembangunan & Peternakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-2611-123",
     "patientName": "Harif Hasbillah",
     "gender": "L",
@@ -706,14 +730,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "Data Feb 2026 (dari Excel Ashqaf 2)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. M&E"
   },
   {
     "id": "imt-2604-01",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-049",
     "patientName": "Rahmad Dani Ramadhan (Rahmat Dani)",
     "gender": "L",
@@ -732,14 +757,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.6°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-02",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-048",
     "patientName": "Ibnu Rafi",
     "gender": "L",
@@ -756,14 +782,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-03",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Darwisy",
     "gender": "L",
@@ -780,14 +807,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2604-04",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tijaroh Ashqaf",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Rafi Ajmar",
     "gender": "L",
@@ -806,14 +834,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (90 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2604-05",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-062",
     "patientName": "Muhammad Azzukhrufi (M. Zukhrufi)",
     "gender": "L",
@@ -830,14 +859,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-06",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-2611-123",
     "patientName": "Harif Hasbillah",
     "gender": "L",
@@ -854,14 +884,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. M&E"
   },
   {
     "id": "imt-2604-07",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -878,14 +909,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Jul 2026 (160 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-08",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-060",
     "patientName": "M. Darul Salam",
     "gender": "L",
@@ -902,14 +934,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-09",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "M. Zidan Mubarok",
     "gender": "L",
@@ -926,14 +959,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2604-10",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-047",
     "patientName": "Jaya Adita Adi Putra",
     "gender": "L",
@@ -953,14 +987,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (102 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-11",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-063",
     "patientName": "Farel Varrera (Varel)",
     "gender": "L",
@@ -979,14 +1014,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.4°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2604-12",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ketua Divisi",
     "patientId": "GSM-2610-120",
     "patientName": "Syam Dwiky Amaldy",
     "gender": "L",
@@ -1003,14 +1039,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. GSA"
   },
   {
     "id": "imt-2604-13",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Sy. Muhammad Fahri",
     "gender": "L",
@@ -1029,14 +1066,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.5°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2604-14",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "M. Fahri Nugraha",
     "gender": "L",
@@ -1053,14 +1091,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2604-15",
     "date": "2026-04-15",
     "monthId": "2026-04",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-057",
     "patientName": "Arli (Arli Ayi)",
     "gender": "L",
@@ -1077,14 +1116,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-01",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-049",
     "patientName": "Rahmad Dani Ramadhan (Rahmat Dani)",
     "gender": "L",
@@ -1103,14 +1143,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.6°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-02",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-048",
     "patientName": "Ibnu Rafi",
     "gender": "L",
@@ -1127,14 +1168,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-03",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Darwisy",
     "gender": "L",
@@ -1153,14 +1195,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (150/63 mmHg) — Cek Ulang"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2605-04",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tijaroh Ashqaf",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Rafi Ajmar",
     "gender": "L",
@@ -1179,14 +1222,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (90 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2605-05",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-2611-123",
     "patientName": "Harif Hasbillah",
     "gender": "L",
@@ -1205,14 +1249,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Rendah (92/52 mmHg)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. M&E"
   },
   {
     "id": "imt-2605-06",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-063",
     "patientName": "Farel Varrera (Varel)",
     "gender": "L",
@@ -1231,14 +1276,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.7°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-07",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -1255,14 +1301,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Jul 2026 (160 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-08",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-058",
     "patientName": "M. Surya Alamsyah",
     "gender": "L",
@@ -1279,14 +1326,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-09",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Firja Athaillah",
     "gender": "L",
@@ -1306,14 +1354,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (103 cm)"
     ],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2605-10",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-059",
     "patientName": "Muhammad Adam Rusel (Adam)",
     "gender": "L",
@@ -1330,14 +1379,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-11",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-050",
     "patientName": "Reno Asbullah (Reno)",
     "gender": "L",
@@ -1357,14 +1407,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.7°C — Cek Ulang/Efek AC)"
     ],
     "note": "TB merujuk pengukuran Nov 2026 (163,6 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-12",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-053",
     "patientName": "Nur Hisyam Ar-rofiq (Rofik)",
     "gender": "L",
@@ -1381,14 +1432,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Nov 2026 (165,1 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-13",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-047",
     "patientName": "Jaya Adita Adi Putra",
     "gender": "L",
@@ -1408,14 +1460,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (108 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2605-14",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ketua Divisi",
     "patientId": "GSM-2610-120",
     "patientName": "Syam Dwiky Amaldy",
     "gender": "L",
@@ -1432,14 +1485,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. GSA"
   },
   {
     "id": "imt-2605-15",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Sy. Muhammad Fahri",
     "gender": "L",
@@ -1456,14 +1510,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2605-16",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "M. Fahri Nugraha",
     "gender": "L",
@@ -1480,14 +1535,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2605-17",
     "date": "2026-05-15",
     "monthId": "2026-05",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-057",
     "patientName": "Arli (Arli Ayi)",
     "gender": "L",
@@ -1504,14 +1560,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-01",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-049",
     "patientName": "Rahmad Dani Ramadhan (Rahmat Dani)",
     "gender": "L",
@@ -1530,14 +1587,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.6°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-02",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-048",
     "patientName": "Ibnu Rafi",
     "gender": "L",
@@ -1554,14 +1612,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-03",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tarung Derajat",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Darwisy",
     "gender": "L",
@@ -1578,14 +1637,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2606-04",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tijaroh Ashqaf",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Rafi Ajmar",
     "gender": "L",
@@ -1605,14 +1665,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (91 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2606-05",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-062",
     "patientName": "Muhammad Azzukhrufi (M. Zukhrufi)",
     "gender": "L",
@@ -1631,14 +1692,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (141/82 mmHg) — Cek Ulang"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-06",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-2611-123",
     "patientName": "Harif Hasbillah",
     "gender": "L",
@@ -1655,14 +1717,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. M&E"
   },
   {
     "id": "imt-2606-07",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-063",
     "patientName": "Farel Varrera (Varel)",
     "gender": "L",
@@ -1679,14 +1742,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-08",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -1703,14 +1767,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Jul 2026 (160 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-09",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-058",
     "patientName": "M. Surya Alamsyah",
     "gender": "L",
@@ -1727,14 +1792,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-10",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Firja Athaillah",
     "gender": "L",
@@ -1754,14 +1820,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (103 cm)"
     ],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2606-11",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-059",
     "patientName": "Muhammad Adam Rusel (Adam)",
     "gender": "L",
@@ -1780,14 +1847,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Rendah (111/54 mmHg)"
     ],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-12",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-050",
     "patientName": "Reno Asbullah (Reno)",
     "gender": "L",
@@ -1804,14 +1872,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Nov 2026 (163,6 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-13",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-053",
     "patientName": "Nur Hisyam Ar-rofiq (Rofik)",
     "gender": "L",
@@ -1828,14 +1897,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Nov 2026 (165,1 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-14",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-047",
     "patientName": "Jaya Adita Adi Putra",
     "gender": "L",
@@ -1856,14 +1926,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (108 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2606-15",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ketua Divisi",
     "patientId": "GSM-2610-120",
     "patientName": "Syam Dwiky Amaldy",
     "gender": "L",
@@ -1880,14 +1951,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. GSA"
   },
   {
     "id": "imt-2606-16",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Sy. Muhammad Fahri",
     "gender": "L",
@@ -1906,14 +1978,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.2°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2606-17",
     "date": "2026-06-15",
     "monthId": "2026-06",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-057",
     "patientName": "Arli (Arli Ayi)",
     "gender": "L",
@@ -1930,14 +2003,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-01",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-062",
     "patientName": "Muhammad Azzukhrufi (M. Zukhrufi)",
     "gender": "L",
@@ -1954,14 +2028,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Jun 2026 (162,3 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-02",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Maintenance & Engineering",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-2611-123",
     "patientName": "Harif Hasbillah",
     "gender": "L",
@@ -1978,14 +2053,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB merujuk pengukuran Jun 2026 (160 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. M&E"
   },
   {
     "id": "imt-2607-03",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-063",
     "patientName": "Farel Varrera (Varel)",
     "gender": "L",
@@ -2002,14 +2078,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-04",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Transportasi & Percetakan",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -2026,14 +2103,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-05",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-059",
     "patientName": "Muhammad Adam Rusel (Adam)",
     "gender": "L",
@@ -2050,14 +2128,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-06",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Tahfidz",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-053",
     "patientName": "Nur Hisyam Ar-rofiq (Rofik)",
     "gender": "L",
@@ -2076,14 +2155,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Rendah (92/51 mmHg)"
     ],
     "note": "TB merujuk pengukuran Nov 2026 (165,1 cm)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-07",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Content Creator",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-047",
     "patientName": "Jaya Adita Adi Putra",
     "gender": "L",
@@ -2104,14 +2184,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (108 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2607-08",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ketua Divisi",
     "patientId": "GSM-2610-120",
     "patientName": "Syam Dwiky Amaldy",
     "gender": "L",
@@ -2128,14 +2209,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Div. GSA"
   },
   {
     "id": "imt-2607-09",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — GSA",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Sy. Muhammad Fahri",
     "gender": "L",
@@ -2152,14 +2234,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2607-10",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "M. Fahri Nugraha",
     "gender": "L",
@@ -2176,14 +2259,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "TB belum diisi di Excel (isi TB untuk hitung IMT)",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2607-11",
     "date": "2026-07-15",
     "monthId": "2026-07",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf — Kaderisasi",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-057",
     "patientName": "Arli (Arli Ayi)",
     "gender": "L",
@@ -2200,14 +2284,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-01",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Jafin",
     "gender": "L",
@@ -2224,14 +2309,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2611-02",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-080",
     "patientName": "Muhammad Nabil Hunaifi (Nabil)",
     "gender": "L",
@@ -2250,14 +2336,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Rendah (84/64 mmHg)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-03",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-071",
     "patientName": "Miqdad Ghaffari",
     "gender": "L",
@@ -2277,14 +2364,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.3°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-04",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-069",
     "patientName": "Rangga Kurniawan",
     "gender": "L",
@@ -2303,14 +2391,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (140/71 mmHg) — Cek Ulang"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-05",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-072",
     "patientName": "Abdul Yunus Ya'Pendi (Yunus)",
     "gender": "L",
@@ -2329,14 +2418,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (115/96 mmHg) — Cek Ulang"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-06",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-054",
     "patientName": "Zulkhairi Pratama (Tama)",
     "gender": "L",
@@ -2353,14 +2443,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-07",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-053",
     "patientName": "Nur Hisyam Ar-rofiq (Rofik)",
     "gender": "L",
@@ -2377,14 +2468,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-08",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-070",
     "patientName": "Ilham Maulana",
     "gender": "L",
@@ -2401,14 +2493,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-09",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-061",
     "patientName": "M. Syawal Ikram (Ikrom)",
     "gender": "L",
@@ -2428,14 +2521,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (33.8°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-10",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-077",
     "patientName": "Rafa Royyan Ramadhan (Royan)",
     "gender": "L",
@@ -2454,14 +2548,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.9°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-11",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-055",
     "patientName": "Asep Akmal Rizq Ramadhan (Asep)",
     "gender": "L",
@@ -2480,14 +2575,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.8°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-12",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-050",
     "patientName": "Reno Asbullah",
     "gender": "L",
@@ -2507,14 +2603,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.7°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-13",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Putra (Lembar 1)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-079",
     "patientName": "Muhammad Fauzan Adhim (Fauzan)",
     "gender": "L",
@@ -2533,14 +2630,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Lingkar Perut ≥90 cm (91.2 cm)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-14",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Junior (Lembar 2)",
+    "kelompok": "Auladul Jannah & SD",
     "patientId": "GSM-2601-02",
     "patientName": "Muhammad Al Fatih (Fatih)",
     "gender": "L",
@@ -2559,14 +2657,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Rendah (101/53 mmHg)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Madrasah Baitullah Generation"
   },
   {
     "id": "imt-2611-15",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Junior (Lembar 2)",
+    "kelompok": "Ashqaf Junior",
     "patientId": "",
     "patientName": "Rikza",
     "gender": "L",
@@ -2583,14 +2682,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": ""
   },
   {
     "id": "imt-2611-16",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Junior (Lembar 2)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-084",
     "patientName": "Supianto",
     "gender": "L",
@@ -2607,14 +2707,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-17",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Ashqaf Junior (Lembar 2)",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-082",
     "patientName": "Barkah Fajar Sya'ban (Barka)",
     "gender": "L",
@@ -2634,14 +2735,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Nadi Lambat (44 bpm) — Konfirmasi Manual"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Ashqaf Millenial"
   },
   {
     "id": "imt-2611-18",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-074",
     "patientName": "Muh. Alif Zamzami (Alif. Z)",
     "gender": "L",
@@ -2658,14 +2760,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   },
   {
     "id": "imt-2611-19",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-067",
     "patientName": "Alfino Fahriza (Fino)",
     "gender": "L",
@@ -2684,14 +2787,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Tensi Tinggi (155/65 mmHg) — Cek Ulang"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   },
   {
     "id": "imt-2611-20",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "",
     "patientName": "Omar",
     "gender": "L",
@@ -2708,14 +2812,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   },
   {
     "id": "imt-2611-21",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-056",
     "patientName": "M. Abidzar Al-Ghifari (Abidzar)",
     "gender": "L",
@@ -2732,14 +2837,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   },
   {
     "id": "imt-2611-22",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-068",
     "patientName": "Muhammad Fikri Ali (Fikri)",
     "gender": "L",
@@ -2756,14 +2862,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT/U (5-18 thn)",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   },
   {
     "id": "imt-2611-23",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-083",
     "patientName": "Arsyad Assidiq",
     "gender": "L",
@@ -2780,14 +2887,15 @@ window.GSM_IMT_ARCHIVE_2026 = {
     "standardUsed": "IMT Dewasa",
     "flags": [],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   },
   {
     "id": "imt-2611-24",
     "date": "2026-11-15",
     "monthId": "2026-11",
     "periodType": "bulanan",
-    "kelompok": "Cheng Ho",
+    "kelompok": "Ashqaf",
     "patientId": "GSM-RM-064",
     "patientName": "Muhammad Rezaldy",
     "gender": "L",
@@ -2806,7 +2914,8 @@ window.GSM_IMT_ARCHIVE_2026 = {
       "Suhu <35°C (34.8°C — Cek Ulang/Efek AC)"
     ],
     "note": "",
-    "waliHp": ""
+    "waliHp": "",
+    "divisi": "Cheng Ho"
   }
 ]
 };

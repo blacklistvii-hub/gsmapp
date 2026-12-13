@@ -63,7 +63,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
-import { createImtController } from "./imt-ui.js?v=42";
+import { createImtController } from "./imt-ui.js?v=43";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
