@@ -277,9 +277,14 @@ function getEffectiveHariKe(p) {
 }
 
 function isCheckedThisShift(p) {
+  const viewIso = state.viewDateIso || state.todayIso;
+  const rep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const shifts = getPatientTodayShifts(p, rep, viewIso);
+  if (state.currentShift === "Pagi" && shifts.pagi) return true;
+  if (state.currentShift === "Malam" && shifts.malam) return true;
   const lsc = p.lastShiftChecked;
   if (!lsc) return false;
-  return lsc.date === state.todayIso && lsc.shift === state.currentShift;
+  return lsc.date === viewIso && lsc.shift === state.currentShift;
 }
 
 function computeFlagsFromCheckin(c, keluhanText, hariKe) {
@@ -4884,8 +4889,13 @@ function openNewPatientModal() {
   if (resEl) { resEl.classList.add("hidden"); resEl.innerHTML = ""; }
   const hintEl = document.getElementById("npRmHint");
   if (hintEl) hintEl.textContent = "Atau ketik manual di bawah jika pasien belum ada di direktori Ponpes.";
+  const targetIso = state.viewDateIso || getLocalTodayIso();
   const sdEl = document.getElementById("npStartDate");
-  if (sdEl) sdEl.value = state.todayIso;
+  if (sdEl) sdEl.value = targetIso;
+  const shEl = document.getElementById("npShift");
+  if (shEl) shEl.value = state.currentShift || "Pagi";
+  const metaEl = document.getElementById("npTargetMeta");
+  if (metaEl) metaEl.textContent = `Dicatat pada tanggal ${formatDateId(targetIso)} • Otomatis langsung tercentang di Shift & masuk Laporan WA`;
   onNewPatientGroupChange();
   document.getElementById("modalNewPatient").classList.remove("hidden");
 }
@@ -4960,27 +4970,34 @@ async function submitNewPatient(e) {
     const gender = document.getElementById("npGender")?.value || inferPatientGender({ name, group });
     const roleType = document.getElementById("npRoleType")?.value || inferPatientRole({ name, group });
     const divisi = document.getElementById("npDivisi").value.trim().slice(0, 80);
-    const startDateRaw = document.getElementById("npStartDate")?.value || state.todayIso;
-    const onsetIso = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) && startDateRaw <= state.todayIso ? startDateRaw : state.todayIso;
-    const autoHariKe = Math.max(1, Math.min(3650, daysBetween(onsetIso, state.todayIso) + 1));
-    const keluhan = document.getElementById("npKeluhan").value.trim().slice(0, 500);
+    const targetIso = state.viewDateIso || getLocalTodayIso();
+    const shiftVal = document.getElementById("npShift")?.value || state.currentShift || "Pagi";
+    const startDateRaw = document.getElementById("npStartDate")?.value || targetIso;
+    const onsetIso = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) && startDateRaw <= targetIso ? startDateRaw : targetIso;
+    const autoHariKe = Math.max(1, Math.min(3650, daysBetween(onsetIso, targetIso) + 1));
+    const keluhan = cleanMedicalText(document.getElementById("npKeluhan").value.trim()).slice(0, 500);
     const suhu = parseFloat(document.getElementById("npSuhu").value) || null;
     const nadi = parseInt(document.getElementById("npNadi").value, 10) || null;
     const sistolik = parseInt(document.getElementById("npSistolik").value, 10) || null;
     const diastolik = parseInt(document.getElementById("npDiastolik").value, 10) || null;
-    const penanganan = document.getElementById("npPenanganan").value.trim().slice(0, 500);
+    const penanganan = cleanMedicalText(document.getElementById("npPenanganan").value.trim()).slice(0, 500);
 
-    const ym = state.todayIso.slice(2, 4) + state.todayIso.slice(5, 7);
+    const ym = targetIso.slice(2, 4) + targetIso.slice(5, 7);
     const randSuffix = String(Date.now()).slice(-4);
     const id = linkedRec ? linkedRec.id : `GSM-${ym}-${randSuffix}`;
-    const cid = `${state.todayIso}_${state.currentShift}`;
+    const cid = `${targetIso}_${shiftVal}`;
     const timeStr = nowTimeStr();
     const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null);
+    const ews = computeEwsNews2({ suhu, sistolik, diastolik, nadi, kesadaran: "Sadar" });
+    const tindakanTags = inferTindakanTags(penanganan);
+    const perkembangan = autoHariKe === 1
+      ? "Admisi baru (Hari ke-1)"
+      : `Admisi baru (mulai sakit ${formatDateId(onsetIso)}, Hari ke-${autoHariKe})`;
 
     const check = {
       id: cid,
-      date: state.todayIso,
-      shift: state.currentShift,
+      date: targetIso,
+      shift: shiftVal,
       time: timeStr,
       petugas: state.profile.name.slice(0, 100),
       hariKe: autoHariKe,
@@ -4988,17 +5005,21 @@ async function submitNewPatient(e) {
       penanganan,
       keterangan: `${autoHariKe} hari (otomatis sejak ${formatDateId(onsetIso)})`,
       hasilBerobat: "",
-      perkembangan: autoHariKe === 1 ? "Admisi baru (Hari ke-1)" : `Admisi baru (mulai sakit ${formatDateId(onsetIso)}, Hari ke-${autoHariKe})`,
+      perkembangan,
       catatan: "",
       locationNote: "",
       suhu, sistolik, diastolik, nadi, rr: null, spo2: null, asamUrat: null,
+      kesadaran: "Sadar",
+      nyeri: null,
+      ewsScore: ews.score,
+      tindakanTags,
       ttvVerified,
       createdBy: state.profile.email,
       updatedAt: new Date().toISOString()
     };
 
     const flags = computeFlagsFromCheckin(check, keluhan, autoHariKe);
-    const triage = flags.some(f => /Takikardia|Hipotensi|Demam Tinggi|Mimisan|Napas Berat/i.test(f)) ? "merah" : "kuning";
+    const triage = (ews.level === "merah" || flags.some(f => /Takikardia|Hipotensi|Demam Tinggi|Mimisan|Napas Berat/i.test(f))) ? "merah" : "kuning";
 
     const patientDoc = {
       id,
@@ -5015,7 +5036,7 @@ async function submitNewPatient(e) {
       ...(linkedRec?.golDarah ? { golDarah: linkedRec.golDarah } : {}),
       ...(linkedRec?.biodata ? { biodata: linkedRec.biodata } : {}),
       firstSeen: (linkedRec?.firstSeen && linkedRec.firstSeen.length === 10 && !linkedRec._fromMasyarakatRm) ? linkedRec.firstSeen : onsetIso,
-      lastSeen: state.todayIso,
+      lastSeen: targetIso,
       triage,
       status: "aktif",
       trend: "stabil",
@@ -5026,8 +5047,8 @@ async function submitNewPatient(e) {
       checkinCount: (linkedRec?.checkinCount || 0) + 1,
       latestCheckin: check,
       lastShiftChecked: {
-        date: state.todayIso,
-        shift: state.currentShift,
+        date: targetIso,
+        shift: shiftVal,
         time: timeStr,
         petugas: state.profile.name,
         ttvVerified
@@ -5036,24 +5057,46 @@ async function submitNewPatient(e) {
       updatedBy: state.profile.email
     };
 
-    const existingDay = state.dailyReports.find(d => d.date === state.todayIso);
+    const existingDay = state.dailyReports.find(d => d.date === targetIso);
     const mergedEntries = { ...(existingDay?.entries || {}) };
+    const prevEntry = mergedEntries[id] || {};
+    const prevEntryShifts = prevEntry.shifts || [];
+    const shiftSnap = {
+      keluhan,
+      penanganan,
+      perkembangan,
+      catatan: "",
+      hasilBerobat: "",
+      locationNote: "",
+      suhu, sistolik, diastolik, nadi, rr: null, spo2: null,
+      kesadaran: "Sadar",
+      nyeri: null,
+      ewsScore: ews.score,
+      tindakanTags,
+      time: timeStr,
+      petugas: state.profile.name.slice(0, 80)
+    };
     mergedEntries[id] = {
+      ...prevEntry,
       patientId: id,
       name,
       divisi,
-      keluhan: keluhan.slice(0, 120),
-      suhu,
-      shifts: [state.currentShift]
+      keluhan: keluhan.slice(0, 140),
+      penanganan: penanganan.slice(0, 140),
+      hasilBerobat: prevEntry.hasilBerobat || "",
+      hariKe: autoHariKe,
+      suhu: suhu ?? prevEntry.suhu ?? null,
+      shifts: Array.from(new Set([...prevEntryShifts, shiftVal])),
+      ...(shiftVal === "Pagi" ? { pagi: shiftSnap } : { malam: shiftSnap })
     };
-    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), state.currentShift]));
+    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), shiftVal]));
 
     const batch = writeBatch(db);
     batch.set(doc(db, "patients", id), patientDoc);
     batch.set(doc(db, "patients", id, "checkins", cid), check);
-    batch.set(doc(db, "dailyReports", state.todayIso), {
-      date: state.todayIso,
-      day: parseInt(state.todayIso.slice(8, 10), 10),
+    batch.set(doc(db, "dailyReports", targetIso), {
+      date: targetIso,
+      day: parseInt(targetIso.slice(8, 10), 10),
       totalSakit: Object.keys(mergedEntries).length,
       shifts: mergedShifts,
       entries: mergedEntries,
@@ -5062,7 +5105,7 @@ async function submitNewPatient(e) {
     await batch.commit();
 
     closeModal("modalNewPatient");
-    showToast(`➕ ${name} (${id}) terdaftar di Cloud!`);
+    showToast(`✅ ${name} (${id}) terdaftar & tercentang di Shift ${shiftVal} (${formatDateId(targetIso)})!`);
   } catch (err) {
     console.error("New patient error:", err);
     showToast("❌ Gagal mendaftarkan pasien: " + err.message);

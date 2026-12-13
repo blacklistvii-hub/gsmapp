@@ -935,8 +935,8 @@
     <div class="modal-sheet" role="dialog" aria-modal="true">
       <div class="modal-header">
         <div>
-          <h3>Admisi Pasien Baru (Hari ke-1)</h3>
-          <div class="muted-sm">Otomatis tersimpan ke Firebase Cloud &amp; tampil di semua HP</div>
+          <h3>Admisi Pasien Baru</h3>
+          <div class="muted-sm" id="npTargetMeta">Otomatis tersimpan ke Firebase Cloud &amp; langsung tercatat di shift aktif</div>
         </div>
         <button class="close-x" onclick="app.closeModal('modalNewPatient')">×</button>
       </div>
@@ -987,15 +987,23 @@
             </select>
           </div>
         </div>
+        <div class="form-group">
+          <label>Divisi / Kelas *</label>
+          <input type="text" id="npDivisi" required placeholder="Contoh: Maryam College / BBT" />
+        </div>
         <div class="two-col">
-          <div class="form-group">
-            <label>Divisi / Kelas *</label>
-            <input type="text" id="npDivisi" required placeholder="Contoh: Maryam College / BBT" />
-          </div>
           <div class="form-group">
             <label>Tanggal Mulai Sakit *</label>
             <input type="date" id="npStartDate" required />
             <small class="ref-hint">Sistem otomatis hitung Hari ke-X</small>
+          </div>
+          <div class="form-group">
+            <label>Masuk ke Shift *</label>
+            <select id="npShift">
+              <option value="Pagi">☀️ Shift Pagi</option>
+              <option value="Malam">🌙 Shift Malam</option>
+            </select>
+            <small class="ref-hint">Otomatis tercentang ✅ di shift ini</small>
           </div>
         </div>
         <div class="form-group">
@@ -2126,6 +2134,6 @@
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
   <script src="imt-archive-2026.js?v=43"></script>
-  <script type="module" src="app.js?v=43"></script>
+  <script type="module" src="app.js?v=44"></script>
 </body>
 </html>
