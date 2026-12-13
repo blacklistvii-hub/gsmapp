@@ -39,7 +39,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=25";
+} from "./raker.js?v=41";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -153,6 +153,7 @@ const state = {
   rakerUnitStatusFilter: "semua",
   rakerUnitGenderFilter: "semua",
   rakerUnitRoleFilter: "semua",
+  rakerUnitCarryoverFilter: "semua",
   rakerFreqFilter: "semua",
   waMode: "pengasuh", // 'pengasuh' (Penerjemah Teks Petugas -> WA) | 'app' (Input Aplikasi) | 'rs'
   waAppVersion: "pengasuh", // 'dokter' | 'pengasuh'
@@ -946,6 +947,14 @@ function renderPatientCard(p) {
   const todayShifts = getPatientTodayShifts(p, todayRep, viewIso);
   const latest = todayShifts.malam || todayShifts.pagi || p.latestCheckin || {};
   const hariKe = getEffectiveHariKeForDate(p, viewIso);
+  const viewMonthStart = viewIso && viewIso.length >= 7 ? `${viewIso.slice(0, 7)}-01` : "";
+  const onsetIso = (p.status === "aktif" && viewMonthStart && hariKe > 1)
+    ? addDaysIso(viewIso, -(hariKe - 1))
+    : "";
+  const isCardCarryover = Boolean(onsetIso && viewMonthStart && onsetIso < viewMonthStart);
+  const carryoverBadgeHtml = isCardCarryover
+    ? `<span class="pill pill-carryover" title="Sakit berlanjut sejak ${formatDateId(onsetIso)}">↩️ Lanjutan ${esc(formatShortMonth(onsetIso.slice(0, 7)))}</span>`
+    : "";
   const triageLabel = { merah: "🔴 Merah", kuning: "🟡 Kuning", hijau: "🟢 Hijau", sembuh: "✅ Sembuh" }[p.triage] || "🟡";
   const trendIcon = { membaik: "⬆️ Membaik", stabil: "➡️ Stabil", waspada: "⬇️ Waspada" }[p.trend] || "";
   const ews = computeEwsNews2(latest);
@@ -1027,6 +1036,7 @@ function renderPatientCard(p) {
           <span class="pill pill-${p.triage}">${triageLabel}</span>
           ${p.status === "aktif" ? `<span class="pill pill-${ews.level}" title="Skor NEWS2 / EWS Standar RS">EWS ${ews.score}</span>` : ""}
           <span class="pill pill-hari">${p.status === "sembuh" ? `${p.checkinCount || 0}x Cek` : `Hari ke-${hariKe}`}</span>
+          ${carryoverBadgeHtml}
         </div>
       </div>
       ${flagsHtml}
@@ -2553,7 +2563,9 @@ function renderRekap() {
     <div class="stat-box">
       <div class="stat-box-label">Pasien Unik (${a.monthLabel.split(" ")[0]})</div>
       <div class="stat-box-val">${a.totalPatients}</div>
-      <div class="muted-sm">${a.totalDailyCheckInstances} sesi cek harian</div>
+      ${!a.isFullYear && a.carryoverCount > 0
+        ? `<div class="muted-sm">🆕 ${a.newInMonthCount} baru • <strong style="color:#9A3412;">↩️ ${a.carryoverCount} lanjutan bln lalu</strong></div>`
+        : `<div class="muted-sm">${a.totalDailyCheckInstances} sesi cek harian</div>`}
       ${mPrev1.totalPatients != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.totalPatients}): ${patDelta}</div>` : ""}
     </div>
     <div class="stat-box">
@@ -2586,12 +2598,18 @@ function renderRekap() {
   document.getElementById("rakerUnitTotalBadge").textContent = `${a.totalPatients} pasien`;
   const demoBar = document.getElementById("rakerDemoSummary");
   if (demoBar) {
+    const monthShortName = a.monthLabel.split(" ")[0];
     demoBar.innerHTML = `
       <span class="demo-chip demo-male">♂️ Laki-laki: <strong>${a.totalLaki}</strong></span>
       <span class="demo-chip demo-female">♀️ Perempuan: <strong>${a.totalPerempuan}</strong></span>
       <span class="demo-sep">•</span>
       <span class="demo-chip demo-pengurus">👔 Pengurus: <strong>${a.totalPengurus}</strong></span>
       <span class="demo-chip demo-santri">🎓 Santri: <strong>${a.totalSantri}</strong></span>
+      ${!a.isFullYear ? `
+        <span class="demo-sep">•</span>
+        <span class="demo-chip demo-baru">🆕 Baru ${esc(monthShortName)}: <strong>${a.newInMonthCount}</strong></span>
+        <span class="demo-chip demo-carryover">↩️ Lanjutan Bln Lalu: <strong>${a.carryoverCount}</strong></span>
+      ` : ""}
     `;
   }
   const unitSvgEl = document.getElementById("rakerUnitSvgChart");
@@ -2620,6 +2638,7 @@ function renderRekap() {
         <div class="unit-num" style="color:${u.color}">${u.total} <span class="unit-num-sub">org</span></div>
         <div class="unit-meta">🔁 ${u.episodes}× sakit${u.repeatCount > 0 ? ` • ${u.repeatCount} kambuh` : ""}</div>
         <div class="unit-meta">✅ ${u.sembuh} sembuh • ⏳ ${u.aktif} aktif</div>
+        ${!a.isFullYear && u.carryover > 0 ? `<div class="unit-meta" style="color:#9A3412;font-weight:700;">↩️ ${u.carryover} lanjutan bln lalu • 🆕 ${u.newInMonth} baru</div>` : ""}
         <div class="unit-gender-meta">
           <span class="ug-male">♂️ ${u.laki} L</span>
           <span class="ug-female">♀️ ${u.perempuan} P</span>
@@ -2662,7 +2681,7 @@ function renderRekap() {
                 <tr style="cursor:pointer;" onclick="app.selectRakerMonth('${ym.ym}')">
                   <td><strong>${esc(ym.shortLabel)}</strong></td>
                   <td class="mono num-col">${ym.daysCount}</td>
-                  <td class="mono num-col"><strong>${ym.totalPatients}</strong></td>
+                  <td class="mono num-col"><strong>${ym.totalPatients}</strong>${ym.carryoverCount > 0 ? `<div style="font-size:10px;color:#9A3412;font-weight:600;">↩️ ${ym.carryoverCount} lanj.</div>` : ""}</td>
                   <td class="mono num-col">${ym.totalEpisodes}</td>
                   <td class="mono num-col">${ym.totalChecks}</td>
                   <td class="mono num-col">${ym.laki}</td>
@@ -2785,10 +2804,13 @@ function renderRekap() {
     document.getElementById("dayDetailCount").textContent = `${entriesArr.length} orang`;
     const tableEl = document.getElementById("dayPatientTable");
     tableEl.innerHTML = entriesArr.length
-      ? entriesArr.map(e => `
+      ? entriesArr.map(e => {
+          const co = a.carryoverMap?.[e.patientId];
+          return `
           <div class="day-p-row" onclick="app.openCppt('${e.patientId}')">
             <div>
               <strong>${esc(e.name)}</strong> <span class="muted-sm">(${esc(e.divisi)})</span>
+              ${co ? `<span class="pill pill-carryover" style="margin-left:4px;">↩️ ${esc(co.originLabel)}</span>` : ""}
               <div class="muted-sm">${esc(e.keluhan || "-")}</div>
             </div>
             <div style="text-align:right;white-space:nowrap;">
@@ -2796,7 +2818,8 @@ function renderRekap() {
               <div class="muted-sm" style="margin-top:2px;">${e.suhu ? `S ${e.suhu}°C` : "Lihat CPPT →"}</div>
             </div>
           </div>
-        `).join("")
+        `;
+        }).join("")
       : `<div class="empty-state">Tidak ada pengecekan tercatat pada ${formatDateId(iso)}.</div>`;
   }
 
@@ -2820,7 +2843,10 @@ function renderRekap() {
     ? a.longestList.map((item, i) => `
         <div class="raker-item" onclick="app.openCppt('${item.id}')">
           <div>
-            <div class="raker-item-title">${i + 1}. ${esc(item.name)} <span class="muted-sm">(${esc(item.unit)})</span></div>
+            <div class="raker-item-title">
+              ${i + 1}. ${esc(item.name)} <span class="muted-sm">(${esc(item.unit)})</span>
+              ${item.isCarryover ? `<span class="pill pill-carryover" style="margin-left:4px;">↩️ ${esc(item.carryoverLabel)}</span>` : ""}
+            </div>
             <div class="raker-item-sub">${esc(item.keluhan).slice(0, 70)}</div>
           </div>
           <div style="text-align:right;white-space:nowrap;">
@@ -3249,10 +3275,13 @@ function renderRakerUnitDetail(analytics) {
   const flt = state.rakerUnitStatusFilter || "semua";
   const gFlt = state.rakerUnitGenderFilter || "semua";
   const rFlt = state.rakerUnitRoleFilter || "semua";
+  const coFlt = state.rakerUnitCarryoverFilter || "semua";
   const list = allPts.filter(p => {
     if (flt !== "semua" && p.status !== flt) return false;
     if (gFlt !== "semua" && p.gender !== gFlt) return false;
     if (rFlt !== "semua" && p.roleType !== rFlt) return false;
+    if (!analytics.isFullYear && coFlt === "carryover" && !p.isCarryover) return false;
+    if (!analytics.isFullYear && coFlt === "baru" && p.isCarryover) return false;
     return true;
   });
 
@@ -3285,6 +3314,12 @@ function renderRakerUnitDetail(analytics) {
       <button type="button" class="chip ${gFlt === "semua" ? "active" : ""}" onclick="app.setRakerUnitGenderFilter('semua')">L &amp; P</button>
       <button type="button" class="chip ${gFlt === "L" ? "active" : ""}" onclick="app.setRakerUnitGenderFilter('L')">♂️ Laki-laki (${u.laki})</button>
       <button type="button" class="chip ${gFlt === "P" ? "active" : ""}" onclick="app.setRakerUnitGenderFilter('P')">♀️ Perempuan (${u.perempuan})</button>
+      ${!analytics.isFullYear ? `
+        <span class="filter-divider">|</span>
+        <button type="button" class="chip ${coFlt === "semua" ? "active" : ""}" onclick="app.setRakerUnitCarryoverFilter('semua')">Baru &amp; Lanjutan</button>
+        <button type="button" class="chip ${coFlt === "baru" ? "active" : ""}" onclick="app.setRakerUnitCarryoverFilter('baru')">🆕 Baru (${u.newInMonth ?? (u.total - (u.carryover || 0))})</button>
+        <button type="button" class="chip ${coFlt === "carryover" ? "active" : ""}" onclick="app.setRakerUnitCarryoverFilter('carryover')">↩️ Lanjutan Bln Lalu (${u.carryover || 0})</button>
+      ` : ""}
     </div>
 
     <div class="unit-patient-list">
@@ -3301,6 +3336,7 @@ function renderRakerUnitDetail(analytics) {
                   <span class="pill ${p.gender === "L" ? "pill-male" : "pill-female"}">${p.gender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
                   <span class="pill ${p.roleType === "pengurus" ? "pill-pengurus" : "pill-santri"}">${p.roleType === "pengurus" ? "👔 Pengurus" : "🎓 Santri"}</span>
                   <span class="pill pill-pondok">🏛️ ${esc(p.pondokRole || p.group)}</span>
+                  ${p.isCarryover ? `<span class="pill pill-carryover" title="Sakit berlanjut sejak ${formatDateId(p.carryoverFromDate)}">↩️ ${esc(p.carryoverLabel)}</span>` : ""}
                 </div>
                 <div class="unit-p-keluhan">${esc(p.keluhan)}</div>
                 ${p.penanganan && p.penanganan !== "-" ? `<div class="unit-p-tx">💊 ${esc(p.penanganan).slice(0, 110)}${p.penanganan.length > 110 ? "…" : ""}</div>` : ""}
@@ -3333,6 +3369,7 @@ function selectRakerUnit(unitName) {
     state.rakerUnitStatusFilter = "semua";
     state.rakerUnitGenderFilter = "semua";
     state.rakerUnitRoleFilter = "semua";
+    state.rakerUnitCarryoverFilter = "semua";
   }
   renderRekap();
   if (state.selectedRakerUnit) {
@@ -3344,6 +3381,11 @@ function selectRakerUnit(unitName) {
 
 function setRakerUnitFilter(flt) {
   state.rakerUnitStatusFilter = flt;
+  renderRekap();
+}
+
+function setRakerUnitCarryoverFilter(flt) {
+  state.rakerUnitCarryoverFilter = flt;
   renderRekap();
 }
 
@@ -3396,12 +3438,14 @@ function renderRakerFrequencyModule(a) {
       <button type="button" class="chip ${flt === "semua" ? "active" : ""}" onclick="app.setRakerFreqFilter('semua')">Semua (${fs.ranking.length})</button>
       <button type="button" class="chip ${flt === "kambuh" ? "active" : ""}" onclick="app.setRakerFreqFilter('kambuh')">🔁 Kambuh ≥ 2x (${fs.repeatCount})</button>
       <button type="button" class="chip ${flt === "sering" ? "active" : ""}" onclick="app.setRakerFreqFilter('sering')">🔥 Sering ≥ ${highThresh}x (${highCount})</button>
+      ${!a.isFullYear && a.carryoverCount > 0 ? `<button type="button" class="chip ${flt === "carryover" ? "active" : ""}" onclick="app.setRakerFreqFilter('carryover')">↩️ Lanjutan Bln Lalu (${a.carryoverCount})</button>` : ""}
     `;
   }
 
   let rows = fs.ranking;
   if (flt === "kambuh") rows = rows.filter(r => r.episodeCount >= 2);
   else if (flt === "sering") rows = rows.filter(r => r.episodeCount >= highThresh);
+  else if (flt === "carryover") rows = rows.filter(r => r.isCarryover);
 
   const limit = flt === "semua" ? 20 : 40;
   const shown = rows.slice(0, limit);
@@ -3430,6 +3474,7 @@ function renderRakerFrequencyModule(a) {
                   <strong>${esc(r.name)}</strong>
                   <span class="pill pill-pondok">🏛️ ${esc(r.pondokRole)}</span>
                   <span class="pill ${r.gender === "L" ? "pill-male" : "pill-female"}">${r.gender === "L" ? "♂️ L" : "♀️ P"}</span>
+                  ${r.isCarryover ? `<span class="pill pill-carryover">↩️ ${esc(r.carryoverLabel)}</span>` : ""}
                 </div>
                 <div class="freq-ep-chips">
                   ${epPreview.map(ep => {
@@ -3793,14 +3838,16 @@ function exportRakerCsv() {
   const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
   const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, state.selectedRakerMonth);
   const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const headers = ["ID Kasus", "Nama", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Frekuensi Sakit (Kali)", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
+  const headers = ["ID Kasus", "Nama", "Asal Kasus", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Frekuensi Sakit (Kali)", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
   const freqById = new Map((a.frequencyStats?.ranking || []).map(r => [r.id, r.episodeCount]));
   const rows = a.monthPatients.map(p => {
     const c = p.latestCheckin || {};
     const jk = inferPatientGender(p) === "L" ? "Laki-laki" : "Perempuan";
     const peran = inferPatientRole(p) === "pengurus" ? "Pengurus" : "Santri";
+    const co = a.carryoverMap?.[p.id];
+    const asalKasus = a.isFullYear ? "2026" : (co ? co.originLabel : `Baru ${formatShortMonth(a.monthId)}`);
     return [
-      p.id, p.name, jk, peran, inferPondokRole(p), classifyRakerUnit(p), p.divisi, freqById.get(p.id) || 1, p.firstSeen, p.lastSeen,
+      p.id, p.name, asalKasus, jk, peran, inferPondokRole(p), classifyRakerUnit(p), p.divisi, freqById.get(p.id) || 1, p.firstSeen, p.lastSeen,
       p.currentHariKe, p.status, p.triage, c.keluhan || "", c.penanganan || "",
       c.suhu ?? "", c.sistolik ? `${c.sistolik}/${c.diastolik}` : "", c.nadi ?? "", c.hasilBerobat || ""
     ].map(csvEsc).join(",");
@@ -5396,7 +5443,7 @@ window.app = {
   loginWithGoogle, logout, copyPendingEmail,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, searchRekamMedis, clearRmSearch, pickRekamMedis, selectRekapDate,
-  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
+  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,

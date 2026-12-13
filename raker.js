@@ -372,6 +372,13 @@ function daysBetweenIso(isoA, isoB) {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 }
 
+function addDaysIso(iso, deltaDays) {
+  if (!iso || iso.length < 10) return "";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
 // Compute complete Raker analytics for a selected YYYY-MM month OR "2026-ALL" (full year 2026)
 export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   const isFullYear = monthId === "2026-ALL";
@@ -436,6 +443,76 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     return f.startsWith(prefix) || l.startsWith(prefix);
   });
 
+  // Detect prior-month carryover cases (pasien yang sudah sakit sebelum tgl 1 bulan ini dan belum sembuh)
+  const monthStart = !isFullYear && monthId.length === 7 ? `${monthId}-01` : "";
+  const priorReports = monthStart
+    ? dailyReports.filter(d => d.date && d.date < monthStart).sort((a, b) => a.date.localeCompare(b.date))
+    : [];
+  const priorDatesByPatient = new Map();
+  if (monthStart) {
+    priorReports.forEach(d => {
+      if (!d.entries) return;
+      for (const e of Object.values(d.entries)) {
+        if (!e?.patientId) continue;
+        if (!priorDatesByPatient.has(e.patientId)) priorDatesByPatient.set(e.patientId, []);
+        priorDatesByPatient.get(e.patientId).push(d.date);
+      }
+    });
+  }
+
+  const carryoverById = new Map();
+  if (monthStart) {
+    monthPatients.forEach(p => {
+      const rec = patientDayMap.get(p.id);
+      const sortedRecs = (rec?.dayRecords || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+      const firstRec = sortedRecs[0] || null;
+
+      let isCarryover = false;
+      let originDate = "";
+
+      if (firstRec) {
+        const firstDate = firstRec.date;
+        const firstHari = parseInt(firstRec.hariKe, 10) || 0;
+        if (firstHari > 0) {
+          const onset = addDaysIso(firstDate, -(firstHari - 1));
+          if (onset && onset < monthStart) {
+            isCarryover = true;
+            originDate = onset;
+          }
+        } else {
+          // Fallback only when hariKe wasn't recorded on firstDate: check continuity with prior month's end
+          const pDates = priorDatesByPatient.get(p.id) || [];
+          const lastPrior = pDates.length ? pDates[pDates.length - 1] : "";
+          if (lastPrior && daysBetweenIso(lastPrior, firstDate) <= 2) {
+            isCarryover = true;
+            let orig = lastPrior;
+            for (let i = pDates.length - 2; i >= 0; i--) {
+              if (daysBetweenIso(pDates[i], orig) <= 3) orig = pDates[i];
+              else break;
+            }
+            originDate = orig;
+          }
+        }
+      } else if (p.firstSeen && p.firstSeen < monthStart) {
+        isCarryover = true;
+        originDate = p.firstSeen;
+      }
+
+      if (isCarryover) {
+        const originMonth = (originDate || "").slice(0, 7);
+        const originLabel = originMonth ? `Lanjutan ${formatShortMonth(originMonth)}` : "Lanjutan Bln Lalu";
+        carryoverById.set(p.id, {
+          isCarryover: true,
+          originDate,
+          originMonth,
+          originLabel
+        });
+      }
+    });
+  }
+  const carryoverCount = carryoverById.size;
+  const newInMonthCount = Math.max(0, monthPatients.length - carryoverCount);
+
   const getPeriodHariKe = (p) => {
     const rec = patientDayMap.get(p.id);
     if (rec && rec.maxHariKe > 0) return rec.maxHariKe;
@@ -490,22 +567,29 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     "Ketua Divisi": "#047857",
     "Pengurus": "#4F46E5"
   };
-  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, episodes: 0, repeatCount: 0, aktif: 0, sembuh: 0, laki: 0, perempuan: 0, pengurus: 0, santri: 0, color: unitColors[u], patients: [] }]));
+  const unitCounts = Object.fromEntries(unitOrder.map(u => [u, { total: 0, episodes: 0, repeatCount: 0, carryover: 0, newInMonth: 0, aktif: 0, sembuh: 0, laki: 0, perempuan: 0, pengurus: 0, santri: 0, color: unitColors[u], patients: [] }]));
 
   // Longest Illness (Slide 13)
   const longestList = [...monthPatients]
     .sort((a, b) => getPeriodHariKe(b) - getPeriodHariKe(a))
     .slice(0, isFullYear ? 12 : 8)
-    .map(p => ({
-      id: p.id,
-      name: p.name,
-      unit: classifyRakerUnit(p),
-      divisi: p.divisi,
-      hariKe: getPeriodHariKe(p),
-      keluhan: getPeriodKeluhan(p),
-      status: p.status,
-      triage: p.triage
-    }));
+    .map(p => {
+      const co = carryoverById.get(p.id) || null;
+      return {
+        id: p.id,
+        name: p.name,
+        unit: classifyRakerUnit(p),
+        divisi: p.divisi,
+        hariKe: getPeriodHariKe(p),
+        keluhan: getPeriodKeluhan(p),
+        status: p.status,
+        triage: p.triage,
+        isCarryover: Boolean(co),
+        carryoverFromDate: co?.originDate || "",
+        carryoverFromMonth: co?.originMonth || "",
+        carryoverLabel: co?.originLabel || ""
+      };
+    });
 
   // Top Complaints / Diseases (Slide 14) — tracks BOTH unique people AND total illness episodes!
   const complaintBuckets = [
@@ -637,9 +721,12 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     const epCount = episodes.length;
     totalEpisodesAll += epCount;
 
+    const co = carryoverById.get(p.id) || null;
     unitCounts[unit].total += 1;
     unitCounts[unit].episodes += epCount;
     if (epCount >= 2) unitCounts[unit].repeatCount += 1;
+    if (co) unitCounts[unit].carryover += 1;
+    else unitCounts[unit].newInMonth += 1;
     if (p.status === "aktif") unitCounts[unit].aktif += 1;
     else unitCounts[unit].sembuh += 1;
 
@@ -675,7 +762,11 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       tensi: latest.sistolik ? `${latest.sistolik}/${latest.diastolik}` : (latest.tensi || ""),
       lastSeen: recDay?.lastDate || p.lastSeen || "",
       isCluster: !!p.isCluster,
-      daysCount: recDay?.daysCount || 0
+      daysCount: recDay?.daysCount || 0,
+      isCarryover: Boolean(co),
+      carryoverFromDate: co?.originDate || "",
+      carryoverFromMonth: co?.originMonth || "",
+      carryoverLabel: co?.originLabel || ""
     });
 
     freqRanking.push({
@@ -691,7 +782,11 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       totalDaysReported: recDay?.daysCount || 1,
       maxHariKe: pHari,
       lastSeen: recDay?.lastDate || p.lastSeen || "",
-      episodes
+      episodes,
+      isCarryover: Boolean(co),
+      carryoverFromDate: co?.originDate || "",
+      carryoverFromMonth: co?.originMonth || "",
+      carryoverLabel: co?.originLabel || ""
     });
 
     const extraHasil = (p.lastSeen || "").startsWith(prefix) ? (latest.hasilBerobat || "") : "";
@@ -812,6 +907,8 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
         shortLabel: formatShortMonth(ym),
         daysCount: ma.monthDays.length,
         totalPatients: ma.totalPatients,
+        carryoverCount: ma.carryoverCount,
+        newInMonthCount: ma.newInMonthCount,
         totalEpisodes: ma.frequencyStats.totalEpisodes,
         repeatCount: ma.frequencyStats.repeatCount,
         totalChecks: ma.totalDailyCheckInstances,
@@ -834,6 +931,9 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     monthDays,
     monthPatients,
     totalPatients: monthPatients.length,
+    carryoverCount,
+    newInMonthCount,
+    carryoverMap: Object.fromEntries(carryoverById),
     totalDailyCheckInstances,
     sembuhCount: sembuhInMonth.length,
     aktifCount: aktifInMonth.length,
