@@ -287,7 +287,7 @@ service cloud.firestore {
                'triage', 'status', 'trend', 'flags', 'currentHariKe', 'isCluster',
                'checkinCount', 'updatedBy', 'dischargedDate', 'latestCheckin',
                'lastShiftChecked', 'updatedAt', 'gender', 'roleType', 'pondokRole',
-               'alergi', 'riwayatKronis', 'pantangan', 'golDarah', 'biodata'
+               'alergi', 'riwayatKronis', 'pantangan', 'golDarah', 'biodata', 'careMode'
              ]) &&
              data.keys().hasAll([
                'id', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
@@ -320,6 +320,7 @@ service cloud.firestore {
              (!('pantangan' in data) || (data.pantangan is string && data.pantangan.size() <= 300)) &&
              (!('golDarah' in data) || (data.golDarah is string && data.golDarah.size() <= 10)) &&
              (!('biodata' in data) || data.biodata == null || (data.biodata is map && data.biodata.size() <= 16)) &&
+             (!('careMode' in data) || data.careMode in ['rawat_inap', 'rawat_jalan', 'rumah']) &&
              (!('dischargedDate' in data) || data.dischargedDate == null ||
                (data.dischargedDate is string && data.dischargedDate.size() == 10)) &&
              (!('latestCheckin' in data) || data.latestCheckin == null ||

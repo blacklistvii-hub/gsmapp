@@ -41,6 +41,36 @@ export const PERKEMBANGAN_QUICK_TAGS = [
   "Keluhan meningkat — perlu evaluasi dokter"
 ];
 
+export const CARE_MODES = {
+  rawat_inap: {
+    key: "rawat_inap",
+    label: "Pantau Penuh (2×/hr)",
+    shortLabel: "🛏️ Pantau 2×/hr",
+    desc: "Wajib cek Pagi & Malam (Merah / Kuning / istirahat di mihrob)"
+  },
+  rawat_jalan: {
+    key: "rawat_jalan",
+    label: "Rawat Jalan (1×/hr)",
+    shortLabel: "🚶 Rawat Jalan (1×/hr)",
+    desc: "Kondisi membaik / tetap amal sholeh — cukup cek 1× sehari (standar RS)"
+  },
+  rumah: {
+    key: "rumah",
+    label: "Istirahat di Rumah / Cabang",
+    shortLabel: "🏡 Rumah / Cabang",
+    desc: "Izin pulang atau di pondok cabang lain — dipantau berkala / via WA"
+  }
+};
+
+export const SKIP_SHIFT_REASONS = [
+  "Rawat jalan — sedang amal sholeh / aktivitas",
+  "Sedang pergi / di pondok cabang lain",
+  "Istirahat di rumah (izin pulang)",
+  "Sedang kontrol RS / Puskesmas / terapi luar",
+  "Kondisi membaik — cukup cek 1× sehari (standar RS)",
+  "Sedang istirahat / tidur (tunda ke shift berikutnya)"
+];
+
 /**
  * Indonesian Medical Typo Fixer & Auto-Normalizer.
  * Cleans field staff text automatically so Syam gets crisp, typo-free WhatsApp reports.
@@ -333,6 +363,31 @@ export function getPatientTodayShifts(p, todayReport, todayIso) {
 }
 
 /**
+ * Determine shift completion state for a patient considering:
+ * 1) Physical check completed (checked)
+ * 2) Explicitly marked Tidak Dicek / Rawat Jalan / Pergi (skipped)
+ * 3) Hospital step-down rule: careMode === 'rawat_jalan' (1x/day) and the OTHER shift is already checked (auto_1x)
+ * 4) careMode === 'rumah' (Istirahat di rumah / cabang — monitored periodically, not missing physical check)
+ */
+export function getShiftResolution(p, todayShifts, shiftName) {
+  const snap = shiftName === "Pagi" ? todayShifts?.pagi : todayShifts?.malam;
+  const otherSnap = shiftName === "Pagi" ? todayShifts?.malam : todayShifts?.pagi;
+  if (snap && !snap.skipped) {
+    return { done: true, mode: "checked", snap, label: "Sudah dicek" };
+  }
+  if (snap && snap.skipped) {
+    return { done: true, mode: "skipped", snap, label: snap.skipReason || "Tidak dicek (Rawat jalan)" };
+  }
+  if (p?.careMode === "rawat_jalan" && otherSnap && !otherSnap.skipped) {
+    return { done: true, mode: "auto_1x", snap: null, label: "Rawat jalan — cukup cek 1×/hari" };
+  }
+  if (p?.careMode === "rumah") {
+    return { done: true, mode: "auto_rumah", snap: null, label: "Istirahat di rumah / cabang (pantau berkala)" };
+  }
+  return { done: false, mode: "pending", snap: null, label: "Belum dicek" };
+}
+
+/**
  * VERSION 2 (FOR WA GRUP PENGASUH) — Generated directly from App Check-ins!
  * Follows Syam's exact clean Pagi + Malam structure, auto-sorted by Pondok unit & typo-fixed.
  */
@@ -362,24 +417,40 @@ export function buildDailyAppWaPengasuh({
     const hariKe = entryHari || (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1));
     const prevLc = p.latestCheckin || {};
 
-    const kelPagi = cleanMedicalText(pagi?.keluhan || (!pagi && !malam ? prevLc.keluhan : ""));
-    const kelMalam = cleanMedicalText(malam?.keluhan || "");
-    const penPagi = cleanMedicalText(pagi?.penanganan || (!pagi && !malam ? prevLc.penanganan : ""));
-    const penMalam = cleanMedicalText(malam?.penanganan || "");
-    const perkPagi = cleanMedicalText(pagi?.perkembangan || (!pagi && !malam ? prevLc.perkembangan : ""));
-    const perkMalam = cleanMedicalText(malam?.perkembangan || "");
+    const pagiChecked = pagi && !pagi.skipped ? pagi : null;
+    const malamChecked = malam && !malam.skipped ? malam : null;
+    const hasAnyCheckedToday = Boolean(pagiChecked || malamChecked);
+
+    const fmtKel = (snap, otherChecked, isPagi) => {
+      if (snap?.skipped) return `Tidak dicek (${cleanMedicalText(snap.skipReason || "Rawat jalan / tidak di tempat")})`;
+      if (snap) return cleanMedicalText(snap.keluhan || "");
+      if (p.careMode === "rawat_jalan" && otherChecked) return "Tidak dicek (Rawat jalan — cukup 1×/hari)";
+      if (p.careMode === "rumah" && !hasAnyCheckedToday && isPagi) return cleanMedicalText(prevLc.keluhan || "");
+      if (!pagi && !malam && isPagi) return cleanMedicalText(prevLc.keluhan || "");
+      return "";
+    };
+
+    const kelPagi = fmtKel(pagi, malamChecked, true);
+    const kelMalam = fmtKel(malam, pagiChecked, false);
+    const penPagi = pagi?.skipped ? "-" : cleanMedicalText(pagiChecked?.penanganan || (!pagi && !malam ? prevLc.penanganan : ""));
+    const penMalam = malam?.skipped ? "-" : cleanMedicalText(malamChecked?.penanganan || "");
+    const perkPagi = pagi?.skipped ? "-" : cleanMedicalText(pagiChecked?.perkembangan || (!pagi && !malam ? prevLc.perkembangan : ""));
+    const perkMalam = malam?.skipped ? "-" : cleanMedicalText(malamChecked?.perkembangan || "");
 
     const catParts = [];
-    const hasil = cleanMedicalText(malam?.hasilBerobat || pagi?.hasilBerobat || prevLc.hasilBerobat || "");
-    const catLatest = cleanMedicalText(malam?.catatan || pagi?.catatan || prevLc.catatan || "");
+    const hasil = cleanMedicalText(malamChecked?.hasilBerobat || pagiChecked?.hasilBerobat || prevLc.hasilBerobat || "");
+    const catLatest = cleanMedicalText(malamChecked?.catatan || pagiChecked?.catatan || prevLc.catatan || "");
     const pantangan = cleanMedicalText(p.pantangan || "");
     if (hasil) catParts.push(`Hasil berobat: ${hasil}`);
     if (catLatest) catParts.push(catLatest);
     if (pantangan && !catLatest.toLowerCase().includes("pantangan")) catParts.push(`Pantangan: ${pantangan}`);
 
-    const ttvPagi = fmtTtvShort(pagi);
-    const ttvMalam = fmtTtvShort(malam);
-    const locNote = malam?.locationNote || pagi?.locationNote || prevLc.locationNote || "";
+    const ttvPagi = pagiChecked ? fmtTtvShort(pagiChecked) : "";
+    const ttvMalam = malamChecked ? fmtTtvShort(malamChecked) : "";
+    const defaultModePin = p.careMode === "rawat_jalan"
+      ? "Rawat Jalan (Cek 1×/hari)"
+      : (p.careMode === "rumah" ? "Istirahat di Rumah / Cabang" : "");
+    const locNote = malamChecked?.locationNote || pagiChecked?.locationNote || prevLc.locationNote || defaultModePin;
     const isOneLineRecovery = /masa\s+pemulihan|sudah\s+sehat/i.test(locNote) && !kelPagi && !kelMalam;
 
     buckets[section].push({
@@ -521,7 +592,9 @@ export function buildDailyAppDoctorSbar({
   for (const p of activePatients) {
     if (p.status !== "aktif") continue;
     const { pagi, malam } = getPatientTodayShifts(p, todayReport, dateIso);
-    const latest = malam || pagi || p.latestCheckin || {};
+    const pagiChecked = pagi && !pagi.skipped ? pagi : null;
+    const malamChecked = malam && !malam.skipped ? malam : null;
+    const latest = malamChecked || pagiChecked || p.latestCheckin || {};
     const ews = computeEwsNews2(latest);
     const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
     const hariKe = (todayReport?.entries?.[p.id]?.hariKe) || (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1));
@@ -545,10 +618,14 @@ export function buildDailyAppDoctorSbar({
     if (p.pantangan) bgParts.push(`Pantangan: ${p.pantangan}`);
     if (latest.hasilBerobat) bgParts.push(`Hasil Dokter/Lab: ${cleanMedicalText(latest.hasilBerobat)}`);
     if (ep2026 >= 2) bgParts.push(`Frekuensi 2026: ${ep2026}× sakit`);
+    if (p.careMode === "rawat_jalan") bgParts.push("Kategori: Rawat Jalan (1×/hari)");
+    else if (p.careMode === "rumah") bgParts.push("Kategori: Istirahat di Rumah / Cabang");
 
     const ttvParts = [];
-    if (pagi) ttvParts.push(`Pagi: ${fmtTtvShort(pagi) || "belum ukur"}`);
-    if (malam) ttvParts.push(`Malam: ${fmtTtvShort(malam) || "belum ukur"}`);
+    if (pagi?.skipped) ttvParts.push(`Pagi: Tidak dicek (${pagi.skipReason || "Rawat jalan"})`);
+    else if (pagi) ttvParts.push(`Pagi: ${fmtTtvShort(pagi) || "belum ukur"}`);
+    if (malam?.skipped) ttvParts.push(`Malam: Tidak dicek (${malam.skipReason || "Rawat jalan"})`);
+    else if (malam) ttvParts.push(`Malam: ${fmtTtvShort(malam) || "belum ukur"}`);
     if (!ttvParts.length) ttvParts.push(fmtTtvShort(latest) || "Belum dicek hari ini");
 
     const penParts = [];

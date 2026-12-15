@@ -4025,3 +4025,43 @@ button, select, input, textarea {
   color: #9A3412;
   border-color: #FDBA74;
 }
+
+/* ==================== RAWAT JALAN & LEWATI SHIFT (STANDAR RS) ==================== */
+.pill-care-rawat_inap {
+  background: #F1F5F9;
+  color: #334155;
+  border: 1px solid #CBD5E1;
+  cursor: pointer;
+}
+.pill-care-rawat_jalan {
+  background: #E0F2FE;
+  color: #0369A1;
+  border: 1px solid #7DD3FC;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pill-care-rumah {
+  background: #F3E8FF;
+  color: #6D28D9;
+  border: 1px solid #C4B5FD;
+  font-weight: 800;
+  cursor: pointer;
+}
+.rs-shift-slot.is-skipped {
+  background: #F0F9FF;
+  border-color: #BAE6FD;
+}
+.rs-shift-slot.is-stepdown {
+  background: #F8FAFC;
+  border: 1px dashed #94A3B8;
+}
+.rs-slot-btn.is-skip {
+  background: #F1F5F9;
+  color: #475569;
+  border: 1px solid #CBD5E1;
+}
+.rs-slot-btn.is-skip:hover {
+  background: #E0F2FE;
+  color: #0369A1;
+  border-color: #7DD3FC;
+}

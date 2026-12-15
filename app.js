@@ -52,14 +52,17 @@ import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
   PERKEMBANGAN_QUICK_TAGS,
+  CARE_MODES,
+  SKIP_SHIFT_REASONS,
   cleanMedicalText,
   computeEwsNews2,
   inferTindakanTags,
   getPatientTodayShifts,
+  getShiftResolution,
   buildDailyAppWaPengasuh,
   buildDailyAppDoctorSbar,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=38";
+} from "./clinical-rs.js?v=45";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -280,8 +283,8 @@ function isCheckedThisShift(p) {
   const viewIso = state.viewDateIso || state.todayIso;
   const rep = state.dailyReports.find(d => d.date === viewIso) || null;
   const shifts = getPatientTodayShifts(p, rep, viewIso);
-  if (state.currentShift === "Pagi" && shifts.pagi) return true;
-  if (state.currentShift === "Malam" && shifts.malam) return true;
+  const res = getShiftResolution(p, shifts, state.currentShift);
+  if (res.done) return true;
   const lsc = p.lastShiftChecked;
   if (!lsc) return false;
   return lsc.date === viewIso && lsc.shift === state.currentShift;
@@ -815,29 +818,36 @@ function renderDashboard() {
   if (dateInput && dateInput.value !== viewIso) dateInput.value = viewIso;
   document.getElementById("btnDashBackToday")?.classList.toggle("hidden", isViewingToday);
 
-  // Shift Progress (Dual Pagi + Malam Hospital Rounding for selected viewIso)
+  // Shift Progress (Dual Pagi + Malam Hospital Rounding for selected viewIso — supports Rawat Jalan 1x/hr & Lewati Shift)
   const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   let pagiDone = 0;
   let malamDone = 0;
+  let physicalCheckedCount = 0;
+  let ttvVerifiedCount = 0;
+  let rawatJalanSkippedCount = 0;
+
   active.forEach(p => {
     const sh = getPatientTodayShifts(p, todayRep, viewIso);
-    if (sh.pagi) pagiDone += 1;
-    if (sh.malam) malamDone += 1;
+    const resPagi = getShiftResolution(p, sh, "Pagi");
+    const resMalam = getShiftResolution(p, sh, "Malam");
+    if (resPagi.done) pagiDone += 1;
+    if (resMalam.done) malamDone += 1;
+
+    const curRes = state.currentShift === "Pagi" ? resPagi : resMalam;
+    if (curRes.mode === "checked") {
+      physicalCheckedCount += 1;
+      const cur = curRes.snap;
+      if (cur && (cur.suhu != null || cur.sistolik != null || cur.nadi != null)) ttvVerifiedCount += 1;
+    } else if (curRes.done) {
+      rawatJalanSkippedCount += 1;
+    }
   });
 
-  const checkedShift = active.filter(p => {
-    const sh = getPatientTodayShifts(p, todayRep, viewIso);
-    return state.currentShift === "Pagi" ? Boolean(sh.pagi) : Boolean(sh.malam);
-  });
-  const ttvVerifiedCount = checkedShift.filter(p => {
-    const sh = getPatientTodayShifts(p, todayRep, viewIso);
-    const cur = state.currentShift === "Pagi" ? sh.pagi : sh.malam;
-    return Boolean(cur && (cur.suhu != null || cur.sistolik != null || cur.nadi != null));
-  }).length;
-  const pct = active.length ? Math.round((checkedShift.length / active.length) * 100) : 0;
+  const resolvedShiftCount = physicalCheckedCount + rawatJalanSkippedCount;
+  const pct = active.length ? Math.round((resolvedShiftCount / active.length) * 100) : 0;
 
   document.getElementById("progressTitle").textContent = `Visit Harian RS — Shift ${state.currentShift} (${formatDateId(viewIso)})`;
-  document.getElementById("progressPct").textContent = `${checkedShift.length}/${active.length} (${pct}%)`;
+  document.getElementById("progressPct").textContent = `${resolvedShiftCount}/${active.length} (${pct}%)`;
   document.getElementById("progressFill").style.width = `${pct}%`;
 
   // Helpful hint banner when today has 0 checks yet but yesterday / recent imported date has data!
@@ -865,11 +875,12 @@ function renderDashboard() {
     `;
   }
 
-  const missingTtvCount = checkedShift.length - ttvVerifiedCount;
-  const notCheckedYet = active.length - checkedShift.length;
+  const missingTtvCount = physicalCheckedCount - ttvVerifiedCount;
+  const notCheckedYet = active.length - resolvedShiftCount;
   document.getElementById("progressFoot").innerHTML = `
     <span>✅ <strong>${ttvVerifiedCount}</strong> TTV Lengkap</span>
     ${missingTtvCount > 0 ? `<span style="color:#B45309">⚠️ <strong>${missingTtvCount}</strong> Dicek tanpa angka TTV</span>` : ""}
+    ${rawatJalanSkippedCount > 0 ? `<span style="color:#0369A1">🚶 <strong>${rawatJalanSkippedCount}</strong> Rawat Jalan / Tidak Dicek</span>` : ""}
     <span>⏳ <strong>${notCheckedYet}</strong> Belum dicek shift ${state.currentShift}</span>
   `;
 
@@ -912,6 +923,7 @@ function renderDashboard() {
     if (state.currentFilter === "hijau") return p.status === "aktif" && p.triage === "hijau";
     if (state.currentFilter === "klaster") return p.status === "aktif" && p.isCluster;
     if (state.currentFilter === "sembuh") return p.status === "sembuh";
+    if (state.currentFilter === "rawat_jalan") return p.status === "aktif" && (p.careMode === "rawat_jalan" || p.careMode === "rumah");
     if (state.currentFilter === "belum_cek") return p.status === "aktif" && !isCheckedThisShift(p);
     return true;
   });
@@ -950,7 +962,9 @@ function renderPatientCard(p) {
   const viewIso = state.viewDateIso || state.todayIso;
   const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const todayShifts = getPatientTodayShifts(p, todayRep, viewIso);
-  const latest = todayShifts.malam || todayShifts.pagi || p.latestCheckin || {};
+  const pagiReal = todayShifts.pagi && !todayShifts.pagi.skipped ? todayShifts.pagi : null;
+  const malamReal = todayShifts.malam && !todayShifts.malam.skipped ? todayShifts.malam : null;
+  const latest = malamReal || pagiReal || p.latestCheckin || {};
   const hariKe = getEffectiveHariKeForDate(p, viewIso);
   const viewMonthStart = viewIso && viewIso.length >= 7 ? `${viewIso.slice(0, 7)}-01` : "";
   const onsetIso = (p.status === "aktif" && viewMonthStart && hariKe > 1)
@@ -999,11 +1013,20 @@ function renderPatientCard(p) {
     ? `<span class="pill pill-pengurus">👔 Pengurus</span>`
     : `<span class="pill pill-santri">🎓 Santri</span>`;
   const pondokPill = `<span class="pill pill-pondok">🏛️ ${esc(pondokRole)}</span>`;
+  const cmKey = CARE_MODES[p.careMode] ? p.careMode : "rawat_inap";
+  const cmObj = CARE_MODES[cmKey];
+  const careModePill = p.status === "aktif"
+    ? (canWriteClinical()
+        ? `<button type="button" class="pill pill-care-${cmKey}" onclick="app.cyclePatientCareMode('${esc(p.id)}')" title="${esc(cmObj.desc)} — Ketuk untuk ganti kategori perawatan">${esc(cmObj.shortLabel)} ↻</button>`
+        : `<span class="pill pill-care-${cmKey}" title="${esc(cmObj.desc)}">${esc(cmObj.shortLabel)}</span>`)
+    : "";
 
-  // Hospital Dual-Shift Rounding Strip (Pagi + Malam side by side)
-  const fmtShiftSlot = (shiftName, snap) => {
+  // Hospital Dual-Shift Rounding Strip (Pagi + Malam side by side — supports Rawat Jalan 1x/hr & Lewati Shift)
+  const fmtShiftSlot = (shiftName) => {
     const ico = shiftName === "Pagi" ? "☀️" : "🌙";
-    if (snap) {
+    const res = getShiftResolution(p, todayShifts, shiftName);
+    if (res.mode === "checked") {
+      const snap = res.snap;
       const ttvBrief = [snap.suhu != null ? `${snap.suhu}°C` : "", snap.sistolik ? `${snap.sistolik}/${snap.diastolik}` : ""].filter(Boolean).join(" • ");
       return `
         <div class="rs-shift-slot is-done">
@@ -1015,18 +1038,52 @@ function renderPatientCard(p) {
         </div>
       `;
     }
+    if (res.mode === "skipped") {
+      const snap = res.snap;
+      return `
+        <div class="rs-shift-slot is-skipped">
+          <div class="rs-shift-slot-top">
+            <span>${ico} <strong>${shiftName}</strong> ⏭️ Tidak Dicek</span>
+            ${canWriteClinical() ? `
+              <div style="display:flex;gap:4px;">
+                <button type="button" class="rs-slot-btn" onclick="app.openSkipShiftModal('${esc(p.id)}','${shiftName}')" title="Ubah alasan">✏️</button>
+                <button type="button" class="rs-slot-btn is-primary" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">+ Cek</button>
+              </div>
+            ` : ""}
+          </div>
+          <div class="rs-shift-slot-body">${esc(snap.skipReason || "Rawat jalan / tidak di tempat")}</div>
+        </div>
+      `;
+    }
+    if (res.mode === "auto_1x" || res.mode === "auto_rumah") {
+      const badgeTxt = res.mode === "auto_1x" ? "🌿 Cukup 1×/hr" : "🏡 Rumah / Cabang";
+      return `
+        <div class="rs-shift-slot is-stepdown">
+          <div class="rs-shift-slot-top">
+            <span>${ico} <strong>${shiftName}</strong> ${badgeTxt}</span>
+            ${canWriteClinical() ? `<button type="button" class="rs-slot-btn" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">+ Cek</button>` : ""}
+          </div>
+          <div class="rs-shift-slot-body">${esc(res.label)}</div>
+        </div>
+      `;
+    }
     return `
       <div class="rs-shift-slot is-pending">
         <div class="rs-shift-slot-top">
           <span>${ico} <strong>${shiftName}</strong> ⏳ Belum dicek</span>
-          ${canWriteClinical() ? `<button type="button" class="rs-slot-btn is-primary" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">+ Cek ${shiftName}</button>` : ""}
+          ${canWriteClinical() ? `
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="rs-slot-btn is-skip" onclick="app.openSkipShiftModal('${esc(p.id)}','${shiftName}')" title="Catat tidak dicek (Rawat jalan / pergi / di cabang lain)">⏭️ Lewati</button>
+              <button type="button" class="rs-slot-btn is-primary" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">+ Cek ${shiftName}</button>
+            </div>
+          ` : ""}
         </div>
       </div>
     `;
   };
 
   const dualRoundingHtml = p.status === "aktif"
-    ? `<div class="rs-shift-grid">${fmtShiftSlot("Pagi", todayShifts.pagi)}${fmtShiftSlot("Malam", todayShifts.malam)}</div>`
+    ? `<div class="rs-shift-grid">${fmtShiftSlot("Pagi")}${fmtShiftSlot("Malam")}</div>`
     : `<div class="p-audit" style="margin-top:8px;">✅ Sembuh: <strong>${formatDateId(p.dischargedDate || p.lastSeen)}</strong> • ${p.checkinCount || 0}x cek</div>`;
 
   return `
@@ -1035,7 +1092,7 @@ function renderPatientCard(p) {
         <div>
           <div class="p-name">${esc(p.name)} <span class="mono muted-sm" style="font-size:10.5px;font-weight:600;">${esc(p.id)}</span></div>
           <div class="p-sub">${esc(pondokRole)} • ${esc(p.divisi)}</div>
-          <div class="p-demo-pills">${genderPill}${rolePill}${pondokPill}</div>
+          <div class="p-demo-pills">${genderPill}${rolePill}${pondokPill}${careModePill}</div>
         </div>
         <div class="p-badges">
           <span class="pill pill-${p.triage}">${triageLabel}</span>
@@ -4788,6 +4845,7 @@ async function submitCheckin(e) {
       ...(p.pantangan ? { pantangan: p.pantangan } : {}),
       ...(p.golDarah ? { golDarah: p.golDarah } : {}),
       ...(p.biodata ? { biodata: p.biodata } : {}),
+      ...(p.careMode ? { careMode: p.careMode } : {}),
       firstSeen: p.firstSeen,
       lastSeen: effectiveLastSeen,
       triage,
@@ -4862,6 +4920,136 @@ async function submitCheckin(e) {
     showToast("❌ Gagal menyimpan: " + err.message);
   } finally {
     btn.disabled = false;
+  }
+}
+
+// ==================== LEWATI SHIFT (RAWAT JALAN / TIDAK DI TEMPAT) & CARE MODE ====================
+function openSkipShiftModal(patientId, shiftName) {
+  if (!canWriteClinical()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) return;
+  const targetIso = state.viewDateIso || state.todayIso;
+  const existingDay = state.dailyReports.find(d => d.date === targetIso);
+  const existingEntry = existingDay?.entries?.[p.id] || {};
+  const existingSnap = shiftName === "Pagi" ? existingEntry.pagi : existingEntry.malam;
+
+  document.getElementById("skipPatientId").value = p.id;
+  document.getElementById("skipShiftName").value = shiftName;
+  document.getElementById("skipModalTitle").textContent = `⏭️ Shift ${shiftName} Tidak Dicek — ${p.name}`;
+  document.getElementById("skipModalSub").textContent = `Tanggal ${formatDateId(targetIso)} • Tercatat rapi di Visit Harian & Laporan WA`;
+  document.getElementById("skipReasonInput").value = existingSnap?.skipReason || SKIP_SHIFT_REASONS[0];
+  document.getElementById("skipCareModeSelect").value = CARE_MODES[p.careMode] ? p.careMode : "rawat_inap";
+
+  const chipsEl = document.getElementById("skipReasonChips");
+  if (chipsEl) {
+    chipsEl.innerHTML = SKIP_SHIFT_REASONS.map(r => `
+      <button type="button" class="quick-tag-chip" onclick="app.pickSkipReason('${esc(r.replace(/'/g, "\\'"))}')">${esc(r)}</button>
+    `).join("");
+  }
+  document.getElementById("modalSkipShift").classList.remove("hidden");
+}
+
+function pickSkipReason(reason) {
+  const inp = document.getElementById("skipReasonInput");
+  if (inp) inp.value = reason;
+  const sel = document.getElementById("skipCareModeSelect");
+  if (sel) {
+    if (/cukup cek 1×|rawat jalan/i.test(reason)) sel.value = "rawat_jalan";
+    else if (/istirahat di rumah|izin pulang|cabang lain/i.test(reason)) sel.value = "rumah";
+  }
+}
+
+async function submitSkipShift(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSaveSkipShift");
+  btn.disabled = true;
+  try {
+    const pid = document.getElementById("skipPatientId").value;
+    const shiftVal = document.getElementById("skipShiftName").value || state.currentShift;
+    const skipReason = (document.getElementById("skipReasonInput").value || "").trim().slice(0, 180);
+    const nextCareMode = document.getElementById("skipCareModeSelect").value || "rawat_inap";
+    const p = state.patients.find(x => x.id === pid);
+    if (!p || !skipReason) throw new Error("Alasan wajib diisi.");
+
+    const targetIso = state.viewDateIso || state.todayIso;
+    const timeStr = nowTimeStr();
+    const existingDay = state.dailyReports.find(d => d.date === targetIso);
+    const mergedEntries = { ...(existingDay?.entries || {}) };
+    const prevEntry = mergedEntries[p.id] || {};
+    const prevShifts = prevEntry.shifts || [];
+    const hariKe = getEffectiveHariKeForDate(p, targetIso);
+
+    const skippedSnap = {
+      skipped: true,
+      skipReason,
+      time: timeStr,
+      petugas: state.profile.name.slice(0, 80)
+    };
+    mergedEntries[p.id] = {
+      ...prevEntry,
+      patientId: p.id,
+      name: p.name,
+      divisi: p.divisi,
+      keluhan: prevEntry.keluhan || (p.latestCheckin?.keluhan || "-").slice(0, 140),
+      hariKe: prevEntry.hariKe || hariKe,
+      shifts: Array.from(new Set([...prevShifts, shiftVal])),
+      ...(shiftVal === "Pagi" ? { pagi: skippedSnap } : { malam: skippedSnap })
+    };
+    const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), shiftVal]));
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "dailyReports", targetIso), {
+      date: targetIso,
+      day: parseInt(targetIso.slice(8, 10), 10),
+      totalSakit: Object.keys(mergedEntries).length,
+      shifts: mergedShifts,
+      entries: mergedEntries,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    batch.set(doc(db, "patients", p.id), {
+      careMode: nextCareMode,
+      lastShiftChecked: {
+        date: targetIso,
+        shift: shiftVal,
+        time: timeStr,
+        petugas: state.profile.name,
+        ttvVerified: false,
+        skipped: true
+      },
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    }, { merge: true });
+    await batch.commit();
+
+    closeModal("modalSkipShift");
+    showToast(`⏭️ Shift ${shiftVal} ${p.name} dicatat: ${skipReason}`);
+  } catch (err) {
+    console.error("Skip shift error:", err);
+    showToast("❌ Gagal menyimpan status shift: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function cyclePatientCareMode(patientId) {
+  if (!canWriteClinical()) return;
+  const p = state.patients.find(x => x.id === patientId);
+  if (!p) return;
+  const order = ["rawat_inap", "rawat_jalan", "rumah"];
+  const curIdx = order.indexOf(p.careMode || "rawat_inap");
+  const nextKey = order[(curIdx + 1) % order.length];
+  const nextObj = CARE_MODES[nextKey];
+  try {
+    await setDoc(doc(db, "patients", p.id), {
+      careMode: nextKey,
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    }, { merge: true });
+    showToast(`${nextObj.shortLabel} — ${p.name}: ${nextObj.desc}`);
+  } catch (err) {
+    console.error("Care mode update error:", err);
+    showToast("❌ Gagal mengubah kategori perawatan: " + err.message);
   }
 }
 
@@ -5239,6 +5427,7 @@ async function submitDischarge(e) {
       ...(p.pantangan ? { pantangan: p.pantangan } : {}),
       ...(p.golDarah ? { golDarah: p.golDarah } : {}),
       ...(p.biodata ? { biodata: p.biodata } : {}),
+      ...(p.careMode ? { careMode: p.careMode } : {}),
       firstSeen: p.firstSeen,
       lastSeen: state.todayIso,
       triage: "sembuh",
@@ -5492,6 +5681,7 @@ window.app = {
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,
   printRakerPdf, exportRakerCsv,
   openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
+  openSkipShiftModal, pickSkipReason, submitSkipShift, cyclePatientCareMode,
   openNewPatientModal, searchNewPatientRm, pickNewPatientRm, openNewPatientFromRm, onNewPatientGroupChange, submitNewPatient,
   openDischargeModal, submitDischarge, reactivatePatient, deletePatientRecord,
   openStaffModal, addAllowedUser, removeAllowedUser,

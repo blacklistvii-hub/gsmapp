@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=41" />
+  <link rel="stylesheet" href="styles.css?v=45" />
 </head>
 <body>
 
@@ -198,6 +198,7 @@
             <button class="chip" data-filter="kuning" onclick="app.setFilter('kuning')">🟡 Kuning</button>
             <button class="chip" data-filter="hijau" onclick="app.setFilter('hijau')">🟢 Hijau</button>
             <button class="chip" data-filter="belum_cek" onclick="app.setFilter('belum_cek')">⏳ Belum Cek Shift Ini</button>
+            <button class="chip" data-filter="rawat_jalan" onclick="app.setFilter('rawat_jalan')">🚶 Rawat Jalan</button>
             <button class="chip" data-filter="klaster" onclick="app.setFilter('klaster')">🦟 Klaster</button>
             <button class="chip" data-filter="sembuh" onclick="app.setFilter('sembuh')">✅ Sembuh</button>
           </div>
@@ -2124,6 +2125,48 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: LEWATI SHIFT / RAWAT JALAN / TIDAK DI TEMPAT ==================== -->
+  <div id="modalSkipShift" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalSkipShift')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:520px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="skipModalTitle">⏭️ Catat Shift Tidak Dicek</h3>
+          <div class="muted-sm" id="skipModalSub">Agar laporan tetap jujur &amp; progress visit tidak dianggap bolong</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalSkipShift')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitSkipShift(event)">
+        <input type="hidden" id="skipPatientId" />
+        <input type="hidden" id="skipShiftName" />
+
+        <div class="form-group">
+          <label>Pilih Alasan Cepat (1-Klik):</label>
+          <div id="skipReasonChips" class="quick-tags-wrap" style="margin-top:4px;"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Keterangan Alasan Tidak Dicek *</label>
+          <input type="text" id="skipReasonInput" required maxlength="180" placeholder="Contoh: Rawat jalan — sedang amal sholeh di cabang Rasau Jaya" />
+        </div>
+
+        <div class="form-group" style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:10px 12px;">
+          <label style="color:#065F46;margin-bottom:4px;">Kategori Perawatan Pasien Ini (Standar RS):</label>
+          <select id="skipCareModeSelect">
+            <option value="rawat_inap">🛏️ Tetap Pantau Penuh (Wajib cek 2×/hari: Pagi &amp; Malam)</option>
+            <option value="rawat_jalan">🚶 Ubah ke Rawat Jalan (Kondisi membaik — cukup cek 1×/hari)</option>
+            <option value="rumah">🏡 Ubah ke Istirahat di Rumah / Cabang (Pantau berkala)</option>
+          </select>
+          <small class="ref-hint" style="color:#047857;">Pasien Rawat Jalan yang sudah dicek 1× pada hari ini tidak akan ditandai "Belum dicek" pada shift satunya.</small>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalSkipShift')">Batal</button>
+          <button type="submit" id="btnSaveSkipShift" class="btn-primary">✅ Simpan Status Shift</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Print-only Container: Bulk 1-Page-Per-Santri Parent IMT Reports -->
   <div id="imtBulkPrintSheet" class="imt-bulk-print-sheet" aria-hidden="true"></div>
 
@@ -2134,6 +2177,6 @@
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
   <script src="imt-archive-2026.js?v=43"></script>
-  <script type="module" src="app.js?v=44"></script>
+  <script type="module" src="app.js?v=45"></script>
 </body>
 </html>
