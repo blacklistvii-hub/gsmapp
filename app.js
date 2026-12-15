@@ -47,7 +47,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=38";
+} from "./wa-import.js?v=47";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -814,13 +814,24 @@ function syncClockDateIfRolledOver() {
 // ==================== RENDER DASHBOARD ====================
 function renderDashboard() {
   const patients = state.patients;
-  const active = patients.filter(p => p.status === "aktif");
+  const viewIso = state.viewDateIso || state.todayIso;
+  const isViewingToday = viewIso === state.todayIso;
+  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const dayEntryIds = new Set(Object.keys(todayRep?.entries || {}));
+
+  // When viewing a past date (e.g. 14 Des while today is 15 Des), also include patients recorded
+  // in dailyReports[viewIso] even if they were marked "sembuh" on a later date!
+  const isActiveOnViewDate = (p) => {
+    if (p.status === "aktif") return true;
+    if (!isViewingToday && dayEntryIds.has(p.id)) return true;
+    return false;
+  };
+
+  const active = patients.filter(isActiveOnViewDate);
   const merah = active.filter(p => p.triage === "merah");
   const kuning = active.filter(p => p.triage === "kuning");
   const hijau = active.filter(p => p.triage === "hijau");
   const sembuh = patients.filter(p => p.status === "sembuh");
-  const viewIso = state.viewDateIso || state.todayIso;
-  const isViewingToday = viewIso === state.todayIso;
 
   document.getElementById("shiftDateHeading").textContent = `${formatFullDayDateId(viewIso)} • Shift ${state.currentShift}${isViewingToday ? "" : " (Arsip Tanggal)"}`;
   document.getElementById("shiftWindowMeta").textContent =
@@ -852,7 +863,6 @@ function renderDashboard() {
   }
 
   // Shift Progress (Dual Pagi + Malam Hospital Rounding for selected viewIso — supports Rawat Jalan 1x/hr & Lewati Shift)
-  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   let pagiDone = 0;
   let malamDone = 0;
   let physicalCheckedCount = 0;
@@ -950,14 +960,14 @@ function renderDashboard() {
   document.getElementById("btnClearSearch").classList.toggle("hidden", !q);
 
   let list = patients.filter(p => {
-    if (state.currentFilter === "aktif") return p.status === "aktif";
-    if (state.currentFilter === "merah") return p.status === "aktif" && p.triage === "merah";
-    if (state.currentFilter === "kuning") return p.status === "aktif" && p.triage === "kuning";
-    if (state.currentFilter === "hijau") return p.status === "aktif" && p.triage === "hijau";
-    if (state.currentFilter === "klaster") return p.status === "aktif" && p.isCluster;
+    if (state.currentFilter === "aktif") return isActiveOnViewDate(p);
+    if (state.currentFilter === "merah") return isActiveOnViewDate(p) && p.triage === "merah";
+    if (state.currentFilter === "kuning") return isActiveOnViewDate(p) && p.triage === "kuning";
+    if (state.currentFilter === "hijau") return isActiveOnViewDate(p) && p.triage === "hijau";
+    if (state.currentFilter === "klaster") return isActiveOnViewDate(p) && p.isCluster;
     if (state.currentFilter === "sembuh") return p.status === "sembuh";
-    if (state.currentFilter === "rawat_jalan") return p.status === "aktif" && (p.careMode === "rawat_jalan" || p.careMode === "rumah");
-    if (state.currentFilter === "belum_cek") return p.status === "aktif" && !isCheckedThisShift(p);
+    if (state.currentFilter === "rawat_jalan") return isActiveOnViewDate(p) && (p.careMode === "rawat_jalan" || p.careMode === "rumah");
+    if (state.currentFilter === "belum_cek") return isActiveOnViewDate(p) && !isCheckedThisShift(p);
     return true;
   });
 
@@ -1115,7 +1125,7 @@ function renderPatientCard(p) {
     `;
   };
 
-  const dualRoundingHtml = p.status === "aktif"
+  const dualRoundingHtml = (p.status === "aktif" || Boolean(todayShifts.pagi || todayShifts.malam))
     ? `<div class="rs-shift-grid">${fmtShiftSlot("Pagi")}${fmtShiftSlot("Malam")}</div>`
     : `<div class="p-audit" style="margin-top:8px;">✅ Sembuh: <strong>${formatDateId(p.dischargedDate || p.lastSeen)}</strong> • ${p.checkinCount || 0}x cek</div>`;
 

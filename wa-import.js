@@ -811,6 +811,7 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
           ...(ex?.pantangan ? { pantangan: ex.pantangan } : {}),
           ...(ex?.golDarah ? { golDarah: ex.golDarah } : {}),
           ...(ex?.biodata ? { biodata: ex.biodata } : {}),
+          ...(ex?.careMode ? { careMode: ex.careMode } : {}),
           firstSeen,
           lastSeen: lastImp.date,
           triage: ev.triage,
@@ -878,6 +879,7 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
           ...(p.pantangan ? { pantangan: p.pantangan } : {}),
           ...(p.golDarah ? { golDarah: p.golDarah } : {}),
           ...(p.biodata ? { biodata: p.biodata } : {}),
+          ...(p.careMode ? { careMode: p.careMode } : {}),
           firstSeen: p.firstSeen,
           lastSeen: latestReport.isoDate,
           triage: "sembuh",
@@ -988,79 +990,150 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
 
   const namaRe = /^[-•–*]?\s*\*?\s*nama\s*\*?\s*[:;]\s*\*?\s*(.+)$/i;
   const quickFieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+(?:pagi|malam|awal|hari\s+ini))?|penanganan(?:\s+(?:pagi|malam|awal|yg\s+telah\s+diberikan))?|tensi(?:\s+(?:pagi|malam))?|suhu(?:\s+(?:pagi|malam))?|perkembangan(?:\s+(?:pagi|malam))?|keterangan|catatan|note|hasil\s+berobat|hasil\s+lab|pantangan|asam\s+urat)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
+  const bareFieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+(?:pagi|malam|awal))?|penanganan(?:\s+(?:pagi|malam|awal))?|tensi(?:\s+(?:pagi|malam))?|suhu(?:\s+(?:pagi|malam))?|perkembangan(?:\s+(?:pagi|malam))?|keterangan|catatan|note|hasil\s+berobat|pantangan)\s*\*?$/i;
+  const nonNameLineRe = /^(?:data\s+pengecekan|update\s+data|rekap|\d{1,2}\s+[a-z]+|\d+\s*hari|suhu\b|tensi\b|sudah\b|belum\b|alhamdulil+ah\b|masih\b|tidak\b|baru\b|obat\b|demam\b|batuk\b|pilek\b|pusing\b|mual\b|sakit\b|kaki\b|tangan\b)/i;
+
+  const findNextNonEmpty = (idx) => {
+    for (let j = idx + 1; j < lines.length; j++) {
+      const t = lines[j].trim();
+      if (t) return t;
+    }
+    return "";
+  };
+
+  const makeEntry = (rawNm) => {
+    const cleanedNm = rawNm.replace(/\*+/g, "").replace(/^\d+\.\s*/, "").trim();
+    const nameClean = cleanName(cleanedNm);
+    const key = canonicalKey(nameClean);
+    return {
+      rawName: cleanedNm,
+      name: PREFERRED_NAMES[key] || (nameClean.charAt(0).toUpperCase() + nameClean.slice(1)),
+      key,
+      group: "Umum",
+      divisi: "",
+      locationNote: "",
+      keluhan: "",
+      penanganan: "",
+      keterangan: "",
+      suhuRaw: "",
+      tensiRaw: "",
+      asamUratRaw: "",
+      hasilBerobat: "",
+      perkembangan: "",
+      catatan: "",
+      pantangan: "",
+      lastField: null,
+      lastFieldEmpty: false
+    };
+  };
+
+  const mapFieldTarget = (fk) => {
+    if (fk.startsWith("keluhan")) return "keluhan";
+    if (fk.startsWith("penanganan")) return "penanganan";
+    if (fk.startsWith("tensi")) return "tensiRaw";
+    if (fk.startsWith("suhu")) return "suhuRaw";
+    if (fk.startsWith("perkembangan")) return "perkembangan";
+    if (fk.startsWith("keterangan")) return "keterangan";
+    if (fk.startsWith("hasil")) return "hasilBerobat";
+    if (fk.startsWith("pantangan")) return "pantangan";
+    if (fk.startsWith("asam urat")) return "asamUratRaw";
+    if (fk === "catatan" || fk === "note") return "catatan";
+    return null;
+  };
 
   const rawEntries = [];
   let current = null;
+  let prevWasBlank = true;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
-    if (!line) continue;
+    if (!line) {
+      prevWasBlank = true;
+      continue;
+    }
 
     const nm = line.match(namaRe);
     if (nm) {
       if (current) rawEntries.push(current);
-      const rawNm = nm[1].replace(/\*+/g, "").trim();
-      const nameClean = cleanName(rawNm);
-      const key = canonicalKey(nameClean);
-      current = {
-        rawName: rawNm,
-        name: PREFERRED_NAMES[key] || (nameClean.charAt(0).toUpperCase() + nameClean.slice(1)),
-        key,
-        group: "Umum",
-        divisi: "",
-        locationNote: "",
-        keluhan: "",
-        penanganan: "",
-        keterangan: "",
-        suhuRaw: "",
-        tensiRaw: "",
-        asamUratRaw: "",
-        hasilBerobat: "",
-        perkembangan: "",
-        catatan: "",
-        pantangan: "",
-        lastField: null
-      };
+      current = makeEntry(nm[1]);
+      prevWasBlank = false;
       continue;
     }
 
-    if (!current) continue;
-
     const fm = line.match(quickFieldRe);
     if (fm) {
+      if (!current) { prevWasBlank = false; continue; }
       const fk = fm[1].toLowerCase().replace(/\s+/g, " ").trim();
       const fv = fm[2].replace(/^\*+|\*+$/g, "").trim();
-      let target = null;
-      if (fk.startsWith("keluhan")) target = "keluhan";
-      else if (fk.startsWith("penanganan")) target = "penanganan";
-      else if (fk.startsWith("tensi")) target = "tensiRaw";
-      else if (fk.startsWith("suhu")) target = "suhuRaw";
-      else if (fk.startsWith("perkembangan")) target = "perkembangan";
-      else if (fk.startsWith("keterangan")) target = "keterangan";
-      else if (fk.startsWith("hasil")) target = "hasilBerobat";
-      else if (fk.startsWith("pantangan")) target = "pantangan";
-      else if (fk.startsWith("asam urat")) target = "asamUratRaw";
-      else if (fk === "catatan" || fk === "note") target = "catatan";
+      const target = mapFieldTarget(fk);
 
       if (target) {
         if (fv && fv !== "-") {
           const niceFv = fv
             .replace(/\balhamdulil+ah\b/gi, "Alhamdulillah")
             .replace(/\bmasi\b/gi, "masih")
+            .replace(/\bdenan\b/gi, "demam")
             .replace(/\bdi\s+lipat\b/gi, "dilipat")
             .replace(/\bpuskemas\b|\bpukesmas\b/gi, "Puskesmas")
+            .replace(/\bflucadek\b/gi, "Flucadex")
             .replace(/\bparasetamol\b/gi, "Paracetamol");
           if (!current[target] || current[target] === "-") current[target] = niceFv;
           else if (!current[target].toLowerCase().includes(niceFv.toLowerCase())) current[target] = `${current[target]}; ${niceFv}`;
+          current.lastFieldEmpty = false;
+        } else {
+          current.lastFieldEmpty = true;
         }
         current.lastField = target;
       }
-    } else if (current.lastField && line.length < 180) {
+      prevWasBlank = false;
+      continue;
+    }
+
+    // Standalone bare field label without colon (e.g., "Catatan" on its own line)
+    const bm = line.match(bareFieldRe);
+    if (bm) {
+      if (current) {
+        const target = mapFieldTarget(bm[1].toLowerCase().replace(/\s+/g, " ").trim());
+        if (target) {
+          current.lastField = target;
+          current.lastFieldEmpty = true;
+        }
+      }
+      prevWasBlank = false;
+      continue;
+    }
+
+    // Bare patient name line without "Nama:" prefix (e.g. "Malika" or "Elsya" followed by "Keluhan Malam: ...")
+    const nextLine = findNextNonEmpty(i);
+    const bareCandidate = line.replace(/^\d+\.\s*/, "").replace(/\*+/g, "").trim();
+    const looksLikeBareName =
+      bareCandidate.length >= 2 &&
+      bareCandidate.length <= 55 &&
+      !/[:;]/.test(bareCandidate) &&
+      !nonNameLineRe.test(bareCandidate) &&
+      quickFieldRe.test(nextLine) &&
+      (prevWasBlank || !current || (!current.lastFieldEmpty && /^[-•–*]?\s*\*?\s*keluhan/i.test(nextLine)));
+
+    if (looksLikeBareName) {
+      if (current) rawEntries.push(current);
+      current = makeEntry(bareCandidate);
+      prevWasBlank = false;
+      continue;
+    }
+
+    if (!current) {
+      prevWasBlank = false;
+      continue;
+    }
+
+    if (current.lastField && line.length < 180) {
       const cont = line.replace(/^[-•–]\s*/, "").replace(/\*/g, "").trim();
       if (cont && cont !== "-") {
         current[current.lastField] = current[current.lastField] ? `${current[current.lastField]} ${cont}` : cont;
+        current.lastFieldEmpty = false;
       }
     }
+    prevWasBlank = false;
   }
   if (current) rawEntries.push(current);
 
