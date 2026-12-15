@@ -4307,14 +4307,25 @@ function setWaAppVersion(ver) {
     : "📋 Versi 2: Format Grup WA (Pagi + Malam, bebas typo) siap!");
 }
 
+function getDischargedStrictlyOnDate(viewIso) {
+  return state.patients.filter(p => {
+    if (p.status !== "sembuh" || !(p.checkinCount > 0)) return false;
+    // STRICT: gunakan tanggal sembuh resmi (dischargedDate) agar hanya muncul di tanggal pengecekan tersebut!
+    const dcIso = (typeof p.dischargedDate === "string" && p.dischargedDate.length === 10)
+      ? p.dischargedDate
+      : p.lastSeen;
+    return dcIso === viewIso;
+  });
+}
+
 function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = false, includeDischargedToday = true } = {}) {
   const viewIso = state.viewDateIso || state.todayIso;
   const active = state.patients.filter(p => p.status === "aktif");
-  const dischargedOnDate = state.patients.filter(p => p.status === "sembuh" && p.checkinCount > 0 && (p.dischargedDate === viewIso || p.lastSeen === viewIso));
+  const dischargedOnDate = getDischargedStrictlyOnDate(viewIso);
   const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const { dailyReports: allDaily } = getRakerMergedDataset();
   if (version === "dokter") {
-    return buildDailyAppDoctorSbar({
+    const out = buildDailyAppDoctorSbar({
       dateIso: viewIso,
       activePatients: active,
       todayReport: todayRep,
@@ -4322,8 +4333,9 @@ function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = fals
       inferPondokRoleFn: inferPondokRole,
       getEffectiveHariKeFn: getEffectiveHariKeForDate
     });
+    return { ...out, viewIso, dischargedCount: dischargedOnDate.length };
   }
-  return buildDailyAppWaPengasuh({
+  const out = buildDailyAppWaPengasuh({
     dateIso: viewIso,
     activePatients: active,
     dischargedPatients: dischargedOnDate,
@@ -4334,6 +4346,7 @@ function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = fals
     onlyCheckedToday,
     includeDischargedToday
   });
+  return { ...out, viewIso, dischargedCount: dischargedOnDate.length };
 }
 
 function renderWaAppReport(forceOverwrite = false) {
@@ -4349,6 +4362,10 @@ function renderWaAppReport(forceOverwrite = false) {
   if (bPng) { bPng.classList.toggle("btn-primary", !isDoc); bPng.classList.toggle("btn-secondary", isDoc); }
   document.getElementById("waAppOptsWrap")?.classList.toggle("hidden", isDoc);
 
+  const lblAppDc = document.getElementById("lblWaAppDischarged");
+  if (lblAppDc) {
+    lblAppDc.textContent = `Sertakan yang sembuh tgl ${formatDateId(res.viewIso).replace(/\s+\d{4}$/, "")} (${res.dischargedCount} org)`;
+  }
   const badge = document.getElementById("waAppCountBadge");
   if (badge) badge.textContent = `${res.count} pasien aktif`;
   const hdr = document.getElementById("waAppDraftHeader");
@@ -4387,6 +4404,10 @@ function refreshDailyWaModalText() {
   if (bDoc) { bDoc.classList.toggle("btn-primary", isDoc); bDoc.classList.toggle("btn-secondary", !isDoc); }
   if (bPng) { bPng.classList.toggle("btn-primary", !isDoc); bPng.classList.toggle("btn-secondary", isDoc); }
   document.getElementById("dailyWaModalOpts")?.classList.toggle("hidden", isDoc);
+  const lblModDc = document.getElementById("lblModalWaDischarged");
+  if (lblModDc) {
+    lblModDc.textContent = `Sertakan yang sembuh tgl ${formatDateId(res.viewIso).replace(/\s+\d{4}$/, "")} (${res.dischargedCount} org)`;
+  }
   document.getElementById("dailyWaModalTitle").textContent = isDoc
     ? `🩺 Versi 1: Crosscheck Dokter (${res.count} pasien)`
     : `📋 Versi 2: Laporan Grup WA (${res.count} pasien)`;
@@ -5779,8 +5800,11 @@ function openDischargeModal(patientId) {
   if (!canWriteClinical()) return;
   const p = state.patients.find(x => x.id === patientId);
   if (!p) return;
+  const targetIso = state.viewDateIso || state.todayIso;
   document.getElementById("dcPatientId").value = p.id;
-  document.getElementById("dcPatientName").textContent = `${p.name} • ${p.divisi} (Hari ke-${getEffectiveHariKe(p)})`;
+  document.getElementById("dcPatientName").textContent = `${p.name} • ${p.divisi} (Hari ke-${getEffectiveHariKeForDate(p, targetIso)})`;
+  const dcDateEl = document.getElementById("dcDate");
+  if (dcDateEl) dcDateEl.value = targetIso;
   document.getElementById("dcNote").value = "";
   document.querySelectorAll('#modalDischarge input[type="checkbox"]').forEach(cb => (cb.checked = false));
   document.getElementById("modalDischarge").classList.remove("hidden");
@@ -5797,7 +5821,8 @@ async function submitDischarge(e) {
     const p = state.patients.find(x => x.id === pid);
     if (!p) return;
 
-    const targetIso = state.viewDateIso || state.todayIso;
+    const dcDateRaw = document.getElementById("dcDate")?.value || "";
+    const targetIso = /^\d{4}-\d{2}-\d{2}$/.test(dcDateRaw) ? dcDateRaw : (state.viewDateIso || state.todayIso);
     const note = (document.getElementById("dcNote").value.trim() || "Memenuhi 3 kriteria sembuh RS, boleh beraktivitas kembali.").slice(0, 350);
     const hariKe = getEffectiveHariKeForDate(p, targetIso);
     const cid = `${targetIso}_${state.currentShift}_DISCHARGE`;
