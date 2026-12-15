@@ -62,7 +62,7 @@ import {
   buildDailyAppWaPengasuh,
   buildDailyAppDoctorSbar,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=45";
+} from "./clinical-rs.js?v=48";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -283,7 +283,7 @@ function isCheckedThisShift(p) {
   const viewIso = state.viewDateIso || state.todayIso;
   const rep = state.dailyReports.find(d => d.date === viewIso) || null;
   const shifts = getPatientTodayShifts(p, rep, viewIso);
-  const res = getShiftResolution(p, shifts, state.currentShift);
+  const res = getShiftResolution(p, shifts, state.currentShift, viewIso);
   if (res.done) return true;
   const lsc = p.lastShiftChecked;
   if (!lsc) return false;
@@ -819,11 +819,23 @@ function renderDashboard() {
   const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const dayEntryIds = new Set(Object.keys(todayRep?.entries || {}));
 
-  // When viewing a past date (e.g. 14 Des while today is 15 Des), also include patients recorded
-  // in dailyReports[viewIso] even if they were marked "sembuh" on a later date!
+  // Determine which patients belong on viewIso:
+  // - Today: all currently active patients.
+  // - Past date (e.g. 14 Des): patients recorded in dailyReports[viewIso] PLUS active patients whose
+  //   CURRENT illness episode had already started on/before viewIso (NEVER patients who only got sick on 15 Des!).
+  const getCurrentEpisodeOnset = (p) => {
+    if (!p?.lastSeen || p.lastSeen.length !== 10) return p?.firstSeen || "";
+    const hk = Math.max(1, parseInt(p.currentHariKe, 10) || 1);
+    return addDaysIso(p.lastSeen, -(hk - 1));
+  };
+
   const isActiveOnViewDate = (p) => {
-    if (p.status === "aktif") return true;
-    if (!isViewingToday && dayEntryIds.has(p.id)) return true;
+    if (isViewingToday) return p.status === "aktif";
+    if (dayEntryIds.has(p.id)) return true;
+    if (p.status === "aktif") {
+      const onset = getCurrentEpisodeOnset(p);
+      if (onset && onset <= viewIso) return true;
+    }
     return false;
   };
 
@@ -862,22 +874,35 @@ function renderDashboard() {
     }).join("");
   }
 
-  // Shift Progress (Dual Pagi + Malam Hospital Rounding for selected viewIso — supports Rawat Jalan 1x/hr & Lewati Shift)
+  // Shift Progress (Dual Pagi + Malam Hospital Rounding for selected viewIso)
+  // Exclude patients already declared Sembuh before a shift from that shift's required target denominator!
   let pagiDone = 0;
+  let pagiTarget = 0;
   let malamDone = 0;
+  let malamTarget = 0;
   let physicalCheckedCount = 0;
   let ttvVerifiedCount = 0;
   let rawatJalanSkippedCount = 0;
+  let dischargedOnShiftCount = 0;
 
   active.forEach(p => {
     const sh = getPatientTodayShifts(p, todayRep, viewIso);
-    const resPagi = getShiftResolution(p, sh, "Pagi");
-    const resMalam = getShiftResolution(p, sh, "Malam");
-    if (resPagi.done) pagiDone += 1;
-    if (resMalam.done) malamDone += 1;
+    const resPagi = getShiftResolution(p, sh, "Pagi", viewIso);
+    const resMalam = getShiftResolution(p, sh, "Malam", viewIso);
+
+    if (resPagi.mode !== "discharged") {
+      pagiTarget += 1;
+      if (resPagi.done) pagiDone += 1;
+    }
+    if (resMalam.mode !== "discharged") {
+      malamTarget += 1;
+      if (resMalam.done) malamDone += 1;
+    }
 
     const curRes = state.currentShift === "Pagi" ? resPagi : resMalam;
-    if (curRes.mode === "checked") {
+    if (curRes.mode === "discharged") {
+      dischargedOnShiftCount += 1;
+    } else if (curRes.mode === "checked") {
       physicalCheckedCount += 1;
       const cur = curRes.snap;
       if (cur && (cur.suhu != null || cur.sistolik != null || cur.nadi != null)) ttvVerifiedCount += 1;
@@ -886,11 +911,12 @@ function renderDashboard() {
     }
   });
 
+  const curShiftTarget = state.currentShift === "Pagi" ? pagiTarget : malamTarget;
   const resolvedShiftCount = physicalCheckedCount + rawatJalanSkippedCount;
-  const pct = active.length ? Math.round((resolvedShiftCount / active.length) * 100) : 0;
+  const pct = curShiftTarget ? Math.round((resolvedShiftCount / curShiftTarget) * 100) : (active.length ? 100 : 0);
 
   document.getElementById("progressTitle").textContent = `Visit Harian RS — Shift ${state.currentShift} (${formatDateId(viewIso)})`;
-  document.getElementById("progressPct").textContent = `${resolvedShiftCount}/${active.length} (${pct}%)`;
+  document.getElementById("progressPct").textContent = `${resolvedShiftCount}/${curShiftTarget} (${pct}%)`;
   document.getElementById("progressFill").style.width = `${pct}%`;
 
   // Helpful hint banner when today has 0 checks yet but yesterday / recent imported date has data!
@@ -913,17 +939,18 @@ function renderDashboard() {
   const dualEl = document.getElementById("progressDualShifts");
   if (dualEl) {
     dualEl.innerHTML = `
-      <span class="dual-shift-pill ${pagiDone === active.length && active.length > 0 ? "is-done" : ""}">☀️ Shift Pagi: <strong>${pagiDone}/${active.length}</strong></span>
-      <span class="dual-shift-pill ${malamDone === active.length && active.length > 0 ? "is-done" : ""}">🌙 Shift Malam: <strong>${malamDone}/${active.length}</strong></span>
+      <span class="dual-shift-pill ${pagiDone === pagiTarget && pagiTarget > 0 ? "is-done" : ""}">☀️ Shift Pagi: <strong>${pagiDone}/${pagiTarget}</strong></span>
+      <span class="dual-shift-pill ${malamDone === malamTarget && malamTarget > 0 ? "is-done" : ""}">🌙 Shift Malam: <strong>${malamDone}/${malamTarget}</strong></span>
     `;
   }
 
   const missingTtvCount = physicalCheckedCount - ttvVerifiedCount;
-  const notCheckedYet = active.length - resolvedShiftCount;
+  const notCheckedYet = Math.max(0, curShiftTarget - resolvedShiftCount);
   document.getElementById("progressFoot").innerHTML = `
     <span>✅ <strong>${ttvVerifiedCount}</strong> TTV Lengkap</span>
     ${missingTtvCount > 0 ? `<span style="color:#B45309">⚠️ <strong>${missingTtvCount}</strong> Dicek tanpa angka TTV</span>` : ""}
     ${rawatJalanSkippedCount > 0 ? `<span style="color:#0369A1">🚶 <strong>${rawatJalanSkippedCount}</strong> Rawat Jalan / Tidak Dicek</span>` : ""}
+    ${dischargedOnShiftCount > 0 ? `<span style="color:#059669">🌿 <strong>${dischargedOnShiftCount}</strong> Sudah Sembuh</span>` : ""}
     <span>⏳ <strong>${notCheckedYet}</strong> Belum dicek shift ${state.currentShift}</span>
   `;
 
@@ -1064,10 +1091,10 @@ function renderPatientCard(p) {
         : `<span class="pill pill-care-${cmKey}" title="${esc(cmObj.desc)}">${esc(cmObj.shortLabel)}</span>`)
     : "";
 
-  // Hospital Dual-Shift Rounding Strip (Pagi + Malam side by side — supports Rawat Jalan 1x/hr & Lewati Shift)
+  // Hospital Dual-Shift Rounding Strip (Pagi + Malam side by side — supports Rawat Jalan 1x/hr, Lewati Shift & Sudah Sembuh)
   const fmtShiftSlot = (shiftName) => {
     const ico = shiftName === "Pagi" ? "☀️" : "🌙";
-    const res = getShiftResolution(p, todayShifts, shiftName);
+    const res = getShiftResolution(p, todayShifts, shiftName, viewIso);
     if (res.mode === "checked") {
       const snap = res.snap;
       const ttvBrief = [snap.suhu != null ? `${snap.suhu}°C` : "", snap.sistolik ? `${snap.sistolik}/${snap.diastolik}` : ""].filter(Boolean).join(" • ");
@@ -1078,6 +1105,16 @@ function renderPatientCard(p) {
             ${canWriteClinical() ? `<button type="button" class="rs-slot-btn" onclick="app.openCheckinModal('${esc(p.id)}','${shiftName}')">✏️ Edit</button>` : ""}
           </div>
           <div class="rs-shift-slot-body">${esc(snap.keluhan || "-").slice(0, 65)}${ttvBrief ? ` <span class="mono">(${ttvBrief})</span>` : ""}</div>
+        </div>
+      `;
+    }
+    if (res.mode === "discharged") {
+      return `
+        <div class="rs-shift-slot is-stepdown" style="background:#ECFDF5;border-color:#A7F3D0;">
+          <div class="rs-shift-slot-top">
+            <span style="color:#065F46;">${ico} <strong>${shiftName}</strong> ✅ Sudah Sembuh</span>
+          </div>
+          <div class="rs-shift-slot-body" style="color:#047857;">Dinyatakan sembuh (${formatDateId(p.dischargedDate || p.lastSeen)}) — tidak perlu dicek lagi</div>
         </div>
       `;
     }

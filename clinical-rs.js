@@ -369,7 +369,7 @@ export function getPatientTodayShifts(p, todayReport, todayIso) {
  * 3) Hospital step-down rule: careMode === 'rawat_jalan' (1x/day) and the OTHER shift is already checked (auto_1x)
  * 4) careMode === 'rumah' (Istirahat di rumah / cabang — monitored periodically, not missing physical check)
  */
-export function getShiftResolution(p, todayShifts, shiftName) {
+export function getShiftResolution(p, todayShifts, shiftName, viewIso = "") {
   const snap = shiftName === "Pagi" ? todayShifts?.pagi : todayShifts?.malam;
   const otherSnap = shiftName === "Pagi" ? todayShifts?.malam : todayShifts?.pagi;
   if (snap && !snap.skipped) {
@@ -377,6 +377,11 @@ export function getShiftResolution(p, todayShifts, shiftName) {
   }
   if (snap && snap.skipped) {
     return { done: true, mode: "skipped", snap, label: snap.skipReason || "Tidak dicek (Rawat jalan)" };
+  }
+  // If patient was already declared Sembuh on or before viewIso, they do NOT need further shift checks!
+  const dcDate = p?.dischargedDate || (p?.status === "sembuh" ? p?.lastSeen : "");
+  if (p?.status === "sembuh" && (!viewIso || !dcDate || dcDate <= viewIso)) {
+    return { done: true, mode: "discharged", snap: null, label: "Sudah dinyatakan sembuh" };
   }
   if (p?.careMode === "rawat_jalan" && otherSnap && !otherSnap.skipped) {
     return { done: true, mode: "auto_1x", snap: null, label: "Rawat jalan — cukup cek 1×/hari" };
