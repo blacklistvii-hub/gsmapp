@@ -166,6 +166,8 @@ const state = {
   waSelectedExtraIds: [],
   ciSelectedTindakanTags: [],
   ciSelectedKeluhanTags: [],
+  ciCarrySource: null,
+  ciSuggestedPerkembangan: "",
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
@@ -4737,6 +4739,257 @@ function pickCiPerkembanganTag(txt) {
   }
 }
 
+function getRecentShiftHistoryForCheckin(p, targetIso, currentShift) {
+  const rows = [];
+  const shiftRank = (s) => (s === "Pagi" ? 0 : 1);
+  const curRank = shiftRank(currentShift);
+
+  const isStrictlyBefore = (dIso, shName) => {
+    if (!dIso) return false;
+    if (dIso < targetIso) return true;
+    if (dIso === targetIso && shiftRank(shName) < curRank) return true;
+    return false;
+  };
+
+  // Scan Cloud dailyReports for this patient
+  (state.dailyReports || []).forEach(day => {
+    if (!day?.date || day.date > targetIso) return;
+    const entry = day.entries?.[p.id];
+    if (!entry) return;
+    const pushSnap = (shName, snap) => {
+      if (!snap || snap.skipped) return;
+      if (!isStrictlyBefore(day.date, shName)) return;
+      rows.push({
+        date: day.date,
+        shift: shName,
+        keluhan: snap.keluhan || entry.keluhan || "",
+        penanganan: snap.penanganan || entry.penanganan || "",
+        perkembangan: snap.perkembangan || "",
+        hasilBerobat: snap.hasilBerobat || entry.hasilBerobat || "",
+        catatan: snap.catatan || "",
+        locationNote: snap.locationNote || "",
+        suhu: snap.suhu ?? null,
+        sistolik: snap.sistolik ?? null,
+        diastolik: snap.diastolik ?? null,
+        nadi: snap.nadi ?? null,
+        tindakanTags: snap.tindakanTags || [],
+        keluhanTags: snap.keluhanTags || []
+      });
+    };
+    if (entry.pagi) pushSnap("Pagi", entry.pagi);
+    if (entry.malam) pushSnap("Malam", entry.malam);
+    if (!entry.pagi && !entry.malam && isStrictlyBefore(day.date, "Pagi")) {
+      rows.push({
+        date: day.date,
+        shift: (entry.shifts || [])[0] || "Pagi",
+        keluhan: entry.keluhan || "",
+        penanganan: entry.penanganan || "",
+        perkembangan: "",
+        hasilBerobat: entry.hasilBerobat || "",
+        catatan: "",
+        locationNote: "",
+        suhu: entry.suhu ?? null,
+        sistolik: null,
+        diastolik: null,
+        nadi: null,
+        tindakanTags: [],
+        keluhanTags: []
+      });
+    }
+  });
+
+  // Fallback to p.latestCheckin if no prior dailyReports entry matches its date+shift
+  const lc = p.latestCheckin;
+  if (lc && lc.date && isStrictlyBefore(lc.date, lc.shift || "Pagi")) {
+    const dup = rows.some(r => r.date === lc.date && r.shift === (lc.shift || "Pagi"));
+    if (!dup) {
+      rows.push({
+        date: lc.date,
+        shift: lc.shift || "Pagi",
+        keluhan: lc.keluhan || "",
+        penanganan: lc.penanganan || "",
+        perkembangan: lc.perkembangan || "",
+        hasilBerobat: lc.hasilBerobat || "",
+        catatan: lc.catatan || "",
+        locationNote: lc.locationNote || "",
+        suhu: lc.suhu ?? null,
+        sistolik: lc.sistolik ?? null,
+        diastolik: lc.diastolik ?? null,
+        nadi: lc.nadi ?? null,
+        tindakanTags: lc.tindakanTags || [],
+        keluhanTags: lc.keluhanTags || []
+      });
+    }
+  }
+
+  rows.sort((a, b) => (a.date !== b.date ? a.date.localeCompare(b.date) : shiftRank(a.shift) - shiftRank(b.shift)));
+  return rows.slice(-3);
+}
+
+function formatRelShiftLabel(iso, shiftName, targetIso) {
+  const diff = daysBetween(iso, targetIso);
+  const ico = shiftName === "Pagi" ? "☀️" : "🌙";
+  if (diff === 0) return `${ico} ${shiftName} Tadi (${formatDateId(iso).replace(/\s+\d{4}$/, "")})`;
+  if (diff === 1) return `${ico} Kemarin ${shiftName} (${formatDateId(iso).replace(/\s+\d{4}$/, "")})`;
+  return `${ico} ${formatDateId(iso).replace(/\s+\d{4}$/, "")} ${shiftName}`;
+}
+
+function splitSymptomItems(text) {
+  return String(text || "")
+    .split(/[,;]+|\bdan\b/gi)
+    .map(s => s.replace(/^[-•–\s]+|[-•–\s.]+$/g, "").trim())
+    .filter(s => s && s !== "-" && s.length >= 2);
+}
+
+function renderCiHistoryCompare(p, history, targetIso) {
+  const wrap = document.getElementById("ciHistoryCompareWrap");
+  if (!wrap) return;
+  const rmAlerts = [];
+  if (p.alergi && !/^tidak ada|-$/i.test(p.alergi.trim())) rmAlerts.push(`🚨 Alergi: ${p.alergi}`);
+  if (p.pantangan && !/^tidak ada|-$/i.test(p.pantangan.trim())) rmAlerts.push(`🚫 Pantangan: ${p.pantangan}`);
+  if (p.riwayatKronis && !/^tidak ada|-$/i.test(p.riwayatKronis.trim())) rmAlerts.push(`🧬 Kronis: ${p.riwayatKronis}`);
+
+  if (!history.length && !rmAlerts.length) {
+    wrap.classList.add("hidden");
+    wrap.innerHTML = "";
+    return;
+  }
+
+  wrap.classList.remove("hidden");
+  wrap.innerHTML = `
+    <div class="ci-hist-head">
+      <strong>📋 Jejak Rekam Medis &amp; Perbandingan Shift Sebelumnya</strong>
+      <span class="muted-sm">Tidak perlu bolak-balik buka WA</span>
+    </div>
+    ${rmAlerts.length ? `<div class="ci-hist-alert">${rmAlerts.map(a => `<span>${esc(a)}</span>`).join(" • ")}</div>` : ""}
+    ${history.length ? `
+      <div class="ci-hist-timeline">
+        ${history.map((h, idx) => {
+          const isLatest = idx === history.length - 1;
+          const ttvParts = [
+            h.suhu != null ? `S ${String(h.suhu).replace(".", ",")}°C` : "",
+            h.sistolik ? `TD ${h.sistolik}/${h.diastolik ?? "-"}` : "",
+            h.nadi != null ? `N ${h.nadi}` : ""
+          ].filter(Boolean);
+          return `
+            <div class="ci-hist-item ${isLatest ? "is-latest" : ""}">
+              <div class="ci-hist-item-top">
+                <strong>${esc(formatRelShiftLabel(h.date, h.shift, targetIso))}</strong>
+                ${ttvParts.length ? `<span class="mono ci-hist-ttv">${esc(ttvParts.join(" • "))}</span>` : ""}
+              </div>
+              <div class="ci-hist-line"><strong>S:</strong> ${esc(h.keluhan || "-")}</div>
+              ${h.penanganan && h.penanganan !== "-" ? `<div class="ci-hist-line"><strong>P:</strong> ${esc(h.penanganan)}</div>` : ""}
+              ${h.perkembangan ? `<div class="ci-hist-line is-prog"><strong>Perkembangan:</strong> ${esc(h.perkembangan)}</div>` : ""}
+            </div>
+          `;
+        }).join("")}
+      </div>
+    ` : ""}
+  `;
+}
+
+function updateLiveSymptomComparison() {
+  const box = document.getElementById("ciDiffCompareBox");
+  if (!box) return;
+  const src = state.ciCarrySource;
+  if (!src || (!src.keluhan && src.suhu == null)) {
+    box.classList.add("hidden");
+    state.ciSuggestedPerkembangan = "";
+    return;
+  }
+  const curKel = (document.getElementById("ciKeluhan")?.value || "").trim();
+  const curSuhu = parseFloat(document.getElementById("ciSuhu")?.value) || null;
+  const prevItems = splitSymptomItems(src.keluhan);
+  const curItems = splitSymptomItems(curKel);
+  const curLow = curKel.toLowerCase();
+  const prevLow = (src.keluhan || "").toLowerCase();
+
+  const reduced = prevItems.filter(it => !curLow.includes(it.toLowerCase()));
+  const remaining = prevItems.filter(it => curLow.includes(it.toLowerCase()));
+  const added = curItems.filter(it => !prevLow.includes(it.toLowerCase()));
+  const feverDown = Boolean(src.suhu != null && src.suhu >= 37.6 && curSuhu != null && curSuhu <= 37.2);
+
+  if (!reduced.length && !added.length && !feverDown) {
+    box.classList.add("hidden");
+    state.ciSuggestedPerkembangan = "";
+    return;
+  }
+
+  const partsHtml = [];
+  const suggestParts = [];
+  if (feverDown) {
+    partsHtml.push(`<span class="ci-diff-good">🌡️ Suhu turun normal (${String(src.suhu).replace(".", ",")}°C → ${String(curSuhu).replace(".", ",")}°C)</span>`);
+    suggestParts.push("Alhamdulillah suhu sudah turun normal");
+  }
+  if (reduced.length) {
+    partsHtml.push(`<span class="ci-diff-good">✅ Berkurang/hilang: <strong>${esc(reduced.join(", "))}</strong></span>`);
+    suggestParts.push(`${suggestParts.length ? "" : "Alhamdulillah "}${reduced.join(", ")} sudah berkurang`);
+  }
+  if (added.length) {
+    partsHtml.push(`<span class="ci-diff-new">🆕 Keluhan baru: <strong>${esc(added.join(", "))}</strong></span>`);
+    suggestParts.push(`keluhan baru: ${added.join(", ")}`);
+  }
+  if (remaining.length && (reduced.length || feverDown)) {
+    partsHtml.push(`<span class="ci-diff-stay">Sisa: ${esc(remaining.join(", "))}</span>`);
+    suggestParts.push(`sisa ${remaining.join(", ")}`);
+  }
+
+  state.ciSuggestedPerkembangan = suggestParts.join("; ");
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div style="flex:1;">
+      <div style="font-size:11px;font-weight:700;color:#475569;margin-bottom:2px;">📊 Perbandingan vs ${esc(src.label || "Shift Sebelumnya")}:</div>
+      <div class="ci-diff-lines">${partsHtml.join(" • ")}</div>
+    </div>
+    <button type="button" class="ci-mini-btn is-accent" onclick="app.applyCiSuggestedPerkembangan()">✨ Isi ke Perkembangan</button>
+  `;
+}
+
+function applyCiSuggestedPerkembangan() {
+  if (!state.ciSuggestedPerkembangan) return;
+  const el = document.getElementById("ciPerkembangan");
+  if (el) el.value = state.ciSuggestedPerkembangan;
+  const trendEl = document.getElementById("ciTrend");
+  if (trendEl) {
+    if (/Alhamdulillah|berkurang|turun normal/i.test(state.ciSuggestedPerkembangan) && !/keluhan baru/i.test(state.ciSuggestedPerkembangan)) {
+      trendEl.value = "membaik";
+    }
+  }
+  showToast("✨ Perkembangan otomatis terisi dari perbandingan shift!");
+}
+
+function clearCiField(which) {
+  if (which === "keluhan") {
+    const el = document.getElementById("ciKeluhan");
+    if (el) { el.value = ""; el.focus(); }
+    state.ciSelectedKeluhanTags = [];
+    renderCheckinQuickChips();
+    evaluateLiveFormFlags();
+  } else if (which === "penanganan") {
+    const el = document.getElementById("ciPenanganan");
+    if (el) { el.value = ""; el.focus(); }
+    state.ciSelectedTindakanTags = [];
+    renderCheckinQuickChips();
+  }
+}
+
+function restoreCiFromPrev(which) {
+  const src = state.ciCarrySource;
+  if (!src) { showToast("ℹ️ Belum ada data shift sebelumnya"); return; }
+  if (which === "keluhan") {
+    const el = document.getElementById("ciKeluhan");
+    if (el) el.value = src.keluhan || "";
+    evaluateLiveFormFlags();
+    showToast("📋 Keluhan disalin dari shift sebelumnya");
+  } else if (which === "penanganan") {
+    const el = document.getElementById("ciPenanganan");
+    if (el) el.value = src.penanganan || "";
+    state.ciSelectedTindakanTags = inferTindakanTags(src.penanganan || "", src.tindakanTags);
+    renderCheckinQuickChips();
+    showToast("📋 Penanganan disalin dari shift sebelumnya");
+  }
+}
+
 function setCheckinModalShift(shift) {
   const sh = shift === "Malam" ? "Malam" : "Pagi";
   document.getElementById("ciShiftValue").value = sh;
@@ -4746,15 +4999,38 @@ function setCheckinModalShift(shift) {
   const pid = document.getElementById("ciPatientId").value;
   const p = state.patients.find(x => x.id === pid);
   if (!p) return;
-  const hariKe = getEffectiveHariKe(p);
-  document.getElementById("ciModalTitle").textContent = `Visit ${sh} (Standar RS) — ${p.name}`;
-  document.getElementById("ciModalSub").textContent = `RM: ${p.id} • ${p.divisi} • Hari ke-${hariKe} • Petugas: ${state.profile.name}`;
-
-  // Pre-fill if this shift already has data on active viewDateIso!
   const targetIso = state.viewDateIso || state.todayIso;
+  const hariKe = getEffectiveHariKeForDate(p, targetIso);
+  document.getElementById("ciModalTitle").textContent = `Visit ${sh} (Standar RS) — ${p.name}`;
+  document.getElementById("ciModalSub").textContent = `RM: ${p.id} • ${p.divisi} • ${formatDateId(targetIso)} • Hari ke-${hariKe} • Petugas: ${state.profile.name}`;
+
+  // Build recent comparison timeline (Kemarin -> Pagi Tadi -> Shift Ini)
+  const history = getRecentShiftHistoryForCheckin(p, targetIso, sh);
+  renderCiHistoryCompare(p, history, targetIso);
+
+  const latestPrev = history.length ? history[history.length - 1] : null;
+  const carrySource = latestPrev
+    ? { ...latestPrev, label: formatRelShiftLabel(latestPrev.date, latestPrev.shift, targetIso) }
+    : (p.latestCheckin && p.latestCheckin.keluhan
+        ? { ...p.latestCheckin, label: p.latestCheckin.date ? formatRelShiftLabel(p.latestCheckin.date, p.latestCheckin.shift || "Pagi", targetIso) : "Shift Sebelumnya" }
+        : null);
+  state.ciCarrySource = carrySource;
+
+  // Update reference hints from most recent previous shift
+  const refSrc = carrySource || p.latestCheckin || {};
+  document.getElementById("refSuhu").textContent = refSrc.suhu != null ? `Sblm: ${refSrc.suhu}°C` : "Sblm: kosong";
+  document.getElementById("refNadi").textContent = refSrc.nadi != null ? `Sblm: ${refSrc.nadi}x/m` : "Sblm: kosong";
+  document.getElementById("refTensi").textContent = refSrc.sistolik != null ? `Sblm: ${refSrc.sistolik}/${refSrc.diastolik}` : "Sblm: kosong";
+  document.getElementById("refKeluhan").textContent = `Keluhan sebelumnya: ${refSrc.keluhan || "-"}`;
+  document.getElementById("refPenanganan").textContent = `Penanganan sebelumnya: ${refSrc.penanganan || "-"}`;
+
+  // Pre-fill if this shift already has data on active viewDateIso;
+  // otherwise AUTO CARRY-FORWARD keluhan & penanganan from previous shift so petugas doesn't re-type or open WA!
   const todayRep = state.dailyReports.find(d => d.date === targetIso) || null;
   const shifts = getPatientTodayShifts(p, todayRep, targetIso);
-  const existing = sh === "Pagi" ? shifts.pagi : shifts.malam;
+  const rawExisting = sh === "Pagi" ? shifts.pagi : shifts.malam;
+  const existing = rawExisting && !rawExisting.skipped ? rawExisting : null;
+  const isCarryForward = Boolean(!existing && carrySource && (carrySource.keluhan || carrySource.penanganan));
 
   document.getElementById("ciSuhu").value = existing?.suhu ?? "";
   document.getElementById("ciNadi").value = existing?.nadi ?? "";
@@ -4764,15 +5040,29 @@ function setCheckinModalShift(shift) {
   document.getElementById("ciSpo2").value = existing?.spo2 ?? "";
   document.getElementById("ciKesadaran").value = existing?.kesadaran || "Sadar";
   document.getElementById("ciNyeri").value = existing?.nyeri ?? "";
-  document.getElementById("ciKeluhan").value = existing?.keluhan || "";
-  document.getElementById("ciPenanganan").value = existing?.penanganan || "";
-  document.getElementById("ciHasilBerobat").value = existing?.hasilBerobat || "";
-  document.getElementById("ciPerkembangan").value = existing?.perkembangan || "";
-  document.getElementById("ciCatatan").value = existing?.catatan || "";
-  const locEl = document.getElementById("ciLocationNote");
-  if (locEl) locEl.value = existing?.locationNote || p.latestCheckin?.locationNote || "";
 
-  state.ciSelectedTindakanTags = existing ? inferTindakanTags(existing.penanganan || "", existing.tindakanTags) : [];
+  const cleanPrevKel = (carrySource?.keluhan && carrySource.keluhan !== "-") ? carrySource.keluhan : "";
+  const cleanPrevPen = (carrySource?.penanganan && carrySource.penanganan !== "-") ? carrySource.penanganan : "";
+  document.getElementById("ciKeluhan").value = existing ? (existing.keluhan || "") : cleanPrevKel;
+  document.getElementById("ciPenanganan").value = existing ? (existing.penanganan || "") : cleanPrevPen;
+  document.getElementById("ciHasilBerobat").value = existing?.hasilBerobat || carrySource?.hasilBerobat || p.latestCheckin?.hasilBerobat || "";
+  document.getElementById("ciPerkembangan").value = existing?.perkembangan || "";
+  document.getElementById("ciCatatan").value = existing?.catatan || carrySource?.catatan || "";
+  const locEl = document.getElementById("ciLocationNote");
+  if (locEl) locEl.value = existing?.locationNote || carrySource?.locationNote || p.latestCheckin?.locationNote || "";
+
+  const carryBanner = document.getElementById("ciCarryBanner");
+  if (carryBanner) {
+    if (isCarryForward) {
+      carryBanner.classList.remove("hidden");
+      carryBanner.innerHTML = `✨ <strong>Terisi otomatis dari ${esc(carrySource.label)}</strong> — tinggal <strong>hapus keluhan yang sudah hilang</strong> atau tambah keluhan baru (otomatis mendeteksi pengurangan keluhan).`;
+    } else {
+      carryBanner.classList.add("hidden");
+    }
+  }
+
+  const txForTags = existing ? existing.penanganan : cleanPrevPen;
+  state.ciSelectedTindakanTags = txForTags ? inferTindakanTags(txForTags, existing?.tindakanTags || carrySource?.tindakanTags) : [];
   state.ciSelectedKeluhanTags = existing?.keluhanTags ? [...existing.keluhanTags] : [];
   renderCheckinQuickChips();
   evaluateLiveFormFlags();
@@ -4831,6 +5121,7 @@ function evaluateLiveFormFlags() {
   } else {
     alertBox.classList.add("hidden");
   }
+  updateLiveSymptomComparison();
 }
 
 async function submitCheckin(e) {
@@ -5802,6 +6093,7 @@ window.app = {
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,
   printRakerPdf, exportRakerCsv,
   openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
+  clearCiField, restoreCiFromPrev, applyCiSuggestedPerkembangan,
   openSkipShiftModal, pickSkipReason, submitSkipShift, cyclePatientCareMode,
   openNewPatientModal, searchNewPatientRm, pickNewPatientRm, openNewPatientFromRm, onNewPatientGroupChange, submitNewPatient,
   openDischargeModal, submitDischarge, reactivatePatient, deletePatientRecord,

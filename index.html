@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=46" />
+  <link rel="stylesheet" href="styles.css?v=49" />
 </head>
 <body>
 
@@ -817,6 +817,9 @@
 
         <div id="ciLiveAlert" class="live-redflag hidden"></div>
 
+        <!-- JEJAK PERBANDINGAN CPPT (KEMARIN -> PAGI TADI -> SHIFT INI) -->
+        <div id="ciHistoryCompareWrap" class="ci-hist-box hidden"></div>
+
         <div class="form-section-title">O — Pemeriksaan Fisik &amp; Tanda Vital (Standar RS / NEWS2)</div>
         <div class="vitals-grid">
           <div class="form-group">
@@ -866,14 +869,28 @@
           </div>
         </div>
 
-        <div class="form-section-title">S — Keluhan Shift Ini (Ketuk Cepat / Tulis Bebas — Auto Bebas Typo)</div>
+        <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span>S — Keluhan Shift Ini (Terisi Otomatis dari Shift Sebelumnya)</span>
+          <span style="display:flex;gap:5px;">
+            <button type="button" class="ci-mini-btn" onclick="app.restoreCiFromPrev('keluhan')" title="Salin ulang dari shift sebelumnya">📋 Sama Sblmnya</button>
+            <button type="button" class="ci-mini-btn" onclick="app.clearCiField('keluhan')" title="Kosongkan keluhan">🧹 Kosongkan</button>
+          </span>
+        </div>
+        <div id="ciCarryBanner" class="ci-carry-banner hidden"></div>
         <div id="ciKeluhanChips" class="quick-tag-grid"></div>
         <div class="form-group" style="margin-top:6px;">
-          <textarea id="ciKeluhan" rows="2" required placeholder="Ketuk tag di atas atau tulis keluhan aktual..." oninput="app.evaluateLiveFormFlags()"></textarea>
+          <textarea id="ciKeluhan" rows="2" required placeholder="Ketuk tag di atas atau edit keluhan dari shift sebelumnya..." oninput="app.evaluateLiveFormFlags()"></textarea>
+          <div id="ciDiffCompareBox" class="ci-diff-box hidden"></div>
           <small class="ref-hint" id="refKeluhan"></small>
         </div>
 
-        <div class="form-section-title">P — Penanganan &amp; Rujukan (Otomatis Terhitung di Raker)</div>
+        <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span>P — Penanganan &amp; Rujukan (Otomatis Terhitung di Raker)</span>
+          <span style="display:flex;gap:5px;">
+            <button type="button" class="ci-mini-btn" onclick="app.restoreCiFromPrev('penanganan')" title="Salin ulang penanganan sebelumnya">📋 Sama Sblmnya</button>
+            <button type="button" class="ci-mini-btn" onclick="app.clearCiField('penanganan')" title="Kosongkan penanganan">🧹 Kosongkan</button>
+          </span>
+        </div>
         <div id="ciTindakanChips" class="quick-tag-grid"></div>
         <div class="form-group" style="margin-top:6px;">
           <label>Rincian Obat / Terapi / Tindakan Shift Ini *</label>
@@ -2183,6 +2200,6 @@
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
   <script src="imt-archive-2026.js?v=43"></script>
-  <script type="module" src="app.js?v=48"></script>
+  <script type="module" src="app.js?v=49"></script>
 </body>
 </html>
