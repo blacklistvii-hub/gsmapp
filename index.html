@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=45" />
+  <link rel="stylesheet" href="styles.css?v=46" />
 </head>
 <body>
 
@@ -125,6 +125,7 @@
               <button type="button" class="dash-date-btn" onclick="app.shiftDashboardDate(1)" title="Hari berikutnya">▶</button>
               <button type="button" class="dash-date-today hidden" id="btnDashBackToday" onclick="app.resetDashboardDateToday()">Kembali ke Hari Ini</button>
             </div>
+            <div id="dashRecentDatesBar" class="dash-recent-dates no-print"></div>
           </div>
           <div class="context-actions">
             <button class="btn-add-mini btn-soft-emerald" id="btnQuickImtTop" onclick="app.openImtQuick()">📏 Cek IMT</button>
@@ -994,18 +995,23 @@
         </div>
         <div class="two-col">
           <div class="form-group">
+            <label>Tanggal Cek / Masuk Laporan *</label>
+            <input type="date" id="npCheckDate" required />
+            <small class="ref-hint">Masuk ke rekap tanggal ini</small>
+          </div>
+          <div class="form-group">
             <label>Tanggal Mulai Sakit *</label>
             <input type="date" id="npStartDate" required />
             <small class="ref-hint">Sistem otomatis hitung Hari ke-X</small>
           </div>
-          <div class="form-group">
-            <label>Masuk ke Shift *</label>
-            <select id="npShift">
-              <option value="Pagi">☀️ Shift Pagi</option>
-              <option value="Malam">🌙 Shift Malam</option>
-            </select>
-            <small class="ref-hint">Otomatis tercentang ✅ di shift ini</small>
-          </div>
+        </div>
+        <div class="form-group">
+          <label>Masuk ke Shift *</label>
+          <select id="npShift">
+            <option value="Pagi">☀️ Shift Pagi</option>
+            <option value="Malam">🌙 Shift Malam</option>
+          </select>
+          <small class="ref-hint">Otomatis tercentang ✅ di shift &amp; tanggal cek di atas</small>
         </div>
         <div class="form-group">
           <label>Keluhan Utama (Hari ke-1) *</label>
@@ -2177,6 +2183,6 @@
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=37"></script>
   <script src="imt-archive-2026.js?v=43"></script>
-  <script type="module" src="app.js?v=45"></script>
+  <script type="module" src="app.js?v=46"></script>
 </body>
 </html>
