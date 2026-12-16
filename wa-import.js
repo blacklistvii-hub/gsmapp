@@ -980,15 +980,21 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
     }
   }
 
-  // Detect shift from header OR field labels (Keluhan Pagi / Keluhan Malam / Suhu Malam)
+  // Detect shift from explicit header line (first 4 lines) OR field labels (Keluhan Pagi / Keluhan Malam / Suhu Malam)
+  const topHeaderStr = lines.slice(0, 4).join(" ").replace(/[_*]/g, " ");
   let shift = fallbackShift || "Pagi";
+  const explicitShiftMatch = topHeaderStr.match(/\bshift\s+(pagi|malam)\b/i);
   const malamHits = (cleaned.match(/\b(?:keluhan|tensi|suhu|perkembangan|penanganan)\s+malam\b/gi) || []).length;
   const pagiHits = (cleaned.match(/\b(?:keluhan|tensi|suhu|perkembangan|penanganan)\s+pagi\b/gi) || []).length;
-  if (/malam/i.test(headStr) || (malamHits > pagiHits && malamHits > 0)) shift = "Malam";
-  else if (/pagi/i.test(headStr) || pagiHits > 0) shift = "Pagi";
+  if (explicitShiftMatch) shift = explicitShiftMatch[1].toLowerCase() === "malam" ? "Malam" : "Pagi";
+  else if (malamHits > pagiHits && malamHits > 0) shift = "Malam";
+  else if (pagiHits > malamHits && pagiHits > 0) shift = "Pagi";
+  else if (/\bmalam\b/i.test(topHeaderStr)) shift = "Malam";
+  else if (/\bpagi\b/i.test(topHeaderStr)) shift = "Pagi";
   const time24 = shift === "Malam" ? "21:00" : "09:00";
 
-  const namaRe = /^[-•–*]?\s*\*?\s*nama\s*\*?\s*[:;]\s*\*?\s*(.+)$/i;
+  const namaRe = /^(?:\d+\.\s*)?[-•–*]?\s*\*?\s*nama\s*\*?\s*[:;]\s*\*?\s*(.+)$/i;
+  const ignoreHintRe = /^[-•–*]?\s*\*?\s*(?:riwayat\s*\([^)]*\)\s*[:;]|_\(target\s+cek|panduan\s+tim)/i;
   const quickFieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+(?:pagi|malam|awal|hari\s+ini))?|penanganan(?:\s+(?:pagi|malam|awal|yg\s+telah\s+diberikan))?|tensi(?:\s+(?:pagi|malam))?|suhu(?:\s+(?:pagi|malam))?|perkembangan(?:\s+(?:pagi|malam))?|keterangan|catatan|note|hasil\s+berobat|hasil\s+lab|pantangan|asam\s+urat)\s*\*?\s*[:;]\s*\*?\s*(.*)$/i;
   const bareFieldRe = /^[-•–*]?\s*\*?\s*(keluhan(?:\s+(?:pagi|malam|awal))?|penanganan(?:\s+(?:pagi|malam|awal))?|tensi(?:\s+(?:pagi|malam))?|suhu(?:\s+(?:pagi|malam))?|perkembangan(?:\s+(?:pagi|malam))?|keterangan|catatan|note|hasil\s+berobat|pantangan)\s*\*?$/i;
   const nonNameLineRe = /^(?:data\s+pengecekan|update\s+data|rekap|\d{1,2}\s+[a-z]+|\d+\s*hari|suhu\b|tensi\b|sudah\b|belum\b|alhamdulil+ah\b|masih\b|tidak\b|baru\b|obat\b|demam\b|batuk\b|pilek\b|pusing\b|mual\b|sakit\b|kaki\b|tangan\b)/i;
@@ -1002,7 +1008,11 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
   };
 
   const makeEntry = (rawNm) => {
-    const cleanedNm = rawNm.replace(/\*+/g, "").replace(/^\d+\.\s*/, "").trim();
+    const cleanedNm = rawNm
+      .replace(/\*+/g, "")
+      .replace(/^\d+\.\s*/, "")
+      .replace(/\s*\([^)]*(?:🔴|🟡|🟢|hr-\d+|hari\s+ke-\d+)[^)]*\)\s*$/i, "")
+      .trim();
     const nameClean = cleanName(cleanedNm);
     const key = canonicalKey(nameClean);
     return {
@@ -1049,6 +1059,12 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
     const line = lines[i].trim();
     if (!line) {
       prevWasBlank = true;
+      continue;
+    }
+
+    // Ignore auto-generated reference hint lines (e.g. "• Riwayat (16 Des Malam): ...") when parsing filled team sheets back
+    if (ignoreHintRe.test(line)) {
+      prevWasBlank = false;
       continue;
     }
 

@@ -47,7 +47,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=47";
+} from "./wa-import.js?v=51";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -61,8 +61,9 @@ import {
   getShiftResolution,
   buildDailyAppWaPengasuh,
   buildDailyAppDoctorSbar,
+  buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=48";
+} from "./clinical-rs.js?v=51";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -4382,28 +4383,64 @@ function renderWaAppReport(forceOverwrite = false) {
 
 // 1-Click Daily WA Send Modal directly from Tab Hari Ini
 function openDailyWaModal(version = "pengasuh") {
-  state.dailyWaModalVersion = version === "dokter" ? "dokter" : "pengasuh";
+  state.dailyWaModalVersion = ["dokter", "tim", "pengasuh"].includes(version) ? version : "pengasuh";
   refreshDailyWaModalText();
   document.getElementById("modalDailyWaSend").classList.remove("hidden");
 }
 
 function switchDailyWaModalVersion(version) {
-  state.dailyWaModalVersion = version === "dokter" ? "dokter" : "pengasuh";
+  state.dailyWaModalVersion = ["dokter", "tim", "pengasuh"].includes(version) ? version : "pengasuh";
   refreshDailyWaModalText();
 }
 
 function refreshDailyWaModalText() {
-  const isDoc = state.dailyWaModalVersion === "dokter";
+  const mode = state.dailyWaModalVersion;
+  const isDoc = mode === "dokter";
+  const isTim = mode === "tim";
+  const isPng = mode === "pengasuh";
+
+  const bTim = document.getElementById("btnModalWaTim");
+  const bDoc = document.getElementById("btnModalWaDoc");
+  const bPng = document.getElementById("btnModalWaPengasuh");
+  if (bTim) { bTim.classList.toggle("btn-primary", isTim); bTim.classList.toggle("btn-secondary", !isTim); }
+  if (bDoc) { bDoc.classList.toggle("btn-primary", isDoc); bDoc.classList.toggle("btn-secondary", !isDoc); }
+  if (bPng) { bPng.classList.toggle("btn-primary", isPng); bPng.classList.toggle("btn-secondary", !isPng); }
+
+  document.getElementById("dailyWaModalOpts")?.classList.toggle("hidden", !isPng);
+  document.getElementById("dailyWaTimOpts")?.classList.toggle("hidden", !isTim);
+
+  if (isTim) {
+    const viewIso = state.viewDateIso || state.todayIso;
+    const shift = state.currentShift || "Pagi";
+    const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+    const style = document.getElementById("optModalTimStyle")?.value || "lengkap";
+    const onlyUnchecked = document.getElementById("optModalTimUnchecked")?.checked ?? true;
+    const includeRawatJalan = document.getElementById("optModalTimRawatJalan")?.checked ?? true;
+    const res = buildTeamCheckSheetWa({
+      dateIso: viewIso,
+      shift,
+      activePatients: state.patients.filter(p => p.status === "aktif"),
+      todayReport: todayRep,
+      getPrevSnapFn: (p, dIso, sh) => {
+        const hist = getRecentShiftHistoryForCheckin(p, dIso, sh);
+        return hist.length ? hist[hist.length - 1] : (p.latestCheckin || null);
+      },
+      getEffectiveHariKeFn: getEffectiveHariKeForDate,
+      onlyUnchecked,
+      includeRawatJalan,
+      style
+    });
+    document.getElementById("dailyWaModalTitle").textContent = `📝 Lembar Cek Tim — Shift ${shift} (${res.count} pasien)`;
+    document.getElementById("dailyWaModalSub").textContent = `Siap paste ke Grup Koordinasi Tim GSM (${formatDateId(viewIso)}) — lengkap riwayat shift sebelumnya agar tidak ada yang terlewat`;
+    document.getElementById("dailyWaModalText").value = res.text;
+    return;
+  }
+
   const includeTtv = document.getElementById("optModalWaTtv")?.checked || false;
   const onlyToday = document.getElementById("optModalWaOnlyToday")?.checked || false;
   const includeDischarged = document.getElementById("optModalWaDischarged")?.checked ?? true;
-  const res = composeAppDualWa(state.dailyWaModalVersion, { includeTtv, onlyCheckedToday: onlyToday, includeDischargedToday: includeDischarged });
+  const res = composeAppDualWa(mode, { includeTtv, onlyCheckedToday: onlyToday, includeDischargedToday: includeDischarged });
 
-  const bDoc = document.getElementById("btnModalWaDoc");
-  const bPng = document.getElementById("btnModalWaPengasuh");
-  if (bDoc) { bDoc.classList.toggle("btn-primary", isDoc); bDoc.classList.toggle("btn-secondary", !isDoc); }
-  if (bPng) { bPng.classList.toggle("btn-primary", !isDoc); bPng.classList.toggle("btn-secondary", isDoc); }
-  document.getElementById("dailyWaModalOpts")?.classList.toggle("hidden", isDoc);
   const lblModDc = document.getElementById("lblModalWaDischarged");
   if (lblModDc) {
     lblModDc.textContent = `Sertakan yang sembuh tgl ${formatDateId(res.viewIso).replace(/\s+\d{4}$/, "")} (${res.dischargedCount} org)`;
@@ -4411,6 +4448,7 @@ function refreshDailyWaModalText() {
   document.getElementById("dailyWaModalTitle").textContent = isDoc
     ? `🩺 Versi 1: Crosscheck Dokter (${res.count} pasien)`
     : `📋 Versi 2: Laporan Grup WA (${res.count} pasien)`;
+  document.getElementById("dailyWaModalSub").textContent = "Otomatis dari input Visit Pagi & Malam Tim GSM — sudah disortir & bebas typo";
   document.getElementById("dailyWaModalText").value = res.text;
 }
 

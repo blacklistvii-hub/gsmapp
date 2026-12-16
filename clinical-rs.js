@@ -712,6 +712,127 @@ export function buildDailyAppDoctorSbar({
 }
 
 /**
+ * VERSION 3 (FOR TIM GSM COORDINATION GROUP) — Pre-filled "Data Pengecekan Pasien" Checklist!
+ * Lists every active patient (sorted Merah -> Kuning -> Hijau) with previous shift history
+ * (keluhan, penanganan, TTV, catatan/pantangan) so field staff never miss a patient or re-open old WA chats.
+ * Output is 100% round-trip parseable by parseQuickCheckText in wa-import.js!
+ */
+export function buildTeamCheckSheetWa({
+  dateIso,
+  shift = "Pagi",
+  activePatients = [],
+  todayReport = null,
+  getPrevSnapFn = null,
+  getEffectiveHariKeFn = null,
+  onlyUnchecked = false,
+  includeRawatJalan = true,
+  style = "lengkap" // 'lengkap' (with Riwayat sblmnya + blank Shift fields) | 'ringkas' (pre-filled compact format)
+}) {
+  const rank = { merah: 0, kuning: 1, hijau: 2 };
+  const shiftLabel = shift === "Malam" ? "Malam" : "Pagi";
+  const shortMonths = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
+  const fmtShortDate = (iso) => {
+    if (!iso || iso.length < 10) return "";
+    const [, m, d] = iso.slice(0, 10).split("-").map(Number);
+    return `${d} ${shortMonths[(m || 1) - 1] || m}`;
+  };
+
+  const candidates = [];
+  for (const p of activePatients) {
+    if (p.status !== "aktif") continue;
+    if (!includeRawatJalan && (p.careMode === "rawat_jalan" || p.careMode === "rumah")) continue;
+
+    const todayShifts = getPatientTodayShifts(p, todayReport, dateIso);
+    const res = getShiftResolution(p, todayShifts, shiftLabel, dateIso);
+    if (onlyUnchecked && res.done) continue;
+
+    const prev = typeof getPrevSnapFn === "function" ? getPrevSnapFn(p, dateIso, shiftLabel) : (p.latestCheckin || null);
+    const hariKe = typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1);
+    candidates.push({ p, prev, hariKe, res });
+  }
+
+  candidates.sort((a, b) =>
+    (rank[a.p.triage] ?? 9) - (rank[b.p.triage] ?? 9) ||
+    (b.hariKe || 1) - (a.hariKe || 1) ||
+    (a.p.name || "").localeCompare(b.p.name || "")
+  );
+
+  const merahCnt = candidates.filter(x => x.p.triage === "merah").length;
+  const kuningCnt = candidates.filter(x => x.p.triage === "kuning").length;
+  const hijauCnt = candidates.filter(x => x.p.triage === "hijau").length;
+
+  const out = [];
+  out.push("Data Pengecekan Pasien");
+  out.push(`${fmtIndoDateFull(dateIso)} — Shift ${shiftLabel}`);
+  if (candidates.length > 0) {
+    out.push(`_(Target cek: ${candidates.length} pasien • 🔴 ${merahCnt} Merah, 🟡 ${kuningCnt} Kuning, 🟢 ${hijauCnt} Hijau)_`);
+  }
+  out.push("");
+
+  if (candidates.length === 0) {
+    out.push("Alhamdulillah, semua pasien aktif sudah dicek untuk shift ini ✅");
+    return { text: out.join("\n"), count: 0 };
+  }
+
+  candidates.forEach(({ p, prev, hariKe }, idx) => {
+    const num = idx + 1;
+    const prevKel = cleanMedicalText(prev?.keluhan || p.latestCheckin?.keluhan || "");
+    const prevPen = cleanMedicalText(prev?.penanganan || p.latestCheckin?.penanganan || "");
+    const prevPerk = cleanMedicalText(prev?.perkembangan || p.latestCheckin?.perkembangan || "");
+    const prevTtv = prev ? fmtTtvShort(prev) : fmtTtvShort(p.latestCheckin);
+    const prevWhen = prev?.date
+      ? `${prev.date === dateIso ? "Pagi tadi" : fmtShortDate(prev.date)}${prev.shift && prev.date !== dateIso ? ` ${prev.shift}` : ""}`
+      : "Shift sblmnya";
+
+    const noteParts = [];
+    if (p.careMode === "rawat_jalan") noteParts.push("Rawat Jalan (1×/hr)");
+    else if (p.careMode === "rumah") noteParts.push("Istirahat di Rumah / Cabang");
+    if (p.pantangan && !/^tidak ada|-$/i.test(p.pantangan.trim())) noteParts.push(`Pantangan: ${p.pantangan.trim()}`);
+    if (prev?.catatan && prev.catatan !== "-") noteParts.push(cleanMedicalText(prev.catatan));
+    else if (p.latestCheckin?.catatan && p.latestCheckin.catatan !== "-") noteParts.push(cleanMedicalText(p.latestCheckin.catatan));
+    const mergedCatatan = Array.from(new Set(noteParts.filter(Boolean))).join("; ");
+
+    const triageIco = p.triage === "merah" ? "🔴 " : (p.triage === "kuning" ? "🟡 " : "🟢 ");
+    const unitInfo = `${p.divisi || p.pondokRole || p.group || "Umum"} • Hr-${hariKe}`;
+
+    if (style === "ringkas") {
+      // Compact style matching Syam's exact WA screenshot (pre-filled previous keluhan/penanganan/catatan so team edits + fills Tensi/Suhu)
+      out.push(`${num}. Nama: ${p.name}`);
+      out.push(`• keluhan ${shiftLabel.toLowerCase()}: ${prevKel || ""}`);
+      out.push(`• penanganan ${shiftLabel.toLowerCase()}: ${prevPen || ""}`);
+      out.push(`• tensi ${shiftLabel.toLowerCase()}: `);
+      out.push(`• suhu ${shiftLabel.toLowerCase()}: `);
+      out.push(`• perkembangan ${shiftLabel.toLowerCase()}: `);
+      out.push(`• catatan: ${mergedCatatan}`);
+      out.push("");
+    } else {
+      // Lengkap style: explicit previous-shift summary line + clean shift input fields
+      out.push(`${num}. Nama: ${p.name} (${triageIco}${unitInfo})`);
+      const histParts = [];
+      if (prevKel) histParts.push(`S: ${prevKel}`);
+      if (prevPen) histParts.push(`P: ${prevPen}`);
+      if (prevTtv) histParts.push(prevTtv);
+      if (prevPerk) histParts.push(`Perk: ${prevPerk}`);
+      if (histParts.length) {
+        out.push(`• Riwayat (${prevWhen}): ${histParts.join(" | ")}`);
+      }
+      out.push(`• Keluhan ${shiftLabel}: `);
+      out.push(`• Penanganan ${shiftLabel}: `);
+      out.push(`• Tensi ${shiftLabel}: `);
+      out.push(`• Suhu ${shiftLabel}: `);
+      out.push(`• Perkembangan ${shiftLabel}: `);
+      out.push(`• Catatan: ${mergedCatatan}`);
+      out.push("");
+    }
+  });
+
+  return {
+    text: out.join("\n").trim(),
+    count: candidates.length
+  };
+}
+
+/**
  * Compute Treatment & Puskesmas/Hospital Referral Analytics for Raker or Individual Patient CPPT.
  * Counts structured tindakanTags + auto-detects keywords from historical 2026 penanganan text.
  */
