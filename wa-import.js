@@ -43,7 +43,7 @@ const PREFERRED_NAMES = {
   "al farizi": "Al Farizi",
   "al fatih": "Al Fatih",
   atirah: "Atirah",
-  celfia: "Celfia",
+  celfia: "Celvia",
   meysa: "Kak Meysa",
   riska: "Kak Riska",
   siska: "Kak Siska",

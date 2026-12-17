@@ -47,7 +47,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=51";
+} from "./wa-import.js?v=57";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -869,12 +869,78 @@ function syncClockDateIfRolledOver() {
   }
 }
 
+// ==================== DASHBOARD LIVE PATIENT DEDUPLICATION ====================
+// Unifies Cloud spelling duplicates (e.g. "Celfia" + "Celvia" -> single "Celvia") across Tab Hari Ini & Daily WA Reports!
+function normalizeLiveDisplayName(name) {
+  const s = String(name || "").trim();
+  if (/^(celfia|selfia|celfi)$/i.test(s)) return "Celvia";
+  return s;
+}
+
+function getUnifiedLivePatients(todayRep = null) {
+  const byKey = new Map();
+  const idToPrimary = new Map();
+  const scoreLive = (p) => {
+    let sc = 0;
+    if (p.status === "aktif") sc += 1000;
+    if (/^celvia$/i.test((p.name || "").trim())) sc += 20;
+    if (p.lastSeen) sc += parseInt(p.lastSeen.replace(/-/g, ""), 10) / 1e6;
+    sc += Math.min(50, p.checkinCount || 0) * 0.1;
+    return sc;
+  };
+  const sorted = [...state.patients].sort((a, b) => scoreLive(b) - scoreLive(a));
+  for (const raw of sorted) {
+    const p = { ...raw, name: normalizeLiveDisplayName(raw.name) };
+    const k = canonicalKey(p.name, p.group, p.divisi) || p.key || p.id;
+    if (!byKey.has(k)) {
+      byKey.set(k, { ...p, _dupIds: [p.id] });
+      idToPrimary.set(p.id, p.id);
+    } else {
+      const prim = byKey.get(k);
+      prim._dupIds.push(p.id);
+      idToPrimary.set(p.id, prim.id);
+      if (p.firstSeen && (!prim.firstSeen || p.firstSeen < prim.firstSeen)) prim.firstSeen = p.firstSeen;
+      if (p.lastSeen && (!prim.lastSeen || p.lastSeen > prim.lastSeen)) prim.lastSeen = p.lastSeen;
+      if (p.status === "aktif" && prim.status !== "aktif") {
+        prim.status = "aktif";
+        prim.triage = p.triage;
+      }
+      if ((p.latestCheckin?.date || "") > (prim.latestCheckin?.date || "")) {
+        prim.latestCheckin = p.latestCheckin;
+      }
+    }
+  }
+  const patients = Array.from(byKey.values());
+  if (!todayRep) return { patients, mergedTodayRep: null };
+
+  // Also merge shift snapshots (pagi/malam) inside todayRep.entries for any deduplicated pair (e.g. Celfia + Celvia)
+  const rawEntries = todayRep.entries || {};
+  const mergedEntries = {};
+  for (const [eid, ent] of Object.entries(rawEntries)) {
+    const pid = idToPrimary.get(eid) || eid;
+    if (!mergedEntries[pid]) {
+      mergedEntries[pid] = { ...ent, patientId: pid, name: normalizeLiveDisplayName(ent.name) };
+    } else {
+      const ex = mergedEntries[pid];
+      mergedEntries[pid] = {
+        ...ex,
+        pagi: ex.pagi || ent.pagi || null,
+        malam: ex.malam || ent.malam || null,
+        shifts: Array.from(new Set([...(ex.shifts || []), ...(ent.shifts || [])])),
+        keluhan: ex.keluhan || ent.keluhan || "",
+        penanganan: ex.penanganan || ent.penanganan || ""
+      };
+    }
+  }
+  return { patients, mergedTodayRep: { ...todayRep, entries: mergedEntries } };
+}
+
 // ==================== RENDER DASHBOARD ====================
 function renderDashboard() {
-  const patients = state.patients;
   const viewIso = state.viewDateIso || state.todayIso;
   const isViewingToday = viewIso === state.todayIso;
-  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const rawTodayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const { patients, mergedTodayRep: todayRep } = getUnifiedLivePatients(rawTodayRep);
   const dayEntryIds = new Set(Object.keys(todayRep?.entries || {}));
 
   // Determine which patients belong on viewIso:
@@ -1073,7 +1139,7 @@ function renderDashboard() {
     return;
   }
 
-  container.innerHTML = list.map(renderPatientCard).join("");
+  container.innerHTML = list.map(p => renderPatientCard(p, todayRep)).join("");
 }
 
 function getEffectiveHariKeForDate(p, targetIso) {
@@ -1119,9 +1185,9 @@ function getEffectiveHariKeForDate(p, targetIso) {
   return storedHari;
 }
 
-function renderPatientCard(p) {
+function renderPatientCard(p, overrideTodayRep = null) {
   const viewIso = state.viewDateIso || state.todayIso;
-  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const todayRep = overrideTodayRep || state.dailyReports.find(d => d.date === viewIso) || null;
   const todayShifts = getPatientTodayShifts(p, todayRep, viewIso);
   const pagiReal = todayShifts.pagi && !todayShifts.pagi.skipped ? todayShifts.pagi : null;
   const malamReal = todayShifts.malam && !todayShifts.malam.skipped ? todayShifts.malam : null;
@@ -1396,17 +1462,39 @@ function findMasyarakatRecord(pOrId) {
   return null;
 }
 
+function isSamePersonBio(liveName, masterName) {
+  if (!liveName || !masterName) return true;
+  const a = normRmSearchStr(liveName).split(/\s+/).filter(Boolean);
+  const b = normRmSearchStr(masterName).split(/\s+/).filter(Boolean);
+  if (!a.length || !b.length) return true;
+  // If both have >=2 words (e.g. "Ajeng Rofila" vs "Ajeng Salsabila"), require second/surname token overlap!
+  if (a.length >= 2 && b.length >= 2) {
+    const overlap = a.filter(w => b.includes(w));
+    return overlap.length >= 2;
+  }
+  return a.some(w => b.includes(w));
+}
+
 function mergeMasterBiodata(p) {
   if (!p) return p;
   const mRec = findMasyarakatRecord(p);
   if (!mRec) return p;
-  const mergedBio = { ...(mRec.biodata || {}) };
+  const masterBio = { ...(mRec.biodata || {}) };
   const liveBio = p.biodata || {};
-  for (const [k, v] of Object.entries(liveBio)) {
-    if (v != null && String(v).trim() !== "") mergedBio[k] = v;
+  // Detect stale mismatched biodata saved from an earlier buggy link (e.g. "Ajeng Rofila" saved onto Kak Ajeng = "Ajeng Salsabila")
+  const liveBioBelongsToSamePerson = isSamePersonBio(liveBio.namaLengkap, mRec.name);
+  const mergedBio = { ...masterBio };
+  if (liveBioBelongsToSamePerson) {
+    for (const [k, v] of Object.entries(liveBio)) {
+      // Master Excel is authoritative for core identity fields when present; keep manual edits for extra/blank fields
+      if (v != null && String(v).trim() !== "") {
+        if (["namaLengkap", "nik", "tempatLahir", "tanggalLahir"].includes(k) && masterBio[k]) continue;
+        mergedBio[k] = v;
+      }
+    }
   }
-  const officialFullName = (mergedBio.namaLengkap || mRec.name || p.name || "").trim();
-  if (officialFullName && !mergedBio.namaLengkap) mergedBio.namaLengkap = officialFullName;
+  const officialFullName = (masterBio.namaLengkap || mRec.name || mergedBio.namaLengkap || p.name || "").trim();
+  mergedBio.namaLengkap = officialFullName;
 
   const mergedIds = new Set([p.id, mRec.id]);
   if (mRec.matchedArchiveId) mergedIds.add(mRec.matchedArchiveId);
@@ -1414,18 +1502,19 @@ function mergeMasterBiodata(p) {
   if (Array.isArray(p._mergedIds)) p._mergedIds.forEach(x => mergedIds.add(x));
 
   const aliases = new Set(Array.isArray(p._aliasNames) ? p._aliasNames : []);
-  if (p.name && p.name.trim().toLowerCase() !== officialFullName.toLowerCase()) {
-    aliases.add(p.name.trim());
+  const cleanPName = normalizeLiveDisplayName(p.name);
+  if (cleanPName && cleanPName.toLowerCase() !== officialFullName.toLowerCase()) {
+    aliases.add(cleanPName);
   }
 
   return {
     ...p,
-    golDarah: p.golDarah || mRec.golDarah || "",
+    golDarah: (liveBioBelongsToSamePerson ? p.golDarah : "") || mRec.golDarah || "",
     riwayatKronis: p.riwayatKronis || mRec.riwayatKronis || "",
     biodata: mergedBio,
     _matchedMasyarakatId: mRec.id,
     _masterFullName: officialFullName,
-    _sickName: p._sickName || p.name,
+    _sickName: p._sickName || cleanPName,
     _mergedIds: Array.from(mergedIds).filter(Boolean),
     _aliasNames: Array.from(aliases).filter(Boolean)
   };
@@ -1516,13 +1605,11 @@ function getAllRekamMedisPatients() {
   });
 
   // Append all healthy Ponpes Ashqaf & Maryam College directory members not yet in Cloud/Archive
+  // Match strictly by master ID / matchedArchiveId so distinct people with similar first names (e.g. Ajeng Salsabila vs Ajeng Rofila) are NEVER hidden!
   const mRecs = window.GSM_MASYARAKAT_RM?.records || [];
   for (const mr of mRecs) {
     if (matchedMasyarakatIds.has(mr.id) || seenIds.has(mr.id) || (mr.matchedArchiveId && seenIds.has(mr.matchedArchiveId))) continue;
-    const mk = canonicalKey(mr.name, mr.group, mr.divisi) || mr.key;
-    if (mk && seenKeys.has(mk)) continue;
     seenIds.add(mr.id);
-    if (mk) seenKeys.add(mk);
     result.push({
       id: mr.id,
       key: mr.key,
@@ -4638,9 +4725,10 @@ function getDischargedStrictlyOnDate(viewIso) {
 
 function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = false, includeDischargedToday = true } = {}) {
   const viewIso = state.viewDateIso || state.todayIso;
-  const active = state.patients.filter(p => p.status === "aktif");
+  const rawTodayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+  const { patients: unifiedLive, mergedTodayRep: todayRep } = getUnifiedLivePatients(rawTodayRep);
+  const active = unifiedLive.filter(p => p.status === "aktif");
   const dischargedOnDate = getDischargedStrictlyOnDate(viewIso);
-  const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const { dailyReports: allDaily } = getRakerMergedDataset();
   if (version === "dokter") {
     const out = buildDailyAppDoctorSbar({
@@ -4729,14 +4817,15 @@ function refreshDailyWaModalText() {
   if (isTim) {
     const viewIso = state.viewDateIso || state.todayIso;
     const shift = state.currentShift || "Pagi";
-    const todayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+    const rawTodayRep = state.dailyReports.find(d => d.date === viewIso) || null;
+    const { patients: unifiedLive, mergedTodayRep: todayRep } = getUnifiedLivePatients(rawTodayRep);
     const style = document.getElementById("optModalTimStyle")?.value || "lengkap";
     const onlyUnchecked = document.getElementById("optModalTimUnchecked")?.checked ?? true;
     const includeRawatJalan = document.getElementById("optModalTimRawatJalan")?.checked ?? true;
     const res = buildTeamCheckSheetWa({
       dateIso: viewIso,
       shift,
-      activePatients: state.patients.filter(p => p.status === "aktif"),
+      activePatients: unifiedLive.filter(p => p.status === "aktif"),
       todayReport: todayRep,
       getPrevSnapFn: (p, dIso, sh) => {
         const hist = getRecentShiftHistoryForCheckin(p, dIso, sh);
