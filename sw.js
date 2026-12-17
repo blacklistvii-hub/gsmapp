@@ -1,45 +1,42 @@
-```javascript
-const CACHE_NAME = 'klinikcare-cache-v1';
+const CACHE_NAME = 'gsm-workspace-cache-v52';
 const urlsToCache = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/assets/logo-gsm-banner.png',
+  '/assets/logo-gsm-white.png',
+  '/assets/logo-gsm-mark-white.png',
+  '/assets/favicon-64.png',
+  '/icon-192x192.png',
+  '/icon-512x512.png'
 ];
 
 // Install Service Worker
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => {
-        return cache.addAll(urlsToCache);
-      })
+    caches.open(CACHE_NAME).then(cache => cache.addAll(urlsToCache))
   );
   self.skipWaiting();
 });
 
-// Activate & Hapus cache lama
+// Activate & hapus cache lama
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
+    caches.keys().then(cacheNames =>
+      Promise.all(
         cacheNames.map(cache => {
-          if (cache !== CACHE_NAME) {
-            return caches.delete(cache);
-          }
+          if (cache !== CACHE_NAME) return caches.delete(cache);
         })
-      );
-    })
+      )
+    )
   );
   self.clients.claim();
 });
 
-// Fetch (Bisa dibuat agar bisa Offline jika asset sudah di-cache)
+// Network-first fetch agar update terbaru langsung terlihat
 self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request)
-      .then(response => {
-        // Kembalikan dari cache jika ada, kalau tidak ambil dari network
-        return response || fetch(event.request);
-      })
+    fetch(event.request).catch(() => caches.match(event.request))
   );
 });

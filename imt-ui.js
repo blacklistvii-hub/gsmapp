@@ -1264,10 +1264,13 @@ export function createImtController(deps) {
       return `
         <article class="imt-print-page">
           <div class="imt-p-kop">
-            <div>
-              <div class="imt-p-org">GRIYA SEHAT MARYAM (GSM) • PONDOK ASHQAF &amp; MARYAM COLLEGE</div>
-              <h1 class="imt-p-title">${esc(periodTitle)}</h1>
-              <div class="imt-p-sub">Naik level bersama Al-Qur'an, Sholat, Infaq • Standar Acuan: Kemenkes RI (Permenkes No. 2 Tahun 2020)</div>
+            <div class="imt-p-kop-brand">
+              <img src="assets/logo-gsm-banner.png" alt="Griya Sehat Maryam" class="imt-p-kop-logo" />
+              <div>
+                <div class="imt-p-org">GRIYA SEHAT MARYAM (GSM) • PONDOK ASHQAF &amp; MARYAM COLLEGE</div>
+                <h1 class="imt-p-title">${esc(periodTitle)}</h1>
+                <div class="imt-p-sub">Naik level bersama Al-Qur'an, Sholat, Infaq • Standar Acuan: Kemenkes RI (Permenkes No. 2 Tahun 2020)</div>
+              </div>
             </div>
             <div class="imt-p-num">Lembar ${idx + 1} / ${rows.length}</div>
           </div>
