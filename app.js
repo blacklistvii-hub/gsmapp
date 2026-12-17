@@ -1299,27 +1299,82 @@ function renderPatientCard(p) {
 }
 
 // ==================== REKAM MEDIS DIRECTORY & SEARCH ====================
+function normRmSearchStr(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\b(kak|kk|bg|bang|mas|mbak|bu|bunda|ibu|umi|ummi|oma|uti|abi|ust|ustadz|ustadzah|ms|mr|kh|hj|h)\b\.?/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function foldDoubleLetters(w) {
+  return String(w || "").replace(/(.)\1+/g, "$1").replace(/ph/g, "f").replace(/v/g, "f");
+}
+
+function getRmOfficialName(p) {
+  if (!p) return "";
+  const full = (p.biodata?.namaLengkap || p._masterFullName || "").trim();
+  return full || p.name || "";
+}
+
 function findMasyarakatRecord(pOrId) {
   const recs = window.GSM_MASYARAKAT_RM?.records;
   if (!Array.isArray(recs) || !recs.length) return null;
   if (typeof pOrId === "string") {
-    return recs.find(r => r.id === pOrId || r.matchedArchiveId === pOrId) || null;
+    return recs.find(r =>
+      r.id === pOrId ||
+      r.matchedArchiveId === pOrId ||
+      (Array.isArray(r.extraArchiveIds) && r.extraArchiveIds.includes(pOrId))
+    ) || null;
   }
   if (!pOrId) return null;
-  const byId = recs.find(r => r.id === pOrId.id || (r.matchedArchiveId && r.matchedArchiveId === pOrId.id));
+
+  // 1. Exact ID / matchedArchiveId / extraArchiveIds match
+  const byId = recs.find(r =>
+    r.id === pOrId.id ||
+    (r.matchedArchiveId && r.matchedArchiveId === pOrId.id) ||
+    (Array.isArray(r.extraArchiveIds) && r.extraArchiveIds.includes(pOrId.id))
+  );
   if (byId) return byId;
-  const pk = canonicalKey(pOrId.name, pOrId.group, pOrId.divisi) || pOrId.key;
-  if (!pk) return null;
-  const exact = recs.find(r => r.key === pk || canonicalKey(r.name, r.group, r.divisi) === pk);
-  if (exact) return exact;
-  // Smart unique token match for nicknames like "Asep" -> "Asep Akmal Rizq Ramadhan"
-  const pToks = String(pk).split(/\s+/).filter(w => w.length >= 4);
+
+  const rawName = String(pOrId.name || "").trim();
+  const stripped = normRmSearchStr(rawName);
+  const pk = canonicalKey(pOrId.name, pOrId.group, pOrId.divisi) || pOrId.key || "";
+  const pkStripped = normRmSearchStr(pk);
+
+  // 2. Exact key or verified alias match
+  const byAliasOrKey = recs.find(r => {
+    const rKeys = new Set([
+      String(r.key || "").toLowerCase(),
+      canonicalKey(r.name, r.group, r.divisi),
+      normRmSearchStr(r.name),
+      ...((r.aliases || []).map(a => String(a).toLowerCase())),
+      ...((r.aliases || []).map(a => normRmSearchStr(a)))
+    ].filter(Boolean));
+    return (pk && rKeys.has(pk)) || (pkStripped && rKeys.has(pkStripped)) || (stripped && rKeys.has(stripped));
+  });
+  if (byAliasOrKey) return byAliasOrKey;
+
+  // 3. Smart unique token match (with double-letter folding e.g. hana <-> hanna, aliyah <-> aliyya, celfia <-> celvia)
+  const pToks = stripped.split(/\s+/).filter(w => w.length >= 4);
   if (pToks.length > 0) {
+    const pFold = pToks.map(foldDoubleLetters);
     const cands = recs.filter(r => {
-      const rToks = String(r.name || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
-      return pToks.every(pt => rToks.some(rt => rt === pt));
+      const rToks = normRmSearchStr(r.name).split(/\s+/).filter(Boolean);
+      const rFold = rToks.map(foldDoubleLetters);
+      return pFold.every(pt => rFold.some(rt => rt === pt));
     });
     if (cands.length === 1) return cands[0];
+    // 4. Tie-breaker for shared first names (e.g. "Kak Ajeng" Pengurus -> senior Ajeng Salsabila 2007 vs santri Ajeng Rofila 2011)
+    if (cands.length > 1) {
+      const isSeniorHint = /\b(kak|kk|bg|bang|ust|ustadz|ustadzah|bunda|bu|umi|ummi|oma|uti|abi)\b/i.test(rawName) || pOrId.roleType === "pengurus";
+      if (isSeniorHint) {
+        const withDob = [...cands].filter(c => c.biodata?.tanggalLahir).sort((a, b) => a.biodata.tanggalLahir.localeCompare(b.biodata.tanggalLahir));
+        if (withDob.length) return withDob[0];
+      }
+    }
   }
   return null;
 }
@@ -1327,27 +1382,118 @@ function findMasyarakatRecord(pOrId) {
 function mergeMasterBiodata(p) {
   if (!p) return p;
   const mRec = findMasyarakatRecord(p);
-  if (!mRec || !mRec.biodata) return p;
-  const mergedBio = { ...mRec.biodata };
+  if (!mRec) return p;
+  const mergedBio = { ...(mRec.biodata || {}) };
   const liveBio = p.biodata || {};
   for (const [k, v] of Object.entries(liveBio)) {
     if (v != null && String(v).trim() !== "") mergedBio[k] = v;
   }
-  return { ...p, biodata: mergedBio, _matchedMasyarakatId: mRec.id };
+  const officialFullName = (mergedBio.namaLengkap || mRec.name || p.name || "").trim();
+  if (officialFullName && !mergedBio.namaLengkap) mergedBio.namaLengkap = officialFullName;
+
+  const mergedIds = new Set([p.id, mRec.id]);
+  if (mRec.matchedArchiveId) mergedIds.add(mRec.matchedArchiveId);
+  if (Array.isArray(mRec.extraArchiveIds)) mRec.extraArchiveIds.forEach(x => mergedIds.add(x));
+  if (Array.isArray(p._mergedIds)) p._mergedIds.forEach(x => mergedIds.add(x));
+
+  const aliases = new Set(Array.isArray(p._aliasNames) ? p._aliasNames : []);
+  if (p.name && p.name.trim().toLowerCase() !== officialFullName.toLowerCase()) {
+    aliases.add(p.name.trim());
+  }
+
+  return {
+    ...p,
+    biodata: mergedBio,
+    _matchedMasyarakatId: mRec.id,
+    _masterFullName: officialFullName,
+    _sickName: p._sickName || p.name,
+    _mergedIds: Array.from(mergedIds).filter(Boolean),
+    _aliasNames: Array.from(aliases).filter(Boolean)
+  };
 }
 
 function getAllRekamMedisPatients() {
   const { patients: merged } = getRakerMergedDataset();
+  const byMasterId = new Map();
+  const standalone = [];
   const seenIds = new Set();
   const seenKeys = new Set();
   const matchedMasyarakatIds = new Set();
-  const result = merged.map(p => {
+
+  const scoreRec = (x) => {
+    let s = 0;
+    if (!x._fromArchive2026 && !x._fromMasyarakatRm) s += 100; // Live Cloud wins
+    if (x.status === "aktif") s += 50;
+    if (x.biodata?.nik) s += 10;
+    s += Math.min(20, x.checkinCount || 0);
+    return s;
+  };
+
+  for (const rawP of merged) {
+    const enriched = mergeMasterBiodata(rawP);
+    const officialName = getRmOfficialName(enriched);
+    const rmRecord = {
+      ...enriched,
+      name: officialName, // Utamakan nama lengkap resmi dari data Excel di Rekam Medis!
+      _sickName: enriched._sickName || rawP.name
+    };
+
+    if (rmRecord._matchedMasyarakatId) {
+      const mid = rmRecord._matchedMasyarakatId;
+      matchedMasyarakatIds.add(mid);
+      if (!byMasterId.has(mid)) {
+        byMasterId.set(mid, rmRecord);
+      } else {
+        // Leburkan 2+ record data sakit yang merujuk ke 1 orang yang sama di Excel RM menjadi 1 Rekam Medis tunggal!
+        const cur = byMasterId.get(mid);
+        const primary = scoreRec(rmRecord) > scoreRec(cur) ? rmRecord : cur;
+        const secondary = primary === rmRecord ? cur : rmRecord;
+        const mergedIds = Array.from(new Set([
+          ...(primary._mergedIds || [primary.id]),
+          ...(secondary._mergedIds || [secondary.id]),
+          primary.id,
+          secondary.id
+        ].filter(Boolean)));
+        const aliasSet = new Set([
+          ...(primary._aliasNames || []),
+          ...(secondary._aliasNames || [])
+        ]);
+        if (secondary._sickName && secondary._sickName.toLowerCase() !== primary.name.toLowerCase()) {
+          aliasSet.add(secondary._sickName);
+        }
+        const mergedBio = { ...(secondary.biodata || {}), ...(primary.biodata || {}) };
+        for (const [bk, bv] of Object.entries(secondary.biodata || {})) {
+          if ((!mergedBio[bk] || String(mergedBio[bk]).trim() === "") && bv) mergedBio[bk] = bv;
+        }
+        byMasterId.set(mid, {
+          ...primary,
+          firstSeen: (primary.firstSeen && secondary.firstSeen)
+            ? (primary.firstSeen < secondary.firstSeen ? primary.firstSeen : secondary.firstSeen)
+            : (primary.firstSeen || secondary.firstSeen),
+          alergi: primary.alergi || secondary.alergi || "",
+          riwayatKronis: primary.riwayatKronis || secondary.riwayatKronis || "",
+          pantangan: primary.pantangan || secondary.pantangan || "",
+          golDarah: primary.golDarah || secondary.golDarah || "",
+          biodata: mergedBio,
+          _mergedIds: mergedIds,
+          _aliasNames: Array.from(aliasSet).filter(Boolean)
+        });
+      }
+    } else {
+      standalone.push(rmRecord);
+    }
+  }
+
+  const result = [...byMasterId.values(), ...standalone];
+  result.forEach(p => {
     seenIds.add(p.id);
+    (p._mergedIds || []).forEach(id => seenIds.add(id));
     const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
     if (k) seenKeys.add(k);
-    const enriched = mergeMasterBiodata(p);
-    if (enriched._matchedMasyarakatId) matchedMasyarakatIds.add(enriched._matchedMasyarakatId);
-    return enriched;
+    if (p._sickName) {
+      const sk = canonicalKey(p._sickName, p.group, p.divisi);
+      if (sk) seenKeys.add(sk);
+    }
   });
 
   // Append all healthy Ponpes Ashqaf & Maryam College directory members not yet in Cloud/Archive
@@ -1376,6 +1522,10 @@ function getAllRekamMedisPatients() {
       currentHariKe: 0,
       checkinCount: 0,
       biodata: mr.biodata || {},
+      _matchedMasyarakatId: mr.id,
+      _masterFullName: mr.name,
+      _mergedIds: [mr.id, ...(mr.matchedArchiveId ? [mr.matchedArchiveId] : []), ...(mr.extraArchiveIds || [])],
+      _aliasNames: [],
       _fromMasyarakatRm: true,
       _sheet: mr.sheet || ""
     });
@@ -1410,8 +1560,9 @@ function populateCpptSelector() {
       : (p._fromArchive2026
         ? "Arsip 2026"
         : (p.status === "aktif" ? `Aktif • Hari ke-${getEffectiveHariKe(p)}` : "Sembuh"));
+    const aliasTag = (p._aliasNames && p._aliasNames.length) ? ` (${p._aliasNames[0]})` : "";
     return `<option value="${esc(p.id)}" ${p.id === state.selectedCpptId ? "selected" : ""}>
-      ${icon} [${esc(p.id)}] ${esc(p.name)} — ${esc(p.divisi || "Umum")} (${statusLbl})
+      ${icon} [${esc(p.id)}] ${esc(p.name)}${esc(aliasTag)} — ${esc(p.divisi || "Umum")} (${statusLbl})
     </option>`;
   }).join("");
 }
@@ -1432,7 +1583,9 @@ function searchRekamMedis(rawQuery) {
   const allRm = getAllRekamMedisPatients();
   const matches = allRm.filter(p => {
     const b = p.biodata || {};
-    const hay = `${p.id || ""} ${p.name || ""} ${b.namaLengkap || ""} ${b.nik || ""} ${b.noHp || ""} ${b.waliNama || ""} ${b.waliHp || ""} ${p.divisi || ""} ${p.group || ""} ${p.pondokRole || ""}`.toLowerCase();
+    const aliasesStr = (p._aliasNames || []).join(" ");
+    const idsStr = (p._mergedIds || []).join(" ");
+    const hay = `${p.id || ""} ${idsStr} ${p.name || ""} ${p._sickName || ""} ${aliasesStr} ${b.namaLengkap || ""} ${b.nik || ""} ${b.noHp || ""} ${b.waliNama || ""} ${b.waliHp || ""} ${p.divisi || ""} ${p.group || ""} ${p.pondokRole || ""}`.toLowerCase();
     return hay.includes(q);
   }).slice(0, 15);
 
@@ -1450,13 +1603,13 @@ function searchRekamMedis(rawQuery) {
         ? `<span class="pill pill-sembuh">📁 Arsip 2026</span>`
         : (isAct ? `<span class="pill pill-${p.triage}">Aktif • Hr-${getEffectiveHariKe(p)}</span>` : `<span class="pill pill-sembuh">✅ Sembuh</span>`));
     const nikSub = p.biodata?.nik ? ` • NIK ${p.biodata.nik}` : "";
-    const ktpSub = p.biodata?.namaLengkap && p.biodata.namaLengkap.toLowerCase() !== (p.name || "").toLowerCase()
-      ? ` — ${p.biodata.namaLengkap}`
+    const aliasSub = (p._aliasNames && p._aliasNames.length)
+      ? ` <span class="muted-sm" style="font-size:11.5px;">(Panggilan: ${esc(p._aliasNames.join(", "))})</span>`
       : "";
     return `
       <button type="button" class="rm-res-item" onclick="app.pickRekamMedis('${esc(p.id)}')">
         <div>
-          <strong>${esc(p.name)}</strong>${esc(ktpSub)} <span class="mono muted-sm" style="font-size:11px;">(${esc(p.id)})</span>
+          <strong>${esc(p.name)}</strong>${aliasSub} <span class="mono muted-sm" style="font-size:11px;">(${esc(p.id)})</span>
           <div class="muted-sm">${esc(inferPondokRole(p))} • ${esc(p.divisi || "Umum")}${esc(nikSub)}</div>
         </div>
         ${badge}
@@ -1577,10 +1730,22 @@ function getRakerMergedDataset() {
 }
 
 function findPatientAnywhere(patientId) {
+  if (!patientId) return null;
+  // First check unified Rekam Medis directory so merged records (e.g. Kak Ajeng + Ajeng Salsabila) always resolve to 1 unified record with full official name!
+  const allRm = getAllRekamMedisPatients();
+  const unified = allRm.find(p => p.id === patientId || (Array.isArray(p._mergedIds) && p._mergedIds.includes(patientId)));
+  if (unified) return unified;
+
   const live = state.patients.find(x => x.id === patientId);
-  if (live) return mergeMasterBiodata(live);
+  if (live) {
+    const enr = mergeMasterBiodata(live);
+    return { ...enr, name: getRmOfficialName(enr) };
+  }
   const arch = window.GSM_ARCHIVE_2026?.patients?.find(x => x.id === patientId);
-  if (arch) return mergeMasterBiodata({ ...arch, _fromArchive2026: true });
+  if (arch) {
+    const enr = mergeMasterBiodata({ ...arch, _fromArchive2026: true });
+    return { ...enr, name: getRmOfficialName(enr) };
+  }
   const mRec = window.GSM_MASYARAKAT_RM?.records?.find(r => r.id === patientId);
   if (mRec) {
     return {
@@ -1601,6 +1766,10 @@ function findPatientAnywhere(patientId) {
       currentHariKe: 0,
       checkinCount: 0,
       biodata: mRec.biodata || {},
+      _matchedMasyarakatId: mRec.id,
+      _masterFullName: mRec.name,
+      _mergedIds: [mRec.id],
+      _aliasNames: [],
       _fromMasyarakatRm: true,
       _sheet: mRec.sheet || ""
     };
@@ -1613,15 +1782,31 @@ function getArchiveCheckinsForPatient(patientOrId) {
   if (!arch) return [];
   const pObj = typeof patientOrId === "object" ? patientOrId : findPatientAnywhere(patientOrId);
   const pid = typeof patientOrId === "string" ? patientOrId : patientOrId?.id;
-  const pKey = pObj ? (canonicalKey(pObj.name, pObj.group, pObj.divisi) || pObj.key) : null;
 
-  // Match archive patient IDs that share either exact ID or canonicalKey (merges Jan-Des 2026 history into live Cloud patients!)
+  // Collect ALL merged IDs & alias keys so history from both nickname & full name records combine seamlessly!
   const matchedIds = new Set();
   if (pid) matchedIds.add(pid);
-  if (pKey && Array.isArray(arch.patients)) {
+  if (Array.isArray(pObj?._mergedIds)) pObj._mergedIds.forEach(x => matchedIds.add(x));
+
+  const keySet = new Set();
+  if (pObj) {
+    const k1 = canonicalKey(pObj.name, pObj.group, pObj.divisi);
+    if (k1) keySet.add(k1);
+    if (pObj.key) keySet.add(pObj.key);
+    if (pObj._sickName) {
+      const ks = canonicalKey(pObj._sickName, pObj.group, pObj.divisi);
+      if (ks) keySet.add(ks);
+    }
+    (pObj._aliasNames || []).forEach(al => {
+      const ka = canonicalKey(al, pObj.group, pObj.divisi);
+      if (ka) keySet.add(ka);
+    });
+  }
+
+  if (keySet.size && Array.isArray(arch.patients)) {
     arch.patients.forEach(ap => {
       const ak = canonicalKey(ap.name, ap.group, ap.divisi) || ap.key;
-      if (ak && ak === pKey) matchedIds.add(ap.id);
+      if (ak && keySet.has(ak)) matchedIds.add(ap.id);
     });
   }
 
@@ -2022,7 +2207,7 @@ function renderCppt() {
       <div class="cppt-hero-top">
         <div>
           <div class="cppt-id">No. RM: ${esc(p.id)}</div>
-          <div class="cppt-name">${esc(p.name)}${bio.namaLengkap && bio.namaLengkap !== p.name ? ` <span class="muted-sm" style="font-size:13px;font-weight:600;">(${esc(bio.namaLengkap)})</span>` : ""}</div>
+          <div class="cppt-name">${esc(getRmOfficialName(p))}${(p._aliasNames && p._aliasNames.length) ? ` <span class="muted-sm" style="font-size:12.5px;font-weight:600;">(Panggilan: ${esc(p._aliasNames.join(", "))})</span>` : ""}</div>
           <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(p.divisi)} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
             <span class="pill ${cpptGender === "L" ? "pill-male" : "pill-female"}">${cpptGender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
@@ -5645,7 +5830,8 @@ function searchNewPatientRm(rawQuery) {
   const allRm = getAllRekamMedisPatients();
   const hits = allRm.filter(p => {
     const b = p.biodata || {};
-    const hay = `${p.id || ""} ${p.name || ""} ${b.namaLengkap || ""} ${b.nik || ""} ${b.waliNama || ""} ${p.divisi || ""}`.toLowerCase();
+    const aliasesStr = (p._aliasNames || []).join(" ");
+    const hay = `${p.id || ""} ${p.name || ""} ${p._sickName || ""} ${aliasesStr} ${b.namaLengkap || ""} ${b.nik || ""} ${b.waliNama || ""} ${p.divisi || ""}`.toLowerCase();
     return hay.includes(q);
   }).slice(0, 8);
   resEl.classList.remove("hidden");
@@ -5656,7 +5842,7 @@ function searchNewPatientRm(rawQuery) {
   resEl.innerHTML = hits.map(p => `
     <button type="button" class="rm-res-item" onclick="app.pickNewPatientRm('${esc(p.id)}')">
       <div>
-        <strong>${esc(p.name)}</strong> <span class="mono muted-sm" style="font-size:11px;">(${esc(p.id)})</span>
+        <strong>${esc(p.name)}</strong>${(p._aliasNames && p._aliasNames.length) ? ` <span class="muted-sm" style="font-size:11px;">(${esc(p._aliasNames[0])})</span>` : ""} <span class="mono muted-sm" style="font-size:11px;">(${esc(p.id)})</span>
         <div class="muted-sm">${esc(inferPondokRole(p))} • ${esc(p.divisi || "Umum")}${p.biodata?.nik ? ` • NIK ${esc(p.biodata.nik)}` : ""}</div>
       </div>
       <span class="pill pill-hijau">Pilih</span>
@@ -6162,10 +6348,13 @@ function openImtQuick() {
 
 function openCppt(patientId) {
   state.rmSubTab = "rm";
-  state.selectedCpptId = patientId;
-  const isLive = state.patients.some(p => p.id === patientId);
+  // Resolve to unified Rekam Medis primary ID (so clicking "Kak Ajeng" from Tab Hari Ini opens merged "Ajeng Salsabila"!)
+  const resolved = findPatientAnywhere(patientId);
+  const targetId = resolved ? resolved.id : patientId;
+  state.selectedCpptId = targetId;
+  const isLive = state.patients.some(p => p.id === targetId);
   if (isLive) {
-    subscribeCpptCheckins(patientId);
+    subscribeCpptCheckins(targetId);
   } else {
     if (state.unsubCppt) { state.unsubCppt(); state.unsubCppt = null; }
     state.cpptCheckins = [];
