@@ -1299,11 +1299,14 @@ function renderPatientCard(p) {
 }
 
 // ==================== REKAM MEDIS DIRECTORY & SEARCH ====================
+const FAMILY_REL_RE = /\b(ayah|ibu|mamak|uti|oma|nenek|kakek|suami|istri)\b/i;
+
 function normRmSearchStr(s) {
   return String(s || "")
     .toLowerCase()
     .replace(/\([^)]*\)/g, " ")
-    .replace(/\b(kak|kk|bg|bang|mas|mbak|bu|bunda|ibu|umi|ummi|oma|uti|abi|ust|ustadz|ustadzah|ms|mr|kh|hj|h)\b\.?/g, " ")
+    // Only strip peer honorifics (NEVER strip family-relation words like uti/ayah/ibu/mamak/oma!)
+    .replace(/\b(kak|kk|bg|bang|mas|mbak|ms|mr|ust|ustadz|ustadzah|kh|hj|h)\b\.?/g, " ")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -1340,40 +1343,52 @@ function findMasyarakatRecord(pOrId) {
   if (byId) return byId;
 
   const rawName = String(pOrId.name || "").trim();
+  const rawLow = rawName.toLowerCase().replace(/\s+/g, " ");
   const stripped = normRmSearchStr(rawName);
   const pk = canonicalKey(pOrId.name, pOrId.group, pOrId.divisi) || pOrId.key || "";
   const pkStripped = normRmSearchStr(pk);
 
-  // 2. Exact key or verified alias match
+  // 2. Exact full name, key, or explicitly verified alias match
   const byAliasOrKey = recs.find(r => {
+    const aliasList = (r.aliases || []).map(a => String(a).toLowerCase().trim());
+    const exactFull = String(r.name || "").toLowerCase().trim();
+    if (rawLow && (rawLow === exactFull || aliasList.includes(rawLow))) return true;
     const rKeys = new Set([
       String(r.key || "").toLowerCase(),
       canonicalKey(r.name, r.group, r.divisi),
       normRmSearchStr(r.name),
-      ...((r.aliases || []).map(a => String(a).toLowerCase())),
-      ...((r.aliases || []).map(a => normRmSearchStr(a)))
+      ...aliasList.map(a => normRmSearchStr(a))
     ].filter(Boolean));
+    // Never match family-relation names (e.g. "Uti bg syam", "Ayah Bg Syam") via stripped key!
+    if (FAMILY_REL_RE.test(rawName)) {
+      return Boolean(pk && (r.key === pk || aliasList.includes(pk)));
+    }
     return (pk && rKeys.has(pk)) || (pkStripped && rKeys.has(pkStripped)) || (stripped && rKeys.has(stripped));
   });
   if (byAliasOrKey) return byAliasOrKey;
 
-  // 3. Smart unique token match (with double-letter folding e.g. hana <-> hanna, aliyah <-> aliyya, celfia <-> celvia)
+  // Never fuzzy-match family-relation names like "Uti bg syam" or "Ayah Bg Syam" into a santri/pengurus!
+  if (FAMILY_REL_RE.test(rawName)) return null;
+
+  // 3. Strict unique token match (same gender if known, no adult-to-toddler collision)
   const pToks = stripped.split(/\s+/).filter(w => w.length >= 4);
   if (pToks.length > 0) {
     const pFold = pToks.map(foldDoubleLetters);
+    const pGender = pOrId.gender || "";
+    const isAdultHint = /\b(kak|kk|bg|bang|ust|ustadz|ustadzah|bunda|bu|umi|ummi|oma|uti|abi)\b/i.test(rawName) || pOrId.roleType === "pengurus";
     const cands = recs.filter(r => {
+      if (pGender && r.gender && pGender !== r.gender) return false;
+      if (isAdultHint && r.pondokRole === "Baby Tahfidz") return false;
+      const dobYr = r.biodata?.tanggalLahir ? parseInt(r.biodata.tanggalLahir.slice(0, 4), 10) : null;
+      if (isAdultHint && dobYr && dobYr >= 2016) return false;
       const rToks = normRmSearchStr(r.name).split(/\s+/).filter(Boolean);
       const rFold = rToks.map(foldDoubleLetters);
       return pFold.every(pt => rFold.some(rt => rt === pt));
     });
     if (cands.length === 1) return cands[0];
-    // 4. Tie-breaker for shared first names (e.g. "Kak Ajeng" Pengurus -> senior Ajeng Salsabila 2007 vs santri Ajeng Rofila 2011)
-    if (cands.length > 1) {
-      const isSeniorHint = /\b(kak|kk|bg|bang|ust|ustadz|ustadzah|bunda|bu|umi|ummi|oma|uti|abi)\b/i.test(rawName) || pOrId.roleType === "pengurus";
-      if (isSeniorHint) {
-        const withDob = [...cands].filter(c => c.biodata?.tanggalLahir).sort((a, b) => a.biodata.tanggalLahir.localeCompare(b.biodata.tanggalLahir));
-        if (withDob.length) return withDob[0];
-      }
+    if (cands.length > 1 && isAdultHint) {
+      const withDob = [...cands].filter(c => c.biodata?.tanggalLahir).sort((a, b) => a.biodata.tanggalLahir.localeCompare(b.biodata.tanggalLahir));
+      if (withDob.length) return withDob[0];
     }
   }
   return null;
@@ -1403,6 +1418,8 @@ function mergeMasterBiodata(p) {
 
   return {
     ...p,
+    golDarah: p.golDarah || mRec.golDarah || "",
+    riwayatKronis: p.riwayatKronis || mRec.riwayatKronis || "",
     biodata: mergedBio,
     _matchedMasyarakatId: mRec.id,
     _masterFullName: officialFullName,
@@ -1521,6 +1538,8 @@ function getAllRekamMedisPatients() {
       flags: [],
       currentHariKe: 0,
       checkinCount: 0,
+      golDarah: mr.golDarah || "",
+      riwayatKronis: mr.riwayatKronis || "",
       biodata: mr.biodata || {},
       _matchedMasyarakatId: mr.id,
       _masterFullName: mr.name,
@@ -1765,6 +1784,8 @@ function findPatientAnywhere(patientId) {
       flags: [],
       currentHariKe: 0,
       checkinCount: 0,
+      golDarah: mRec.golDarah || "",
+      riwayatKronis: mRec.riwayatKronis || "",
       biodata: mRec.biodata || {},
       _matchedMasyarakatId: mRec.id,
       _masterFullName: mRec.name,
