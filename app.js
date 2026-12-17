@@ -47,7 +47,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=57";
+} from "./wa-import.js?v=58";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -870,11 +870,17 @@ function syncClockDateIfRolledOver() {
 }
 
 // ==================== DASHBOARD LIVE PATIENT DEDUPLICATION ====================
-// Unifies Cloud spelling duplicates (e.g. "Celfia" + "Celvia" -> single "Celvia") across Tab Hari Ini & Daily WA Reports!
+// Unifies Cloud spelling duplicates (e.g. "Celfia"+"Celvia", "Salsa"+"Salsabila"+"Salsabilla") across Tab Hari Ini & Daily WA Reports!
 function normalizeLiveDisplayName(name) {
   const s = String(name || "").trim();
   if (/^(celfia|selfia|celfi)$/i.test(s)) return "Celvia";
+  if (/^(salsa|salsabilla|salsabiila|salshabila)$/i.test(s)) return "Salsabila";
   return s;
+}
+
+function isGenericUnit(v) {
+  const s = String(v || "").trim().toLowerCase();
+  return !s || s === "umum" || s === "-";
 }
 
 function getUnifiedLivePatients(todayRep = null) {
@@ -883,7 +889,9 @@ function getUnifiedLivePatients(todayRep = null) {
   const scoreLive = (p) => {
     let sc = 0;
     if (p.status === "aktif") sc += 1000;
-    if (/^celvia$/i.test((p.name || "").trim())) sc += 20;
+    if (!isGenericUnit(p.divisi)) sc += 50; // Prefer record that already has a specific divisi over "Umum"
+    if (!isGenericUnit(p.pondokRole || p.group)) sc += 30;
+    if (/^(celvia|salsabila)$/i.test((p.name || "").trim())) sc += 20;
     if (p.lastSeen) sc += parseInt(p.lastSeen.replace(/-/g, ""), 10) / 1e6;
     sc += Math.min(50, p.checkinCount || 0) * 0.1;
     return sc;
@@ -891,6 +899,15 @@ function getUnifiedLivePatients(todayRep = null) {
   const sorted = [...state.patients].sort((a, b) => scoreLive(b) - scoreLive(a));
   for (const raw of sorted) {
     const p = { ...raw, name: normalizeLiveDisplayName(raw.name) };
+    // Enrich blank/"Umum" divisi & pondokRole from Master Excel RM so no known santri/pengurus falls into "Umum"
+    if (isGenericUnit(p.divisi) || isGenericUnit(p.pondokRole || p.group)) {
+      const mRec = findMasyarakatRecord(p);
+      if (mRec) {
+        if (isGenericUnit(p.divisi) && mRec.divisi) p.divisi = mRec.divisi;
+        if (isGenericUnit(p.pondokRole) && mRec.pondokRole) p.pondokRole = mRec.pondokRole;
+        if (isGenericUnit(p.group) && mRec.group) p.group = mRec.group;
+      }
+    }
     const k = canonicalKey(p.name, p.group, p.divisi) || p.key || p.id;
     if (!byKey.has(k)) {
       byKey.set(k, { ...p, _dupIds: [p.id] });
@@ -899,6 +916,9 @@ function getUnifiedLivePatients(todayRep = null) {
       const prim = byKey.get(k);
       prim._dupIds.push(p.id);
       idToPrimary.set(p.id, prim.id);
+      if (isGenericUnit(prim.divisi) && !isGenericUnit(p.divisi)) prim.divisi = p.divisi;
+      if (isGenericUnit(prim.pondokRole) && !isGenericUnit(p.pondokRole)) prim.pondokRole = p.pondokRole;
+      if (isGenericUnit(prim.group) && !isGenericUnit(p.group)) prim.group = p.group;
       if (p.firstSeen && (!prim.firstSeen || p.firstSeen < prim.firstSeen)) prim.firstSeen = p.firstSeen;
       if (p.lastSeen && (!prim.lastSeen || p.lastSeen > prim.lastSeen)) prim.lastSeen = p.lastSeen;
       if (p.status === "aktif" && prim.status !== "aktif") {
@@ -913,7 +933,7 @@ function getUnifiedLivePatients(todayRep = null) {
   const patients = Array.from(byKey.values());
   if (!todayRep) return { patients, mergedTodayRep: null };
 
-  // Also merge shift snapshots (pagi/malam) inside todayRep.entries for any deduplicated pair (e.g. Celfia + Celvia)
+  // Also merge shift snapshots (pagi/malam) inside todayRep.entries for any deduplicated pair (e.g. Celfia + Celvia, Salsa + Salsabila)
   const rawEntries = todayRep.entries || {};
   const mergedEntries = {};
   for (const [eid, ent] of Object.entries(rawEntries)) {
@@ -4712,9 +4732,15 @@ function setWaAppVersion(ver) {
     : "📋 Versi 2: Format Grup WA (Pagi + Malam, bebas typo) siap!");
 }
 
-function getDischargedStrictlyOnDate(viewIso) {
-  return state.patients.filter(p => {
+function getDischargedStrictlyOnDate(viewIso, unifiedList = null) {
+  const src = Array.isArray(unifiedList) ? unifiedList : getUnifiedLivePatients().patients;
+  const activeKeys = new Set(
+    src.filter(p => p.status === "aktif").map(p => canonicalKey(p.name, p.group, p.divisi) || p.key || p.id)
+  );
+  return src.filter(p => {
     if (p.status !== "sembuh" || !(p.checkinCount > 0)) return false;
+    const pk = canonicalKey(p.name, p.group, p.divisi) || p.key || p.id;
+    if (activeKeys.has(pk)) return false; // Never duplicate a patient who is already in active list
     // STRICT: gunakan tanggal sembuh resmi (dischargedDate) agar hanya muncul di tanggal pengecekan tersebut!
     const dcIso = (typeof p.dischargedDate === "string" && p.dischargedDate.length === 10)
       ? p.dischargedDate
@@ -4728,7 +4754,7 @@ function composeAppDualWa(version, { includeTtv = false, onlyCheckedToday = fals
   const rawTodayRep = state.dailyReports.find(d => d.date === viewIso) || null;
   const { patients: unifiedLive, mergedTodayRep: todayRep } = getUnifiedLivePatients(rawTodayRep);
   const active = unifiedLive.filter(p => p.status === "aktif");
-  const dischargedOnDate = getDischargedStrictlyOnDate(viewIso);
+  const dischargedOnDate = getDischargedStrictlyOnDate(viewIso, unifiedLive);
   const { dailyReports: allDaily } = getRakerMergedDataset();
   if (version === "dokter") {
     const out = buildDailyAppDoctorSbar({

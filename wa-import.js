@@ -44,6 +44,7 @@ const PREFERRED_NAMES = {
   "al fatih": "Al Fatih",
   atirah: "Atirah",
   celfia: "Celvia",
+  salsabila: "Salsabila",
   meysa: "Kak Meysa",
   riska: "Kak Riska",
   siska: "Kak Siska",
@@ -112,8 +113,8 @@ export function canonicalKey(name, group = "", divisi = "") {
   const aliases = {
     elsya: "elsya", elsa: "elsya", elsha: "elsya",
     raudah: "raudah", raudhah: "raudah", raudhoh: "raudah", "ms raudhah": "raudah", "ms raudah": "raudah",
-    salsabila: "salsabila", salsa: "salsabila",
-    lathifah: "lathifah", latifah: "lathifah",
+    salsabila: "salsabila", salsa: "salsabila", salsabilla: "salsabila", salsabiila: "salsabila", salshabila: "salsabila",
+    lathifah: "lathifah", latifah: "lathifah", latifa: "lathifah",
     alfath: "alfath", "al fath": "alfath", alfat: "alfath",
     "al fatih": "al fatih", alfatih: "al fatih",
     "al farizi": "al farizi", alfarizi: "al farizi",
