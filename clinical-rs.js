@@ -419,7 +419,7 @@ export function buildDailyAppWaPengasuh({
     const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
     const section = resolveSectionForPatient(p, pondokRole);
     const entryHari = todayReport?.entries?.[p.id]?.hariKe;
-    const hariKe = entryHari || (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1));
+    const hariKe = (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : null) || entryHari || p.currentHariKe || 1;
     const prevLc = p.latestCheckin || {};
 
     const pagiChecked = pagi && !pagi.skipped ? pagi : null;
@@ -602,7 +602,7 @@ export function buildDailyAppDoctorSbar({
     const latest = malamChecked || pagiChecked || p.latestCheckin || {};
     const ews = computeEwsNews2(latest);
     const pondokRole = typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(p) : (p.pondokRole || p.group || "Umum");
-    const hariKe = (todayReport?.entries?.[p.id]?.hariKe) || (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : (p.currentHariKe || 1));
+    const hariKe = (typeof getEffectiveHariKeFn === "function" ? getEffectiveHariKeFn(p, dateIso) : null) || todayReport?.entries?.[p.id]?.hariKe || p.currentHariKe || 1;
 
     const kelLatest = cleanMedicalText(latest.keluhan || "");
     const alerts = [...ews.reasons];

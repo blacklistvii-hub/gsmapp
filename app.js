@@ -63,7 +63,7 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=51";
+} from "./clinical-rs.js?v=53";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -276,10 +276,65 @@ function computeAutoHariTimeline(sortedCheckins) {
   });
 }
 
+function getEpisodeFromDailyReports(p, targetIso) {
+  if (!p || !targetIso || targetIso.length !== 10) return null;
+  const pKey = canonicalKey(p.name, p.group, p.divisi) || p.key || "";
+  const dates = new Set();
+  for (const rep of state.dailyReports) {
+    if (!rep?.date || rep.date.length !== 10 || rep.date > targetIso) continue;
+    const entries = rep.entries || {};
+    if (entries[p.id]) {
+      dates.add(rep.date);
+      continue;
+    }
+    if (pKey) {
+      for (const e of Object.values(entries)) {
+        if (e && canonicalKey(e.name, e.group || "", e.divisi || "") === pKey) {
+          dates.add(rep.date);
+          break;
+        }
+      }
+    }
+  }
+  // Also include 2026 Archive dates so episode boundary matches Rekam Medis 100%
+  const archCheckins = window.GSM_ARCHIVE_2026?.checkinsByPatientId?.[p.id];
+  if (Array.isArray(archCheckins)) {
+    for (const ac of archCheckins) {
+      if (ac?.date && ac.date.length === 10 && ac.date <= targetIso) dates.add(ac.date);
+    }
+  }
+  if (p.latestCheckin?.date && p.latestCheckin.date.length === 10 && p.latestCheckin.date <= targetIso) {
+    dates.add(p.latestCheckin.date);
+  }
+  const sorted = Array.from(dates).sort();
+  if (!sorted.length) return null;
+
+  const eps = [];
+  let cur = null;
+  for (const d of sorted) {
+    const gap = cur ? daysBetween(cur.endDate, d) : 999;
+    if (!cur || gap >= 3) {
+      if (cur) eps.push(cur);
+      cur = { startDate: d, endDate: d };
+    } else {
+      cur.endDate = d;
+    }
+  }
+  if (cur) eps.push(cur);
+  const last = eps[eps.length - 1];
+  const prev = eps.length >= 2 ? eps[eps.length - 2] : null;
+  return {
+    startDate: last.startDate,
+    endDate: last.endDate,
+    hasPriorEpisode: Boolean(prev),
+    priorEndDate: prev ? prev.endDate : null
+  };
+}
+
 function getEffectiveHariKe(p) {
+  if (!p) return 1;
   if (p.status !== "aktif") return p.currentHariKe || 1;
-  const extra = daysBetween(p.lastSeen, state.todayIso);
-  return Math.max(1, (p.currentHariKe || 1) + extra);
+  return getEffectiveHariKeForDate(p, state.todayIso);
 }
 
 function isCheckedThisShift(p) {
@@ -1024,11 +1079,44 @@ function renderDashboard() {
 function getEffectiveHariKeForDate(p, targetIso) {
   if (!p) return 1;
   const base = Math.max(1, parseInt(p.currentHariKe, 10) || 1);
-  if (p.status !== "aktif" || !p.lastSeen || !targetIso || targetIso.length !== 10) return base;
+  if (!targetIso || targetIso.length !== 10) return base;
+
   const rep = state.dailyReports.find(d => d.date === targetIso);
-  if (rep?.entries?.[p.id]?.hariKe) return rep.entries[p.id].hariKe;
-  if (targetIso <= p.lastSeen) return Math.max(1, base - daysBetween(targetIso, p.lastSeen));
-  return Math.max(1, base + daysBetween(p.lastSeen, targetIso));
+  const entryHari = rep?.entries?.[p.id]?.hariKe || null;
+  const isManualOverride = /\(manual\)|\(otomatis sejak /i.test(p.latestCheckin?.keterangan || "");
+
+  // Projected day count from stored patient anchor (currentHariKe @ lastSeen)
+  let storedHari = base;
+  if (p.status === "aktif" && p.lastSeen && p.lastSeen.length === 10) {
+    if (targetIso <= p.lastSeen) storedHari = Math.max(1, base - daysBetween(targetIso, p.lastSeen));
+    else storedHari = Math.max(1, base + daysBetween(p.lastSeen, targetIso));
+  } else if (entryHari) {
+    storedHari = entryHari;
+  }
+
+  // Always honor explicit manual edit from Rekam Medis or explicit onset date set during admission
+  if (isManualOverride) return storedHari;
+
+  // Align active episode day count with Rekam Medis episode grouping (>=3-day gap = new episode!)
+  const ep = getEpisodeFromDailyReports(p, targetIso);
+  if (ep && daysBetween(ep.endDate, targetIso) <= 14) {
+    const epDays = Math.max(1, daysBetween(ep.startDate, targetIso) + 1);
+    const startRep = state.dailyReports.find(d => d.date === ep.startDate);
+    const startEntryHari = startRep?.entries?.[p.id]?.hariKe || null;
+    // If patient has a prior separate episode (gap >= 3 days, e.g. Sakit ke-6 then Sakit ke-7),
+    // prevent stale/carried-over day counts from leaking into the new episode!
+    if (ep.hasPriorEpisode && storedHari > epDays) {
+      return epDays;
+    }
+    // If the episode clearly began at Hari ke-1 on ep.startDate, enforce exact calendar days
+    if (startEntryHari === 1 && storedHari > epDays) {
+      return epDays;
+    }
+    // Never report fewer days than the actual recorded span of the current episode
+    if (epDays > storedHari) return epDays;
+  }
+
+  return storedHari;
 }
 
 function renderPatientCard(p) {
@@ -3665,11 +3753,15 @@ async function updatePatientMeta(patientId, field, value) {
       const hNum = Math.max(1, Math.min(3650, parseInt(value, 10) || 1));
       normalizedVal = hNum;
       patch.currentHariKe = hNum;
+      const viewIso = state.viewDateIso || state.todayIso;
+      if (existingLive?.status === "aktif" && viewIso && viewIso.length === 10) {
+        patch.lastSeen = existingLive.lastSeen && existingLive.lastSeen >= viewIso ? existingLive.lastSeen : viewIso;
+      }
       if (existingLive?.latestCheckin && typeof existingLive.latestCheckin === "object") {
         patch.latestCheckin = {
           ...existingLive.latestCheckin,
           hariKe: hNum,
-          keterangan: `${hNum} hari`
+          keterangan: `${hNum} hari (manual)`
         };
       }
     } else {
@@ -3684,6 +3776,22 @@ async function updatePatientMeta(patientId, field, value) {
     }
     if (existingLive) {
       await setDoc(doc(db, "patients", patientId), patch, { merge: true });
+      // Keep today's dailyReports entry hariKe in sync when admin manually corrects currentHariKe
+      if (field === "currentHariKe") {
+        const targetIso = state.viewDateIso || state.todayIso;
+        const rep = state.dailyReports.find(d => d.date === targetIso);
+        if (rep?.entries?.[patientId]) {
+          await setDoc(doc(db, "dailyReports", targetIso), {
+            entries: {
+              [patientId]: {
+                ...rep.entries[patientId],
+                hariKe: normalizedVal
+              }
+            },
+            updatedAt: nowIso
+          }, { merge: true });
+        }
+      }
     } else {
       const arch = window.GSM_ARCHIVE_2026?.patients?.find(x => x.id === patientId)
         || window.GSM_MASYARAKAT_RM?.records?.find(x => x.id === patientId);
@@ -4091,15 +4199,16 @@ function previewWaImport() {
         entries: q.entries.map(e => {
           const hit = dbByKey.get(e.key);
           const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, q.isoDate) : 999;
-          const isOngoing = Boolean(hit && !e.isNewOnset && ((hit.status === "aktif" && daysSince >= 0 && daysSince <= 30) || (daysSince >= 0 && daysSince <= 14)));
-          const nextHari = isOngoing ? Math.max(1, (hit.currentHariKe || 1) + Math.max(0, daysSince)) : 1;
+          const isOngoing = Boolean(hit && !e.isNewOnset && hit.status === "aktif" && daysSince >= 0 && daysSince < 3);
+          const baseHari = isOngoing ? getEffectiveHariKeForDate(hit, hit.lastSeen) : 1;
+          const nextHari = isOngoing ? Math.max(1, baseHari + Math.max(0, daysSince)) : 1;
           return {
             ...e,
             group: hit?.pondokRole || hit?.group || e.group || "Umum",
             divisi: hit?.divisi || e.divisi || "Umum",
             keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
             penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
-            keterangan: e.keterangan || `${nextHari} hari`
+            keterangan: e.keterangan || (isOngoing ? `${nextHari} hari` : "1 hari")
           };
         })
       }];
@@ -4667,15 +4776,16 @@ async function saveWaQuickToCloud() {
       entries: quick.entries.map(e => {
         const hit = dbByKey.get(e.key);
         const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, quick.isoDate) : 999;
-        const isOngoing = Boolean(hit && !e.isNewOnset && ((hit.status === "aktif" && daysSince >= 0 && daysSince <= 30) || (daysSince >= 0 && daysSince <= 14)));
-        const nextHari = isOngoing ? Math.max(1, (hit.currentHariKe || 1) + Math.max(0, daysSince)) : 1;
+        const isOngoing = Boolean(hit && !e.isNewOnset && hit.status === "aktif" && daysSince >= 0 && daysSince < 3);
+        const baseHari = isOngoing ? getEffectiveHariKeForDate(hit, hit.lastSeen) : 1;
+        const nextHari = isOngoing ? Math.max(1, baseHari + Math.max(0, daysSince)) : 1;
         return {
           ...e,
           group: hit?.pondokRole || hit?.group || e.group || "Umum",
           divisi: hit?.divisi || e.divisi || "Umum",
           keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
           penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
-          keterangan: e.keterangan || `${nextHari} hari`
+          keterangan: e.keterangan || (isOngoing ? `${nextHari} hari` : "1 hari")
         };
       })
     };
@@ -5220,7 +5330,7 @@ async function submitCheckin(e) {
     const keluhanTags = state.ciSelectedKeluhanTags.slice(0, 15);
 
     const targetIso = state.viewDateIso || state.todayIso;
-    const hariKe = getEffectiveHariKe(p);
+    const hariKe = getEffectiveHariKeForDate(p, targetIso);
     const cid = `${targetIso}_${shiftVal}`;
     const timeStr = nowTimeStr();
     const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null || rr != null || spo2 != null);
