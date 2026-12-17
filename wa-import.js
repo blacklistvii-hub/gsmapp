@@ -83,8 +83,10 @@ function cleanName(rawName) {
     .replace(/\bpenanganan\s*[:;].*$/i, "")
     .replace(/\bketerangan\s*[:;].*$/i, "")
     .replace(/📌.*$/u, "")
-    .replace(/\(.*?\)/g, "")
+    .replace(/\([^)]*(?:\([^)]*\)[^)]*)*\)/g, "")
     .replace(/\(.*$/g, "")
+    .replace(/\s*[•·]\s*(?:hr-\d+|hari\s+ke-\d+)\)?/gi, "")
+    .replace(/\)\s*$/g, "")
     .replace(/istirahat di rumah/i, "")
     .replace(/rawat inap.*$/i, "")
     .replace(/rawat jalan.*$/i, "")
@@ -99,7 +101,8 @@ export function canonicalKey(name, group = "", divisi = "") {
   const k = String(name || "")
     .toLowerCase()
     .replace(/\bkeluhan\s*[:;].*$/i, "")
-    .replace(/\(.*?\)/g, " ")
+    .replace(/\([^)]*(?:\([^)]*\)[^)]*)*\)/g, " ")
+    .replace(/\s*[•·]\s*(?:hr-\d+|hari\s+ke-\d+)\)?/gi, " ")
     .replace(/^(kaka|kak|kk|ka|ustadzah|ustadz|ust\.?|bg|bang|mbak|mba|adek|dek|ade|miss|ms\.?)\s+/g, "")
     .replace(/[^a-z0-9\s]/g, "")
     .replace(/\s+/g, " ")
@@ -1012,7 +1015,9 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
     const cleanedNm = rawNm
       .replace(/\*+/g, "")
       .replace(/^\d+\.\s*/, "")
-      .replace(/\s*\([^)]*(?:🔴|🟡|🟢|hr-\d+|hari\s+ke-\d+)[^)]*\)\s*$/i, "")
+      .replace(/\s*\([^)]*(?:\([^)]*\)[^)]*)*\)\s*$/g, "")
+      .replace(/\s*[•·-]\s*(?:hr-\d+|hari\s+ke-\d+)\)?\s*$/i, "")
+      .replace(/\)\s*$/, "")
       .trim();
     const nameClean = cleanName(cleanedNm);
     const key = canonicalKey(nameClean);

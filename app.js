@@ -47,7 +47,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=58";
+} from "./wa-import.js?v=59";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -63,7 +63,7 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=53";
+} from "./clinical-rs.js?v=59";
 import { createFinanceController } from "./finance-ui.js?v=26";
 import { createKpiController } from "./kpi-ui.js?v=14";
 import { createP3aiController } from "./p3ai-ui.js?v=27";
@@ -872,7 +872,11 @@ function syncClockDateIfRolledOver() {
 // ==================== DASHBOARD LIVE PATIENT DEDUPLICATION ====================
 // Unifies Cloud spelling duplicates (e.g. "Celfia"+"Celvia", "Salsa"+"Salsabila"+"Salsabilla") across Tab Hari Ini & Daily WA Reports!
 function normalizeLiveDisplayName(name) {
-  const s = String(name || "").trim();
+  const s = String(name || "")
+    .replace(/\s*\([^)]*(?:🔴|🟡|🟢|hr-\d+|hari\s+ke-\d+)[^)]*(?:\([^)]*\)[^)]*)*\)\s*$/i, "")
+    .replace(/\s*[•·]\s*(?:hr-\d+|hari\s+ke-\d+)\)?\s*$/i, "")
+    .replace(/\)\s*$/, "")
+    .trim();
   if (/^(celfia|selfia|celfi)$/i.test(s)) return "Celvia";
   if (/^(salsa|salsabilla|salsabiila|salshabila)$/i.test(s)) return "Salsabila";
   return s;

@@ -793,7 +793,8 @@ export function buildTeamCheckSheetWa({
     const mergedCatatan = Array.from(new Set(noteParts.filter(Boolean))).join("; ");
 
     const triageIco = p.triage === "merah" ? "🔴 " : (p.triage === "kuning" ? "🟡 " : "🟢 ");
-    const unitInfo = `${p.divisi || p.pondokRole || p.group || "Umum"} • Hr-${hariKe}`;
+    const cleanDivLabel = String(p.divisi || p.pondokRole || p.group || "Umum").replace(/[()]/g, "").replace(/\s+/g, " ").trim();
+    const unitInfo = `${cleanDivLabel} • Hr-${hariKe}`;
 
     if (style === "ringkas") {
       // Compact style matching Syam's exact WA screenshot (pre-filled previous keluhan/penanganan/catatan so team edits + fills Tensi/Suhu)
