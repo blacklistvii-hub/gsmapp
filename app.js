@@ -1299,7 +1299,9 @@ function renderPatientCard(p) {
 }
 
 // ==================== REKAM MEDIS DIRECTORY & SEARCH ====================
-const FAMILY_REL_RE = /\b(ayah|ibu|mamak|uti|oma|nenek|kakek|suami|istri)\b/i;
+function isFamilyRelationName(s) {
+  return /\b(ayah|ibu|mamak|uti|oma|nenek|kakek|suami|istri)\b/i.test(String(s || ""));
+}
 
 function normRmSearchStr(s) {
   return String(s || "")
@@ -1360,7 +1362,7 @@ function findMasyarakatRecord(pOrId) {
       ...aliasList.map(a => normRmSearchStr(a))
     ].filter(Boolean));
     // Never match family-relation names (e.g. "Uti bg syam", "Ayah Bg Syam") via stripped key!
-    if (FAMILY_REL_RE.test(rawName)) {
+    if (isFamilyRelationName(rawName)) {
       return Boolean(pk && (r.key === pk || aliasList.includes(pk)));
     }
     return (pk && rKeys.has(pk)) || (pkStripped && rKeys.has(pkStripped)) || (stripped && rKeys.has(stripped));
@@ -1368,7 +1370,7 @@ function findMasyarakatRecord(pOrId) {
   if (byAliasOrKey) return byAliasOrKey;
 
   // Never fuzzy-match family-relation names like "Uti bg syam" or "Ayah Bg Syam" into a santri/pengurus!
-  if (FAMILY_REL_RE.test(rawName)) return null;
+  if (isFamilyRelationName(rawName)) return null;
 
   // 3. Strict unique token match (same gender if known, no adult-to-toddler collision)
   const pToks = stripped.split(/\s+/).filter(w => w.length >= 4);
