@@ -47,7 +47,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=59";
+} from "./wa-import.js?v=60";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -895,6 +895,9 @@ function getUnifiedLivePatients(todayRep = null) {
     if (p.status === "aktif") sc += 1000;
     if (!isGenericUnit(p.divisi)) sc += 50; // Prefer record that already has a specific divisi over "Umum"
     if (!isGenericUnit(p.pondokRole || p.group)) sc += 30;
+    // Prefer official RM ID or full name when deduplicating e.g. "Nasrel" + "Nasrel Ar-Rijal Sa'ad"
+    if (/^GSM-RM-/.test(p.id || "")) sc += 25;
+    if ((p.name || "").trim().split(/\s+/).length >= 2) sc += 15;
     if (/^(celvia|salsabila)$/i.test((p.name || "").trim())) sc += 20;
     if (p.lastSeen) sc += parseInt(p.lastSeen.replace(/-/g, ""), 10) / 1e6;
     sc += Math.min(50, p.checkinCount || 0) * 0.1;
@@ -903,18 +906,17 @@ function getUnifiedLivePatients(todayRep = null) {
   const sorted = [...state.patients].sort((a, b) => scoreLive(b) - scoreLive(a));
   for (const raw of sorted) {
     const p = { ...raw, name: normalizeLiveDisplayName(raw.name) };
+    const mRec = findMasyarakatRecord(p);
     // Enrich blank/"Umum" divisi & pondokRole from Master Excel RM so no known santri/pengurus falls into "Umum"
-    if (isGenericUnit(p.divisi) || isGenericUnit(p.pondokRole || p.group)) {
-      const mRec = findMasyarakatRecord(p);
-      if (mRec) {
-        if (isGenericUnit(p.divisi) && mRec.divisi) p.divisi = mRec.divisi;
-        if (isGenericUnit(p.pondokRole) && mRec.pondokRole) p.pondokRole = mRec.pondokRole;
-        if (isGenericUnit(p.group) && mRec.group) p.group = mRec.group;
-      }
+    if (mRec && (isGenericUnit(p.divisi) || isGenericUnit(p.pondokRole || p.group))) {
+      if (isGenericUnit(p.divisi) && mRec.divisi) p.divisi = mRec.divisi;
+      if (isGenericUnit(p.pondokRole) && mRec.pondokRole) p.pondokRole = mRec.pondokRole;
+      if (isGenericUnit(p.group) && mRec.group) p.group = mRec.group;
     }
-    const k = canonicalKey(p.name, p.group, p.divisi) || p.key || p.id;
+    // Group by Master RM ID when matched so e.g. "Nasrel" & "Nasrel Ar-Rijal Sa'ad" ALWAYS merge into 1 unified live card!
+    const k = mRec ? `RM:${mRec.id}` : (canonicalKey(p.name, p.group, p.divisi) || p.key || p.id);
     if (!byKey.has(k)) {
-      byKey.set(k, { ...p, _dupIds: [p.id] });
+      byKey.set(k, { ...p, _dupIds: [p.id], _matchedMasyarakatId: mRec?.id || null });
       idToPrimary.set(p.id, p.id);
     } else {
       const prim = byKey.get(k);
@@ -4480,6 +4482,141 @@ function handleWaFileSelect(e) {
   reader.readAsText(file, "UTF-8");
 }
 
+/**
+ * Smart RM & Cloud Patient Resolver for WhatsApp Paste / Import!
+ * Automatically recognizes nicknames/variants (e.g. "Nasrel" -> "Nasrel Ar-Rijal Sa'ad" [GSM-RM-051],
+ * "Kak Ajeng" -> "Ajeng Salsabila", "Asep" -> "Asep Akmal Rizq Ramadhan", or unique active Cloud patient)
+ * so pasted WA check-ins NEVER create duplicate new patients!
+ */
+function resolveWaEntryToPatient(entry, mergedPts = null) {
+  const cloudPts = state.patients || [];
+  const allMerged = Array.isArray(mergedPts) ? mergedPts : getRakerMergedDataset().patients;
+  const rawName = normalizeLiveDisplayName(entry?.rawName || entry?.name || "");
+  const entryKey = entry?.key || canonicalKey(rawName, entry?.group || "", entry?.divisi || "");
+
+  // 1. Check Master Excel Rekam Medis (172 people)
+  const mRec = findMasyarakatRecord({
+    id: entry?.resolvedPatientId || "",
+    name: rawName,
+    key: entryKey,
+    group: entry?.group || "",
+    divisi: entry?.divisi || ""
+  });
+
+  // Helper to rank candidate Cloud patients (prefer active, then RM ID, then newest lastSeen)
+  const pickBestCloud = (list) => {
+    if (!list.length) return null;
+    return [...list].sort((a, b) => {
+      const sa = (a.status === "aktif" ? 1000 : 0) + (/^GSM-RM-/.test(a.id || "") ? 50 : 0) + ((a.name || "").split(/\s+/).length >= 2 ? 20 : 0);
+      const sb = (b.status === "aktif" ? 1000 : 0) + (/^GSM-RM-/.test(b.id || "") ? 50 : 0) + ((b.name || "").split(/\s+/).length >= 2 ? 20 : 0);
+      if (sb !== sa) return sb - sa;
+      return (b.lastSeen || "").localeCompare(a.lastSeen || "");
+    })[0];
+  };
+
+  let cloudHit = null;
+  // 2A. If Master RM matched, find ANY Cloud patient pointing to that same Master RM (e.g. "Nasrel Ar-Rijal Sa'ad" already active in Cloud!)
+  if (mRec) {
+    const mIds = new Set([mRec.id, mRec.matchedArchiveId, ...(mRec.extraArchiveIds || [])].filter(Boolean));
+    const matchesByMaster = cloudPts.filter(p => {
+      if (mIds.has(p.id)) return true;
+      const pm = findMasyarakatRecord(p);
+      return Boolean(pm && pm.id === mRec.id);
+    });
+    cloudHit = pickBestCloud(matchesByMaster);
+  }
+
+  // 2B. Exact canonicalKey match against Cloud patients
+  if (!cloudHit && entryKey) {
+    const matchesByKey = cloudPts.filter(p => {
+      const pk = canonicalKey(p.name, p.group, p.divisi) || p.key;
+      return pk === entryKey || p.key === entryKey;
+    });
+    cloudHit = pickBestCloud(matchesByKey);
+  }
+
+  // 2C. Unique token match against existing Cloud patients (handles patients not in Excel, e.g. shift 1 "Muhammad Fauzan" vs shift 2 "Fauzan")
+  if (!cloudHit && rawName && !isFamilyRelationName(rawName)) {
+    const toks = normRmSearchStr(rawName).split(/\s+/).filter(w => w.length >= 4).map(foldDoubleLetters);
+    if (toks.length > 0) {
+      const activePool = cloudPts.filter(p => p.status === "aktif");
+      const matchToks = (pool) => pool.filter(p => {
+        if (isFamilyRelationName(p.name)) return false;
+        const pToks = normRmSearchStr(p.name).split(/\s+/).filter(Boolean).map(foldDoubleLetters);
+        return toks.every(t => pToks.includes(t));
+      });
+      const actCands = matchToks(activePool);
+      if (actCands.length === 1) cloudHit = actCands[0];
+      else if (actCands.length === 0) {
+        const allCands = matchToks(cloudPts);
+        if (allCands.length === 1) cloudHit = allCands[0];
+      }
+    }
+  }
+
+  // 3. Fallback to 2026 Archive patient if not yet in Cloud
+  let archHit = null;
+  if (!cloudHit) {
+    const archPool = allMerged.filter(p => p._fromArchive2026);
+    if (mRec?.matchedArchiveId) {
+      archHit = archPool.find(p => p.id === mRec.matchedArchiveId) || null;
+    }
+    if (!archHit && entryKey) {
+      archHit = archPool.find(p => (canonicalKey(p.name, p.group, p.divisi) || p.key) === entryKey) || null;
+    }
+  }
+
+  const dbHit = cloudHit || archHit || null;
+  const resolvedPatientId = cloudHit?.id || mRec?.id || archHit?.id || null;
+  const resolvedName = cloudHit?.name || mRec?.name || archHit?.name || rawName || entry?.name || "";
+  const resolvedKey = mRec ? `rm_${mRec.id.toLowerCase()}` : (cloudHit ? (canonicalKey(cloudHit.name, cloudHit.group, cloudHit.divisi) || cloudHit.key || entryKey) : entryKey);
+  const resolvedPondokRole = (!isGenericUnit(cloudHit?.pondokRole || cloudHit?.group) ? (cloudHit?.pondokRole || cloudHit?.group) : "") || mRec?.pondokRole || archHit?.pondokRole || archHit?.group || entry?.group || "Umum";
+  const resolvedDivisi = (!isGenericUnit(cloudHit?.divisi) ? cloudHit?.divisi : "") || mRec?.divisi || archHit?.divisi || entry?.divisi || "Umum";
+  const autoMappedLabel = (rawName && resolvedName && rawName.toLowerCase() !== resolvedName.toLowerCase())
+    ? `${rawName} → ${resolvedName}${resolvedPatientId ? ` [${resolvedPatientId}]` : ""}`
+    : "";
+
+  return {
+    ...entry,
+    group: resolvedPondokRole,
+    divisi: resolvedDivisi,
+    resolvedPatientId,
+    resolvedName,
+    resolvedKey,
+    resolvedDivisi,
+    resolvedPondokRole,
+    resolvedGender: cloudHit?.gender || mRec?.gender || null,
+    resolvedRoleType: cloudHit?.roleType || mRec?.roleType || null,
+    resolvedBiodata: cloudHit?.biodata || mRec?.biodata || null,
+    resolvedGolDarah: cloudHit?.golDarah || mRec?.golDarah || null,
+    resolvedRiwayatKronis: cloudHit?.riwayatKronis || mRec?.riwayatKronis || null,
+    resolvedFromRm: Boolean(mRec || dbHit),
+    _resolvedDbHit: dbHit,
+    _autoMappedLabel: autoMappedLabel
+  };
+}
+
+function enrichWaReportsWithRm(reports, mergedPts = null) {
+  const allMerged = Array.isArray(mergedPts) ? mergedPts : getRakerMergedDataset().patients;
+  return (reports || []).map(rep => ({
+    ...rep,
+    entries: (rep.entries || []).map(e => {
+      const res = resolveWaEntryToPatient(e, allMerged);
+      const hit = res._resolvedDbHit;
+      const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, rep.isoDate) : 999;
+      const isOngoing = Boolean(hit && !e.isNewOnset && hit.status === "aktif" && daysSince >= 0 && daysSince < 3);
+      const baseHari = isOngoing ? getEffectiveHariKeForDate(hit, hit.lastSeen) : 1;
+      const nextHari = isOngoing ? Math.max(1, baseHari + Math.max(0, daysSince)) : 1;
+      return {
+        ...res,
+        keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
+        penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
+        keterangan: e.keterangan || (isOngoing ? `${nextHari} hari` : "1 hari")
+      };
+    })
+  }));
+}
+
 function previewWaImport() {
   const pasted = (document.getElementById("wiRawText").value || "").trim();
   const sourceText = pasted.length > 50 ? pasted : _waFileRawText;
@@ -4504,35 +4641,20 @@ function previewWaImport() {
   if (!reports.length) {
     const q = parseQuickCheckText(sourceText, state.todayIso, state.currentShift);
     if (q && q.entries && q.entries.length > 0) {
-      const { patients: mergedPts } = getRakerMergedDataset();
-      const dbByKey = new Map();
-      mergedPts.forEach(p => {
-        const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
-        if (k && !dbByKey.has(k)) dbByKey.set(k, p);
-      });
       reports = [{
         isoDate: q.isoDate,
         shift: q.shift,
         time24: q.time24,
         sender: state.profile?.name || "Tim GSM",
-        entries: q.entries.map(e => {
-          const hit = dbByKey.get(e.key);
-          const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, q.isoDate) : 999;
-          const isOngoing = Boolean(hit && !e.isNewOnset && hit.status === "aktif" && daysSince >= 0 && daysSince < 3);
-          const baseHari = isOngoing ? getEffectiveHariKeForDate(hit, hit.lastSeen) : 1;
-          const nextHari = isOngoing ? Math.max(1, baseHari + Math.max(0, daysSince)) : 1;
-          return {
-            ...e,
-            group: hit?.pondokRole || hit?.group || e.group || "Umum",
-            divisi: hit?.divisi || e.divisi || "Umum",
-            keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
-            penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
-            keterangan: e.keterangan || (isOngoing ? `${nextHari} hari` : "1 hari")
-          };
-        })
+        entries: q.entries
       }];
       detectedMode = "Data Pengecekan Pasien";
     }
+  }
+
+  // Always run Smart RM & Cloud Patient Resolver on ALL imported reports so nicknames ("Nasrel") auto-match RM ("Nasrel Ar-Rijal Sa'ad")!
+  if (reports.length) {
+    reports = enrichWaReportsWithRm(reports);
   }
 
   if (!reports.length) {
@@ -4938,10 +5060,18 @@ function renderWaExtraPicker(quick, mergedPts) {
     wrap.innerHTML = "";
     return;
   }
-  const checkedKeys = new Set(quick.entries.map(e => e.key));
+  const checkedIds = new Set(quick.entries.map(e => e.resolvedPatientId).filter(Boolean));
+  const checkedKeys = new Set(quick.entries.flatMap(e => [e.key, e.resolvedKey].filter(Boolean)));
   const candidates = mergedPts
     .filter(p => !p._fromArchive2026 && p.status === "aktif")
-    .filter(p => !checkedKeys.has(canonicalKey(p.name, p.group, p.divisi) || p.key))
+    .filter(p => {
+      if (checkedIds.has(p.id)) return false;
+      const pk = canonicalKey(p.name, p.group, p.divisi) || p.key;
+      if (pk && checkedKeys.has(pk)) return false;
+      const pm = findMasyarakatRecord(p);
+      if (pm && (checkedIds.has(pm.id) || checkedKeys.has(`rm_${pm.id.toLowerCase()}`))) return false;
+      return true;
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 
   if (!candidates.length) {
@@ -4975,10 +5105,14 @@ function processWaQuickCheck(forceOverwriteText = false) {
   const rawTxt = document.getElementById("waQuickRawInput")?.value || "";
   const { patients: mergedPts, dailyReports: mergedDaily } = getRakerMergedDataset();
 
-  const quick = rawTxt.trim()
+  const quickRaw = rawTxt.trim()
     ? parseQuickCheckText(rawTxt, state.todayIso, state.currentShift)
     : null;
+  const quick = quickRaw
+    ? { ...quickRaw, entries: (quickRaw.entries || []).map(e => resolveWaEntryToPatient(e, mergedPts)) }
+    : null;
   state.waLastQuickParsed = quick;
+  const autoMappedLabels = (quick?.entries || []).map(e => e._autoMappedLabel).filter(Boolean);
 
   const saveBtn = document.getElementById("btnSaveWaQuickCloud");
   if (saveBtn) {
@@ -5069,6 +5203,13 @@ function processWaQuickCheck(forceOverwriteText = false) {
       </div>
     ` : ""}
 
+    ${autoMappedLabels.length > 0 ? `
+      <div class="wa-cc-block is-ok">
+        <div class="wa-cc-title">🔗 Otomatis Dikenali &amp; Disatukan ke Rekam Medis (${autoMappedLabels.length})</div>
+        <div class="wa-cc-chips">${autoMappedLabels.map(lbl => `<span class="pill pill-sembuh">${esc(lbl)}</span>`).join("")}</div>
+      </div>
+    ` : ""}
+
     ${cc.mergedDuplicates.length > 0 ? `
       <div class="wa-cc-block is-ok">
         <div class="wa-cc-title">🔁 Nama Ganda dalam Teks Otomatis Digabung</div>
@@ -5088,34 +5229,14 @@ async function saveWaQuickToCloud() {
   const btn = document.getElementById("btnSaveWaQuickCloud");
   if (btn) btn.disabled = true;
   try {
-    // Enrich entries with known group/divisi from Cloud + Archive before building merge plan
-    const { patients: mergedPts } = getRakerMergedDataset();
-    const dbByKey = new Map();
-    mergedPts.forEach(p => {
-      const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
-      if (k && !dbByKey.has(k)) dbByKey.set(k, p);
-    });
-    const enrichedReport = {
+    // Smart RM & Cloud Resolver: auto-link nicknames (e.g. "Nasrel" -> "Nasrel Ar-Rijal Sa'ad") to existing Cloud/RM record!
+    const [enrichedReport] = enrichWaReportsWithRm([{
       isoDate: quick.isoDate,
       shift: quick.shift,
       time24: quick.time24,
       sender: state.profile?.name || "Tim GSM",
-      entries: quick.entries.map(e => {
-        const hit = dbByKey.get(e.key);
-        const daysSince = (hit?.lastSeen && hit.lastSeen.length === 10) ? daysBetween(hit.lastSeen, quick.isoDate) : 999;
-        const isOngoing = Boolean(hit && !e.isNewOnset && hit.status === "aktif" && daysSince >= 0 && daysSince < 3);
-        const baseHari = isOngoing ? getEffectiveHariKeForDate(hit, hit.lastSeen) : 1;
-        const nextHari = isOngoing ? Math.max(1, baseHari + Math.max(0, daysSince)) : 1;
-        return {
-          ...e,
-          group: hit?.pondokRole || hit?.group || e.group || "Umum",
-          divisi: hit?.divisi || e.divisi || "Umum",
-          keluhan: e.keluhan || hit?.latestCheckin?.keluhan || "-",
-          penanganan: e.penanganan || hit?.latestCheckin?.penanganan || "",
-          keterangan: e.keterangan || (isOngoing ? `${nextHari} hari` : "1 hari")
-        };
-      })
-    };
+      entries: quick.entries
+    }]);
 
     const plan = buildMergePlan(
       [enrichedReport],

@@ -543,11 +543,14 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
 
   // Index existing cloud patients + 2026 archive patients by canonicalKey so RM IDs NEVER duplicate!
   const existingByKey = new Map();
+  const existingById = new Map();
   const archiveByKey = new Map();
+  const archiveById = new Map();
   const usedIds = new Set();
   for (const ap of (archivePatients || [])) {
     if (!ap?.id || !ap.name) continue;
     usedIds.add(ap.id);
+    archiveById.set(ap.id, ap);
     const ak1 = ap.key || canonicalKey(ap.name, ap.group, ap.divisi);
     const ak2 = canonicalKey(ap.name, ap.group, ap.divisi);
     if (ak1) archiveByKey.set(ak1, ap);
@@ -556,6 +559,7 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
   for (const p of existingPatients) {
     usedIds.add(p.id);
     if (!p.firstSeen || !p.name) continue;
+    existingById.set(p.id, p);
     const k1 = p.key || canonicalKey(p.name, p.group, p.divisi);
     const k2 = canonicalKey(p.name, p.group, p.divisi);
     if (k1) existingByKey.set(k1, p);
@@ -591,14 +595,15 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
 
     const seenInRep = new Set();
     for (const e of rep.entries) {
-      if (seenInRep.has(e.key)) continue;
-      seenInRep.add(e.key);
+      const mergeKey = e.resolvedKey || e.key;
+      if (seenInRep.has(mergeKey)) continue;
+      seenInRep.add(mergeKey);
 
-      if (!importedByKey.has(e.key)) {
-        const existing = existingByKey.get(e.key) || null;
-        const archHit = !existing ? (archiveByKey.get(e.key) || null) : null;
+      if (!importedByKey.has(mergeKey)) {
+        const existing = (e.resolvedPatientId ? existingById.get(e.resolvedPatientId) : null) || existingByKey.get(mergeKey) || existingByKey.get(e.key) || null;
+        const archHit = !existing ? ((e.resolvedPatientId ? archiveById.get(e.resolvedPatientId) : null) || archiveByKey.get(mergeKey) || archiveByKey.get(e.key) || null) : null;
         const baseMeta = existing || archHit;
-        let id = baseMeta ? baseMeta.id : null;
+        let id = baseMeta ? baseMeta.id : (e.resolvedPatientId || null);
         if (!id) {
           const ym = rep.isoDate.slice(2, 4) + rep.isoDate.slice(5, 7);
           do {
@@ -606,22 +611,36 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
             id = `GSM-${ym}-${String(maxSeq).padStart(2, "0")}`;
           } while (usedIds.has(id));
           usedIds.add(id);
+        } else {
+          usedIds.add(id);
         }
-        importedByKey.set(e.key, {
+        const preferredName = existing
+          ? existing.name
+          : (e.resolvedName || baseMeta?.name || e.name);
+        importedByKey.set(mergeKey, {
           existing: baseMeta,
-          isNew: !baseMeta,
+          isNew: !baseMeta && !e.resolvedFromRm,
+          matchedRm: Boolean(baseMeta || e.resolvedFromRm),
           id,
-          key: e.key,
-          name: baseMeta ? baseMeta.name : e.name,
-          group: baseMeta ? baseMeta.group : e.group,
-          divisi: e.divisi && e.divisi !== "Umum" ? e.divisi : (baseMeta?.divisi || "Umum"),
+          key: (existing?.key || mergeKey || e.key),
+          name: preferredName,
+          group: existing?.pondokRole || existing?.group || e.resolvedPondokRole || baseMeta?.group || e.group || "Umum",
+          divisi: (e.divisi && e.divisi !== "Umum") ? e.divisi : (existing?.divisi || e.resolvedDivisi || baseMeta?.divisi || "Umum"),
+          masterMeta: {
+            gender: e.resolvedGender || null,
+            roleType: e.resolvedRoleType || null,
+            pondokRole: e.resolvedPondokRole || null,
+            biodata: e.resolvedBiodata || null,
+            golDarah: e.resolvedGolDarah || null,
+            riwayatKronis: e.resolvedRiwayatKronis || null
+          },
           checkins: []
         });
       }
 
-      const rec = importedByKey.get(e.key);
-      if (e.divisi && e.divisi !== "Umum" && e.key !== "ayah bg syam") rec.divisi = e.divisi;
-      if (e.group && e.group !== "Umum" && e.key !== "ayah bg syam") rec.group = e.group;
+      const rec = importedByKey.get(mergeKey);
+      if (e.divisi && e.divisi !== "Umum" && mergeKey !== "ayah bg syam") rec.divisi = e.divisi;
+      if (e.group && e.group !== "Umum" && mergeKey !== "ayah bg syam") rec.group = e.group;
 
       const vitals = parseVitals(e.suhuRaw, e.tensiRaw, e.asamUratRaw);
       const hariMatch = (e.keterangan || "").match(/(\d+)\s*hari/i);
@@ -707,7 +726,7 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
 
   // Evaluate flags & triage for each updated/new patient
   const latestReport = reports[reports.length - 1];
-  const latestRepKeys = new Set(latestReport.entries.map(e => e.key));
+  const latestRepKeys = new Set(latestReport.entries.flatMap(e => [e.key, e.resolvedKey].filter(Boolean)));
 
   function evalFlagsAndTriage(c, hariKe, isExplicitSembuh) {
     const flags = [];
@@ -800,21 +819,29 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
     const addedUniqueDates = rec.checkins.filter(c => !ex || c.date > (ex.lastSeen || "") || (c.date === ex.lastSeen && c.shift !== ex.lastShiftChecked?.shift)).length;
     const newCount = (ex?.checkinCount || 0) + addedUniqueDates;
 
+    const mm = rec.masterMeta || {};
+    const effGender = ex?.gender || mm.gender || null;
+    const effRoleType = ex?.roleType || mm.roleType || null;
+    const effPondokRole = ex?.pondokRole || mm.pondokRole || null;
+    const effGolDarah = ex?.golDarah || mm.golDarah || null;
+    const effRiwayatKronis = ex?.riwayatKronis || mm.riwayatKronis || null;
+    const effBiodata = ex?.biodata || mm.biodata || null;
+
     const patientDoc = shouldUpdateTop
       ? {
           id: rec.id,
           key: rec.key.slice(0, 100),
           name: rec.name.slice(0, 100),
-          group: (ex?.pondokRole || rec.group || "Umum").slice(0, 60),
+          group: (effPondokRole || rec.group || "Umum").slice(0, 60),
           divisi: (rec.divisi || "Umum").slice(0, 80),
-          ...(ex?.gender ? { gender: ex.gender } : {}),
-          ...(ex?.roleType ? { roleType: ex.roleType } : {}),
-          ...(ex?.pondokRole ? { pondokRole: ex.pondokRole } : {}),
+          ...(effGender === "L" || effGender === "P" ? { gender: effGender } : {}),
+          ...(effRoleType === "pengurus" || effRoleType === "santri" ? { roleType: effRoleType } : {}),
+          ...(effPondokRole ? { pondokRole: String(effPondokRole).slice(0, 60) } : {}),
           ...(ex?.alergi ? { alergi: ex.alergi } : {}),
-          ...(ex?.riwayatKronis ? { riwayatKronis: ex.riwayatKronis } : {}),
+          ...(effRiwayatKronis ? { riwayatKronis: String(effRiwayatKronis).slice(0, 400) } : {}),
           ...(ex?.pantangan ? { pantangan: ex.pantangan } : {}),
-          ...(ex?.golDarah ? { golDarah: ex.golDarah } : {}),
-          ...(ex?.biodata ? { biodata: ex.biodata } : {}),
+          ...(effGolDarah ? { golDarah: String(effGolDarah).slice(0, 10) } : {}),
+          ...(effBiodata ? { biodata: effBiodata } : {}),
           ...(ex?.careMode ? { careMode: ex.careMode } : {}),
           firstSeen,
           lastSeen: lastImp.date,
@@ -1233,9 +1260,11 @@ export function composeOfficialPengasuhReport({
   const dayName = getIndoDayName(isoDate);
   const dateLong = formatIndoDateFull(isoDate);
 
-  // Build fast lookup by canonicalKey from Cloud + Archive patients
+  // Build fast lookup by ID and canonicalKey from Cloud + Archive patients
   const dbByKey = new Map();
+  const dbById = new Map();
   for (const p of mergedPatients) {
+    if (p.id) dbById.set(p.id, p);
     const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
     if (!k) continue;
     const prev = dbByKey.get(k);
@@ -1285,19 +1314,25 @@ export function composeOfficialPengasuhReport({
   const quickEntries = quickReport?.entries || [];
 
   for (const e of quickEntries) {
-    const dbP = dbByKey.get(e.key) || null;
-    if (dbP) matchedDbCount += 1;
+    const dbP = (e.resolvedPatientId ? dbById.get(e.resolvedPatientId) : null) || dbByKey.get(e.resolvedKey || e.key) || dbByKey.get(e.key) || null;
+    if (dbP || e.resolvedFromRm) matchedDbCount += 1;
     else unmatchedNewNames.push(e.name);
 
     includedKeys.add(e.key);
-    const section = resolveWaSection(dbP, e.rawName || e.name, e.divisi);
-    const displayName = dbP?.name || e.rawName || e.name;
-    const divisi = dbP?.divisi || e.divisi || (section === "BABY TAHFIDZ" ? "Baby Tahfidz" : section === "HUSNUL KHATIMAH" ? "Husnul Khatimah" : "Umum");
+    if (e.resolvedKey) includedKeys.add(e.resolvedKey);
+    if (dbP) {
+      const dbk = canonicalKey(dbP.name, dbP.group, dbP.divisi) || dbP.key;
+      if (dbk) includedKeys.add(dbk);
+    }
+    const sectionTarget = dbP || (e.resolvedFromRm ? { name: e.resolvedName, pondokRole: e.resolvedPondokRole, group: e.resolvedPondokRole, divisi: e.resolvedDivisi, roleType: e.resolvedRoleType } : null);
+    const section = resolveWaSection(sectionTarget, e.resolvedName || e.rawName || e.name, e.resolvedDivisi || e.divisi);
+    const displayName = dbP?.name || e.resolvedName || e.rawName || e.name;
+    const divisi = dbP?.divisi || e.resolvedDivisi || e.divisi || (section === "BABY TAHFIDZ" ? "Baby Tahfidz" : section === "HUSNUL KHATIMAH" ? "Husnul Khatimah" : "Umum");
     const prevLc = dbP?.latestCheckin || {};
 
     // Determine whether this is a continuing episode or brand-new acute onset
     const daysSinceLast = (dbP?.lastSeen && dbP.lastSeen.length === 10) ? daysBetweenIso(dbP.lastSeen, isoDate) : 999;
-    const isOngoing = Boolean(dbP && !e.isNewOnset && ((dbP.status === "aktif" && daysSinceLast >= 0 && daysSinceLast <= 30) || (daysSinceLast >= 0 && daysSinceLast <= 14)));
+    const isOngoing = Boolean(dbP && !e.isNewOnset && dbP.status === "aktif" && daysSinceLast >= 0 && daysSinceLast < 3);
     const hariKe = isOngoing
       ? Math.max(1, (dbP.currentHariKe || 1) + Math.max(0, daysSinceLast))
       : 1;
@@ -1525,7 +1560,9 @@ export function composeDoctorSbarReport({
   const dateLong = formatIndoDateFull(isoDate);
 
   const dbByKey = new Map();
+  const dbById = new Map();
   for (const p of mergedPatients) {
+    if (p.id) dbById.set(p.id, p);
     const k = canonicalKey(p.name, p.group, p.divisi) || p.key;
     if (!k) continue;
     const prev = dbByKey.get(k);
@@ -1570,13 +1607,14 @@ export function composeDoctorSbarReport({
 
   const pushCandidate = (e, dbP, fromQuick) => {
     const v = e.vitals || parseVitals(e.suhuRaw, e.tensiRaw, e.asamUratRaw);
-    const displayName = dbP?.name || e.rawName || e.name;
-    const rmId = dbP?.id || "Pasien Baru";
-    const pondokRole = dbP && typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(dbP) : (dbP?.pondokRole || dbP?.group || "Umum");
-    const divisi = dbP?.divisi || e.divisi || "-";
+    const displayName = dbP?.name || e.resolvedName || e.rawName || e.name;
+    const rmId = dbP?.id || e.resolvedPatientId || "Pasien Baru";
+    const roleSrc = dbP || (e.resolvedFromRm ? { pondokRole: e.resolvedPondokRole, group: e.resolvedPondokRole, divisi: e.resolvedDivisi, roleType: e.resolvedRoleType } : null);
+    const pondokRole = roleSrc && typeof inferPondokRoleFn === "function" ? inferPondokRoleFn(roleSrc) : (roleSrc?.pondokRole || roleSrc?.group || "Umum");
+    const divisi = dbP?.divisi || e.resolvedDivisi || e.divisi || "-";
     const prevLc = dbP?.latestCheckin || {};
     const daysSince = (dbP?.lastSeen && dbP.lastSeen.length === 10) ? daysBetweenIso(dbP.lastSeen, isoDate) : 999;
-    const isOngoing = Boolean(dbP && !e.isNewOnset && ((dbP.status === "aktif" && daysSince >= 0 && daysSince <= 30) || (daysSince >= 0 && daysSince <= 14)));
+    const isOngoing = Boolean(dbP && !e.isNewOnset && dbP.status === "aktif" && daysSince >= 0 && daysSince < 3);
     const hariKe = isOngoing ? Math.max(1, (dbP.currentHariKe || 1) + Math.max(0, daysSince)) : 1;
 
     const alerts = [];
@@ -1629,8 +1667,14 @@ export function composeDoctorSbarReport({
   };
 
   for (const e of (quickReport?.entries || [])) {
+    const dbP = (e.resolvedPatientId ? dbById.get(e.resolvedPatientId) : null) || dbByKey.get(e.resolvedKey || e.key) || dbByKey.get(e.key) || null;
     includedKeys.add(e.key);
-    pushCandidate(e, dbByKey.get(e.key) || null, true);
+    if (e.resolvedKey) includedKeys.add(e.resolvedKey);
+    if (dbP) {
+      const dbk = canonicalKey(dbP.name, dbP.group, dbP.divisi) || dbP.key;
+      if (dbk) includedKeys.add(dbk);
+    }
+    pushCandidate(e, dbP, true);
   }
 
   const extraSet = Array.isArray(selectedExtraIds) ? new Set(selectedExtraIds) : null;
