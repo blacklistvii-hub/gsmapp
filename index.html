@@ -2214,6 +2214,90 @@
     </div>
   </div>
 
+  <!-- MODAL: UBAH IDENTITAS PASIEN & TAUTKAN KE REKAM MEDIS (TAB HARI INI) -->
+  <div id="modalEditPatientIdentity" class="modal-backdrop hidden">
+    <div class="modal-sheet modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="epiModalTitle">✏️ Ubah Identitas &amp; Tautkan ke Rekam Medis</h3>
+          <div class="muted-sm" id="epiModalSub">Pilih langsung dari Direktori Rekam Medis agar nama, NIK, &amp; status di pondok otomatis akurat</div>
+        </div>
+        <button class="icon-close" onclick="app.closeModal('modalEditPatientIdentity')">✕</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitEditPatientIdentity(event)">
+        <input type="hidden" id="epiSourceId" />
+        <input type="hidden" id="epiTargetRmId" />
+
+        <div class="form-group" style="background:#ECFDF5;border:1.5px solid #6EE7B7;border-radius:12px;padding:12px;">
+          <label style="color:#065F46;font-weight:800;">🪪 1. Cari &amp; Pilih Pasien dari Rekam Medis Resmi (Otomatis Bebas Salah Nama)</label>
+          <input type="text" id="epiRmSearch" placeholder="Ketik nama / No. RM / NIS / NIK... (misal: Cinta)" oninput="app.searchEditIdentityRm(this.value)" autocomplete="off" />
+          <div id="epiRmResults" class="rm-search-results hidden" style="margin-top:8px;max-height:220px;overflow-y:auto;"></div>
+          <div id="epiSelectedRmBanner" class="muted-sm" style="margin-top:7px;color:#047857;">Ketuk salah satu nama Rekam Medis di atas untuk menyamakan identitas &amp; memindahkan catatan shift hari ini ke RM yang benar.</div>
+        </div>
+
+        <div class="form-section-title" style="margin-top:4px;">2. Identitas yang Akan Disimpan (Mengikuti Rekam Medis)</div>
+        <div class="form-group">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <label for="epiName" style="margin-bottom:0;">Nama Pasien (Resmi RM) *</label>
+            <button type="button" id="btnEpiUnlockName" class="btn-sm" style="font-size:11px;padding:3px 8px;" onclick="app.unlockEditIdentityName()">🔓 Ketik manual (jika tamu luar)</button>
+          </div>
+          <input type="text" id="epiName" required maxlength="100" readonly style="margin-top:4px;background:#F8FAFC;font-weight:700;" placeholder="Pilih dari daftar Rekam Medis di atas..." />
+        </div>
+
+        <div class="two-col">
+          <div class="form-group">
+            <label for="epiPondokRole">Peran / Status di Pondok *</label>
+            <select id="epiPondokRole" onchange="app.onEditIdentityRoleChange()">
+              <option value="Maryam College">🏛️ Maryam College</option>
+              <option value="Maryam Kids">🏛️ Maryam Kids</option>
+              <option value="Ashqaf">🏛️ Ashqaf</option>
+              <option value="Ashqaf Junior">🏛️ Ashqaf Junior</option>
+              <option value="Baby Tahfidz">🏛️ Baby Tahfidz</option>
+              <option value="Khusnul Khotimah">🏛️ Khusnul Khotimah</option>
+              <option value="Pengurus">🏛️ Pengurus</option>
+              <option value="Ketua Divisi">🏛️ Ketua Divisi</option>
+              <option value="Wakil Pengasuh">🏛️ Wakil Pengasuh</option>
+              <option value="Wakil Wakil Pengasuh">🏛️ Wakil Wakil Pengasuh</option>
+              <option value="Keluarga / Umum">🏛️ Keluarga / Umum</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="epiDivisi">Divisi / Kelas *</label>
+            <input type="text" id="epiDivisi" required maxlength="80" placeholder="Contoh: Div. BMA Offline / Maryam College (M220-2023)" />
+          </div>
+        </div>
+
+        <div class="three-col">
+          <div class="form-group">
+            <label for="epiRoleType">Kategori *</label>
+            <select id="epiRoleType">
+              <option value="santri">🎓 Santri</option>
+              <option value="pengurus">👔 Pengurus</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="epiGender">Jenis Kelamin *</label>
+            <select id="epiGender">
+              <option value="P">♀️ Perempuan</option>
+              <option value="L">♂️ Laki-laki</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="epiHariKe">Lama Sakit (Hari ke-)</label>
+            <input type="number" id="epiHariKe" min="1" max="3650" value="1" />
+          </div>
+        </div>
+
+        <div id="epiMergeNotice" class="info-strip-soap hidden" style="margin-bottom:10px;"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalEditPatientIdentity')">Batal</button>
+          <button type="submit" id="btnSaveEditIdentity" class="btn-primary">💾 Simpan &amp; Sinkronkan ke RM</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Print-only Container: Bulk 1-Page-Per-Santri Parent IMT Reports -->
   <div id="imtBulkPrintSheet" class="imt-bulk-print-sheet" aria-hidden="true"></div>
 
@@ -2224,6 +2308,6 @@
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=55"></script>
   <script src="imt-archive-2026.js?v=43"></script>
-  <script type="module" src="app.js?v=60"></script>
+  <script type="module" src="app.js?v=61"></script>
 </body>
 </html>

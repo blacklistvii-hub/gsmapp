@@ -1378,6 +1378,7 @@ function renderPatientCard(p, overrideTodayRep = null) {
       <div class="p-foot">
         <div class="p-audit">${p.alergi && !/^tidak ada|-$/i.test(p.alergi) ? `<span class="flag-tag">🚨 Alergi: ${esc(p.alergi)}</span>` : `<span class="muted-sm">Terakhir: ${formatDateId(p.lastSeen)}</span>`}</div>
         <div class="p-actions">
+          ${canWriteClinical() ? `<button class="btn-sm" onclick="app.openEditPatientIdentityModal('${esc(p.id)}')" title="Ubah nama, tautkan ke Rekam Medis resmi, atau perbaiki status di pondok">✏️ Ubah Data</button>` : ""}
           <button class="btn-sm" onclick="app.openCppt('${p.id}')">🗂️ Rekam Medis</button>
           ${p.status === "aktif" && canWriteClinical()
             ? `<button class="btn-sm" style="color:#047857;border-color:#A7F3D0;background:#ECFDF5;" onclick="app.openDischargeModal('${p.id}')">✅ Sembuh</button>`
@@ -6056,6 +6057,432 @@ function onNewPatientGroupChange() {
   }
 }
 
+// ==================== EDIT IDENTITAS & TAUTKAN RM (TAB HARI INI) ====================
+function openEditPatientIdentityModal(patientId) {
+  if (!canWriteClinical()) return;
+  const live = state.patients.find(x => x.id === patientId);
+  if (!live) {
+    showToast("⚠️ Data pasien tidak ditemukan di Cloud.");
+    return;
+  }
+  const viewIso = state.viewDateIso || state.todayIso;
+  document.getElementById("epiSourceId").value = live.id;
+  document.getElementById("epiTargetRmId").value = live.id;
+  document.getElementById("epiModalTitle").textContent = `✏️ Ubah Identitas — ${live.name}`;
+  document.getElementById("epiModalSub").textContent = `Saat ini: ${live.name} (${live.id}) • ${inferPondokRole(live)} • ${live.divisi || "Umum"}`;
+
+  const nameEl = document.getElementById("epiName");
+  nameEl.value = live.name || "";
+  nameEl.readOnly = true;
+  nameEl.style.background = "#F8FAFC";
+  const unlockBtn = document.getElementById("btnEpiUnlockName");
+  if (unlockBtn) unlockBtn.textContent = "🔓 Ketik manual (jika tamu luar)";
+
+  const roleVal = inferPondokRole(live);
+  const roleSel = document.getElementById("epiPondokRole");
+  if (roleSel && Array.from(roleSel.options).some(o => o.value === roleVal)) roleSel.value = roleVal;
+  document.getElementById("epiDivisi").value = live.divisi || roleVal || "Umum";
+  document.getElementById("epiRoleType").value = inferPatientRole(live);
+  document.getElementById("epiGender").value = inferPatientGender(live);
+  document.getElementById("epiHariKe").value = getEffectiveHariKeForDate(live, viewIso);
+
+  const banner = document.getElementById("epiSelectedRmBanner");
+  if (banner) {
+    banner.innerHTML = `Ketuk salah satu nama dari <strong>Rekam Medis Resmi</strong> di bawah ini agar nama, NIK, &amp; status di pondok otomatis akurat tanpa typo.`;
+  }
+  const mergeNotice = document.getElementById("epiMergeNotice");
+  if (mergeNotice) { mergeNotice.classList.add("hidden"); mergeNotice.innerHTML = ""; }
+
+  // Auto-prefill search with the first meaningful word of current name (e.g. "Cinta bma" -> searches "Cinta" immediately!)
+  const firstWord = normRmSearchStr(live.name || "").split(/\s+/).find(w => w.length >= 3) || (live.name || "").trim();
+  const searchEl = document.getElementById("epiRmSearch");
+  if (searchEl) {
+    searchEl.value = firstWord;
+    searchEditIdentityRm(firstWord);
+  }
+  document.getElementById("modalEditPatientIdentity").classList.remove("hidden");
+}
+
+function searchEditIdentityRm(rawQuery) {
+  const q = String(rawQuery || "").trim().toLowerCase();
+  const resEl = document.getElementById("epiRmResults");
+  if (!resEl) return;
+  if (!q) {
+    resEl.classList.add("hidden");
+    resEl.innerHTML = "";
+    return;
+  }
+  const sourceId = document.getElementById("epiSourceId")?.value || "";
+  const allRm = getAllRekamMedisPatients();
+  const mRecs = window.GSM_MASYARAKAT_RM?.records || [];
+  const seen = new Set();
+  const pool = [];
+
+  // Prioritize official Master Excel records first so every santri/pengurus in Pondok appears cleanly (e.g. BOTH Cinta Adelia & Cinta)
+  for (const mr of mRecs) {
+    const liveSame = state.patients.find(p => p.id === mr.id || (mr.matchedArchiveId && p.id === mr.matchedArchiveId));
+    const entryId = liveSame ? liveSame.id : mr.id;
+    seen.add(entryId);
+    seen.add(mr.id);
+    pool.push({
+      id: entryId,
+      masterId: mr.id,
+      name: mr.name,
+      pondokRole: liveSame ? inferPondokRole(liveSame) : mr.pondokRole,
+      divisi: liveSame?.divisi && !isGenericUnit(liveSame.divisi) ? liveSame.divisi : mr.divisi,
+      gender: liveSame?.gender || mr.gender || "P",
+      roleType: liveSame ? inferPatientRole(liveSame) : (mr.roleType || "santri"),
+      biodata: mr.biodata || {},
+      golDarah: mr.golDarah || "",
+      riwayatKronis: mr.riwayatKronis || "",
+      aliases: mr.aliases || [],
+      isLiveCloud: Boolean(liveSame),
+      isMasterExcel: true
+    });
+  }
+  for (const p of allRm) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    pool.push({
+      id: p.id,
+      masterId: p._matchedMasyarakatId || null,
+      name: getRmOfficialName(p),
+      pondokRole: inferPondokRole(p),
+      divisi: p.divisi || inferPondokRole(p) || "Umum",
+      gender: inferPatientGender(p),
+      roleType: inferPatientRole(p),
+      biodata: p.biodata || {},
+      golDarah: p.golDarah || "",
+      riwayatKronis: p.riwayatKronis || "",
+      aliases: p._aliasNames || [],
+      isLiveCloud: !p._fromArchive2026 && !p._fromMasyarakatRm,
+      isMasterExcel: Boolean(p._matchedMasyarakatId)
+    });
+  }
+
+  const hits = pool.filter(it => {
+    const b = it.biodata || {};
+    const hay = `${it.id} ${it.masterId || ""} ${it.name} ${(it.aliases || []).join(" ")} ${b.namaLengkap || ""} ${b.nik || ""} ${it.divisi || ""} ${it.pondokRole || ""}`.toLowerCase();
+    return hay.includes(q);
+  }).slice(0, 12);
+
+  resEl.classList.remove("hidden");
+  if (!hits.length) {
+    resEl.innerHTML = `<div class="muted-sm" style="padding:8px 10px;">Tidak ditemukan di Rekam Medis untuk "<strong>${esc(rawQuery)}</strong>". Coba kata lain atau klik <em>Ketik manual</em>.</div>`;
+    return;
+  }
+
+  resEl.innerHTML = hits.map(it => {
+    const isSame = it.id === sourceId;
+    const dob = it.biodata?.tanggalLahir ? ` • Lahir ${formatDateId(it.biodata.tanggalLahir)}` : "";
+    const nik = it.biodata?.nik ? ` • NIK ${it.biodata.nik}` : "";
+    const tag = isSame
+      ? `<span class="pill pill-hijau">Kartu Ini</span>`
+      : (it.isLiveCloud
+          ? `<span class="pill pill-kuning">🔗 Gabung ke RM Cloud</span>`
+          : `<span class="pill pill-sembuh">🪪 Pilih RM Resmi</span>`);
+    return `
+      <button type="button" class="rm-res-item" onclick="app.pickEditIdentityRm('${esc(it.id)}','${esc(it.masterId || "")}')">
+        <div>
+          <strong>${esc(it.name)}</strong> <span class="mono muted-sm" style="font-size:11px;">(${esc(it.id)})</span>
+          <div class="muted-sm">${esc(it.pondokRole)} • ${esc(it.divisi)}${esc(dob)}${esc(nik)}</div>
+        </div>
+        ${tag}
+      </button>
+    `;
+  }).join("");
+}
+
+function pickEditIdentityRm(targetId, masterId = "") {
+  const sourceId = document.getElementById("epiSourceId")?.value || "";
+  const mRec = (masterId ? window.GSM_MASYARAKAT_RM?.records?.find(r => r.id === masterId) : null)
+    || window.GSM_MASYARAKAT_RM?.records?.find(r => r.id === targetId || r.matchedArchiveId === targetId)
+    || null;
+  const liveHit = state.patients.find(p => p.id === targetId) || null;
+  const anyHit = liveHit || findPatientAnywhere(targetId) || null;
+
+  const officialName = (mRec?.name || anyHit?.biodata?.namaLengkap || anyHit?.name || "").trim();
+  const pondokRole = (liveHit && !isGenericUnit(liveHit.pondokRole || liveHit.group))
+    ? inferPondokRole(liveHit)
+    : (mRec?.pondokRole || (anyHit ? inferPondokRole(anyHit) : "Maryam College"));
+  const divisi = (liveHit && !isGenericUnit(liveHit.divisi))
+    ? liveHit.divisi
+    : (mRec?.divisi || anyHit?.divisi || pondokRole);
+  const gender = mRec?.gender || (anyHit ? inferPatientGender(anyHit) : "P");
+  const roleType = liveHit ? inferPatientRole(liveHit) : (mRec?.roleType || (anyHit ? inferPatientRole(anyHit) : "santri"));
+
+  document.getElementById("epiTargetRmId").value = targetId;
+  const nameEl = document.getElementById("epiName");
+  nameEl.value = officialName;
+  nameEl.readOnly = true;
+  nameEl.style.background = "#ECFDF5";
+  const unlockBtn = document.getElementById("btnEpiUnlockName");
+  if (unlockBtn) unlockBtn.textContent = "🔒 Terkunci sesuai RM (klik utk ubah manual)";
+
+  const roleSel = document.getElementById("epiPondokRole");
+  if (roleSel && Array.from(roleSel.options).some(o => o.value === pondokRole)) roleSel.value = pondokRole;
+  document.getElementById("epiDivisi").value = divisi;
+  document.getElementById("epiRoleType").value = roleType;
+  document.getElementById("epiGender").value = gender;
+
+  const resEl = document.getElementById("epiRmResults");
+  if (resEl) { resEl.classList.add("hidden"); resEl.innerHTML = ""; }
+  const searchEl = document.getElementById("epiRmSearch");
+  if (searchEl) searchEl.value = `${officialName} (${targetId})`;
+
+  const banner = document.getElementById("epiSelectedRmBanner");
+  if (banner) {
+    const dob = mRec?.biodata?.tanggalLahir ? ` • Lahir ${formatDateId(mRec.biodata.tanggalLahir)}` : "";
+    const nik = mRec?.biodata?.nik ? ` • NIK ${mRec.biodata.nik}` : "";
+    banner.innerHTML = `✅ <strong>Terpilih dari Rekam Medis:</strong> ${esc(officialName)} (<code>${esc(targetId)}</code>${esc(dob)}${esc(nik)})`;
+  }
+
+  const mergeNotice = document.getElementById("epiMergeNotice");
+  if (mergeNotice) {
+    if (targetId && targetId !== sourceId) {
+      mergeNotice.classList.remove("hidden");
+      mergeNotice.innerHTML = `🔄 <strong>Otomatis Pindah &amp; Gabung ke No. RM <code>${esc(targetId)}</code>:</strong> Seluruh catatan visit shift Pagi/Malam dari kartu lama (<code>${esc(sourceId)}</code>) akan dipindahkan ke <strong>${esc(officialName)}</strong> dan kartu salah-nama lama akan dibersihkan agar tidak ganda!`;
+    } else {
+      mergeNotice.classList.add("hidden");
+      mergeNotice.innerHTML = "";
+    }
+  }
+}
+
+function unlockEditIdentityName() {
+  const nameEl = document.getElementById("epiName");
+  if (!nameEl) return;
+  nameEl.readOnly = false;
+  nameEl.style.background = "#FFFFFF";
+  nameEl.focus();
+  const unlockBtn = document.getElementById("btnEpiUnlockName");
+  if (unlockBtn) unlockBtn.textContent = "✏️ Mode ketik manual aktif";
+}
+
+function onEditIdentityRoleChange() {
+  const grp = document.getElementById("epiPondokRole")?.value || "";
+  const roleEl = document.getElementById("epiRoleType");
+  const genderEl = document.getElementById("epiGender");
+  if (roleEl) {
+    roleEl.value = /wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(grp) ? "pengurus" : "santri";
+  }
+  if (genderEl) {
+    if (grp === "Maryam College" || grp === "Maryam Kids") genderEl.value = "P";
+    else if (grp === "Ashqaf" || grp === "Ashqaf Junior") genderEl.value = "L";
+  }
+}
+
+async function submitEditPatientIdentity(e) {
+  e.preventDefault();
+  if (!canWriteClinical()) return;
+  const btn = document.getElementById("btnSaveEditIdentity");
+  btn.disabled = true;
+
+  try {
+    const sourceId = (document.getElementById("epiSourceId")?.value || "").trim();
+    const targetId = (document.getElementById("epiTargetRmId")?.value || sourceId).trim();
+    const name = (document.getElementById("epiName")?.value || "").trim().slice(0, 100);
+    const pondokRole = (document.getElementById("epiPondokRole")?.value || "Umum").trim().slice(0, 60);
+    const divisi = (document.getElementById("epiDivisi")?.value || pondokRole || "Umum").trim().slice(0, 80);
+    const roleType = document.getElementById("epiRoleType")?.value === "pengurus" ? "pengurus" : "santri";
+    const gender = document.getElementById("epiGender")?.value === "L" ? "L" : "P";
+    const hariKeInput = Math.max(1, Math.min(3650, parseInt(document.getElementById("epiHariKe")?.value, 10) || 1));
+
+    const src = state.patients.find(p => p.id === sourceId);
+    if (!src || !name) throw new Error("Data pasien asal atau nama tidak valid.");
+
+    const nowIso = new Date().toISOString();
+    const viewIso = state.viewDateIso || state.todayIso;
+    const mRec = window.GSM_MASYARAKAT_RM?.records?.find(r => r.id === targetId || r.matchedArchiveId === targetId || r.name.toLowerCase() === name.toLowerCase()) || null;
+    const newKey = (mRec?.key || canonicalKey(name, pondokRole, divisi) || name.toLowerCase().replace(/[^a-z0-9]/g, "_")).slice(0, 100);
+
+    const buildCleanBio = (baseBio, masterBio) => {
+      const merged = { ...(masterBio || {}) };
+      if (baseBio && isSamePersonBio(baseBio.namaLengkap, name)) {
+        for (const [k, v] of Object.entries(baseBio)) {
+          if (v != null && String(v).trim() !== "" && !(["namaLengkap", "nik", "tempatLahir", "tanggalLahir"].includes(k) && merged[k])) {
+            merged[k] = v;
+          }
+        }
+      }
+      merged.namaLengkap = name;
+      return merged;
+    };
+
+    const isMigratingToDifferentId = Boolean(targetId && targetId !== sourceId);
+
+    if (!isMigratingToDifferentId) {
+      const updatedBio = buildCleanBio(src.biodata, mRec?.biodata);
+      const updatedLatest = src.latestCheckin && typeof src.latestCheckin === "object"
+        ? { ...src.latestCheckin, hariKe: hariKeInput, keterangan: `${hariKeInput} hari (manual)` }
+        : src.latestCheckin;
+
+      const patch = {
+        key: newKey,
+        name,
+        group: pondokRole,
+        pondokRole,
+        divisi,
+        gender,
+        roleType,
+        currentHariKe: hariKeInput,
+        ...(updatedLatest ? { latestCheckin: updatedLatest } : {}),
+        ...(mRec?.golDarah && !src.golDarah ? { golDarah: mRec.golDarah } : {}),
+        ...(mRec?.riwayatKronis && !src.riwayatKronis ? { riwayatKronis: mRec.riwayatKronis } : {}),
+        biodata: updatedBio,
+        updatedAt: nowIso,
+        updatedBy: state.profile.email
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, "patients", sourceId), patch, { merge: true });
+
+      state.dailyReports.forEach(rep => {
+        if (rep?.entries?.[sourceId]) {
+          batch.set(doc(db, "dailyReports", rep.date), {
+            entries: {
+              [sourceId]: {
+                ...rep.entries[sourceId],
+                name,
+                divisi,
+                ...(rep.date === viewIso ? { hariKe: hariKeInput } : {})
+              }
+            },
+            updatedAt: nowIso
+          }, { merge: true });
+        }
+      });
+      await batch.commit();
+      closeModal("modalEditPatientIdentity");
+      showToast(`✅ Identitas diperbarui: ${name} (${pondokRole} • ${divisi})`);
+      return;
+    }
+
+    // CASE 2: Migrate & Merge sourceId (e.g. "Cinta bma" GSM-2612-4768) into official RM targetId
+    const targetLive = state.patients.find(p => p.id === targetId) || null;
+    const srcCheckinsSnap = await getDocs(collection(db, "patients", sourceId, "checkins"));
+    const srcCheckins = srcCheckinsSnap.docs.map(d => ({ id: d.id, data: d.data() }));
+
+    const mergedBio = buildCleanBio(targetLive?.biodata || src.biodata, mRec?.biodata);
+    const effFirstSeen = (targetLive?.firstSeen && targetLive.firstSeen.length === 10)
+      ? targetLive.firstSeen
+      : (src.firstSeen && src.firstSeen.length === 10 ? src.firstSeen : viewIso);
+    const effLastSeen = (!targetLive?.lastSeen || (src.lastSeen || "") >= targetLive.lastSeen)
+      ? (src.lastSeen || viewIso)
+      : targetLive.lastSeen;
+    const useSrcLatest = !targetLive?.latestCheckin || (src.latestCheckin?.date || "") >= (targetLive.latestCheckin?.date || "");
+    const mergedLatest = useSrcLatest
+      ? (src.latestCheckin ? { ...src.latestCheckin, hariKe: hariKeInput, keterangan: `${hariKeInput} hari` } : null)
+      : targetLive.latestCheckin;
+    const mergedLastShift = (!targetLive?.lastShiftChecked || (src.lastShiftChecked?.date || "") >= (targetLive.lastShiftChecked?.date || ""))
+      ? (src.lastShiftChecked || null)
+      : targetLive.lastShiftChecked;
+    const effStatus = (src.status === "aktif" || targetLive?.status === "aktif") ? "aktif" : (targetLive?.status || src.status || "aktif");
+    const effTriage = effStatus === "sembuh"
+      ? "sembuh"
+      : (["merah", "kuning", "hijau"].includes(src.triage) ? src.triage : (["merah", "kuning", "hijau"].includes(targetLive?.triage) ? targetLive.triage : "kuning"));
+
+    const targetDoc = {
+      id: targetId,
+      key: newKey,
+      name,
+      group: pondokRole,
+      pondokRole,
+      divisi,
+      gender,
+      roleType,
+      ...(targetLive?.alergi || src.alergi ? { alergi: targetLive?.alergi || src.alergi } : {}),
+      ...(targetLive?.riwayatKronis || src.riwayatKronis || mRec?.riwayatKronis ? { riwayatKronis: targetLive?.riwayatKronis || src.riwayatKronis || mRec?.riwayatKronis } : {}),
+      ...(targetLive?.pantangan || src.pantangan ? { pantangan: targetLive?.pantangan || src.pantangan } : {}),
+      ...(targetLive?.golDarah || src.golDarah || mRec?.golDarah ? { golDarah: targetLive?.golDarah || src.golDarah || mRec?.golDarah } : {}),
+      ...(targetLive?.careMode || src.careMode ? { careMode: targetLive?.careMode || src.careMode } : {}),
+      biodata: mergedBio,
+      firstSeen: effFirstSeen,
+      lastSeen: effLastSeen,
+      triage: effTriage,
+      status: effStatus,
+      trend: ["membaik", "stabil", "waspada"].includes(src.trend) ? src.trend : (targetLive?.trend || "stabil"),
+      flags: Array.from(new Set([...(targetLive?.flags || []), ...(src.flags || [])])).slice(0, 20),
+      currentHariKe: hariKeInput,
+      dischargedDate: effStatus === "sembuh" ? (targetLive?.dischargedDate || src.dischargedDate || effLastSeen) : null,
+      isCluster: Boolean(targetLive?.isCluster || src.isCluster),
+      checkinCount: Math.min(10000, Math.max(1, (targetLive?.checkinCount || 0) + (src.checkinCount || srcCheckins.length || 1))),
+      latestCheckin: mergedLatest,
+      lastShiftChecked: mergedLastShift,
+      updatedAt: nowIso,
+      updatedBy: state.profile.email
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "patients", targetId), targetDoc);
+
+    for (const c of srcCheckins) {
+      batch.set(doc(db, "patients", targetId, "checkins", c.id), {
+        ...c.data,
+        id: c.id,
+        createdBy: state.profile.email,
+        updatedAt: nowIso
+      });
+    }
+
+    for (const rep of state.dailyReports) {
+      if (!rep?.entries?.[sourceId]) continue;
+      const nextEntries = { ...rep.entries };
+      const oldEnt = nextEntries[sourceId];
+      const existingTargetEnt = nextEntries[targetId] || null;
+      delete nextEntries[sourceId];
+      nextEntries[targetId] = {
+        ...(existingTargetEnt || {}),
+        ...oldEnt,
+        patientId: targetId,
+        name,
+        divisi,
+        pagi: existingTargetEnt?.pagi || oldEnt.pagi || null,
+        malam: existingTargetEnt?.malam || oldEnt.malam || null,
+        shifts: Array.from(new Set([...(existingTargetEnt?.shifts || []), ...(oldEnt.shifts || [])])),
+        ...(rep.date === viewIso ? { hariKe: hariKeInput } : {})
+      };
+      if (!nextEntries[targetId].pagi) delete nextEntries[targetId].pagi;
+      if (!nextEntries[targetId].malam) delete nextEntries[targetId].malam;
+
+      batch.set(doc(db, "dailyReports", rep.date), {
+        date: rep.date,
+        day: rep.day || parseInt(rep.date.slice(8, 10), 10),
+        totalSakit: Object.keys(nextEntries).length,
+        shifts: rep.shifts || ["Pagi"],
+        entries: nextEntries,
+        updatedAt: nowIso,
+        updatedBy: state.profile.email
+      });
+    }
+
+    if (isAdmin()) {
+      for (const c of srcCheckins) {
+        batch.delete(doc(db, "patients", sourceId, "checkins", c.id));
+      }
+      batch.delete(doc(db, "patients", sourceId));
+    } else {
+      batch.set(doc(db, "patients", sourceId), {
+        status: "sembuh",
+        triage: "sembuh",
+        dischargedDate: viewIso,
+        updatedAt: nowIso,
+        updatedBy: state.profile.email
+      }, { merge: true });
+    }
+
+    await batch.commit();
+    if (state.selectedCpptId === sourceId) state.selectedCpptId = targetId;
+    closeModal("modalEditPatientIdentity");
+    showToast(`✅ Berhasil dipindahkan ke Rekam Medis resmi: ${name} (${targetId})!`);
+  } catch (err) {
+    console.error("Edit patient identity error:", err);
+    showToast("❌ Gagal mengubah identitas pasien: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function openNewPatientModal() {
   if (!canWriteClinical()) return;
   syncClockDateIfRolledOver();
@@ -6720,6 +7147,7 @@ window.app = {
   openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
   clearCiField, restoreCiFromPrev, applyCiSuggestedPerkembangan,
   openSkipShiftModal, pickSkipReason, submitSkipShift, cyclePatientCareMode,
+  openEditPatientIdentityModal, searchEditIdentityRm, pickEditIdentityRm, unlockEditIdentityName, onEditIdentityRoleChange, submitEditPatientIdentity,
   openNewPatientModal, searchNewPatientRm, pickNewPatientRm, openNewPatientFromRm, onNewPatientGroupChange, submitNewPatient,
   openDischargeModal, submitDischarge, reactivatePatient, deletePatientRecord,
   openStaffModal, addAllowedUser, removeAllowedUser,
