@@ -8,7 +8,7 @@ import {
   DEFAULT_LEGENDA_CATALOG,
   DEFAULT_DAILY_TARGET,
   OPR_SUBCATEGORIES
-} from "./finance-catalog.js?v=64";
+} from "./finance-catalog.js?v=65";
 
 /**
  * Classify an operational expense into the 3 Raker Cashflow PPT columns:

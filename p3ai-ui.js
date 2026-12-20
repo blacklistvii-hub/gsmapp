@@ -3,7 +3,7 @@
 // Cashflow Monitor + Pondasi Keanggotaan (~300) & Jobdesc 14 Kab/Kota
 // ===============================================================
 
-import { formatRpFinance, formatDateShortTable, safeCsvCell } from "./finance.js?v=64";
+import { formatRpFinance, formatDateShortTable, safeCsvCell } from "./finance.js?v=65";
 
 export const P3AI_KALBAR_REGIONS = [
   "DPD Prov. Kalbar / Dinkes",

@@ -14,7 +14,11 @@
       "**/.git/**",
       ".firebase/**",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "data.js",
+      "year2026-archive.js",
+      "masyarakat-rm.js",
+      "imt-archive-2026.js"
     ],
     "headers": [
       {

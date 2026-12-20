@@ -40,7 +40,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=64";
+} from "./raker.js?v=65";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -48,7 +48,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=64";
+} from "./wa-import.js?v=65";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -64,11 +64,11 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=64";
-import { createFinanceController } from "./finance-ui.js?v=64";
-import { createKpiController } from "./kpi-ui.js?v=64";
-import { createP3aiController } from "./p3ai-ui.js?v=64";
-import { createImtController } from "./imt-ui.js?v=64";
+} from "./clinical-rs.js?v=65";
+import { createFinanceController } from "./finance-ui.js?v=65";
+import { createKpiController } from "./kpi-ui.js?v=65";
+import { createP3aiController } from "./p3ai-ui.js?v=65";
+import { createImtController } from "./imt-ui.js?v=65";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -202,6 +202,14 @@ async function migratePrivateArchivesToCloud() {
     }
 
     if (items.length < 5) {
+      await loadPrivateArchivesFromCloud();
+      const s = state.privateArchivesLoaded;
+      if (s.masyarakatRm && s.archive2026Patients && s.archive2026Daily && s.imtArchive2026) {
+        const msg = `5/5 arsip privat sudah aktif & terkunci di Cloud Firestore (${s.masyarakatRm} RM/NIK, ${s.archive2026Patients} pasien 2026, ${s.archive2026Daily} hari 2026, ${s.imtArchive2026} IMT).`;
+        if (metaEl) metaEl.innerHTML = `<span style="color:#059669;font-weight:700;">✅ ${esc(msg)}</span>`;
+        showToast("✅ Verifikasi Cloud Privat sukses — semua 5 arsip aman!");
+        return;
+      }
       throw new Error(`Hanya ditemukan ${items.length}/5 dataset lokal — pastikan halaman sudah termuat penuh sebelum migrasi.`);
     }
 

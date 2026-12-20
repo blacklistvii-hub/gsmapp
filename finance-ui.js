@@ -8,7 +8,7 @@ import {
   BHP_EXPENSE_PRESETS,
   OPR_EXPENSE_PRESETS,
   OPR_SUBCATEGORIES
-} from "./finance-catalog.js?v=64";
+} from "./finance-catalog.js?v=65";
 import {
   formatRpFinance,
   formatDateLongId,
@@ -20,7 +20,7 @@ import {
   buildTelegramDailyReport,
   parseTelegramFinanceText,
   buildFinanceCsv
-} from "./finance.js?v=64";
+} from "./finance.js?v=65";
 
 function esc(str) {
   return String(str ?? "")

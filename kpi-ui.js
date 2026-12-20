@@ -10,9 +10,9 @@ import {
   SOURCE_BADGE_STYLES,
   buildTrelloCardsForMember,
   computeKpiFromDailyLogs
-} from "./kpi-catalog.js?v=64";
-import { parseWaKoordinasiForKpi } from "./kpi-wa-parser.js?v=64";
-import { createDefaultKpiTeam, calcKpiScore, formatMonthId } from "./raker.js?v=64";
+} from "./kpi-catalog.js?v=65";
+import { parseWaKoordinasiForKpi } from "./kpi-wa-parser.js?v=65";
+import { createDefaultKpiTeam, calcKpiScore, formatMonthId } from "./raker.js?v=65";
 
 function esc(str) {
   return String(str ?? "")
