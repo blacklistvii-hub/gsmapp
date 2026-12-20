@@ -142,6 +142,11 @@ const state = {
   patients: [],        // Live array from Firestore collection('patients')
   dailyReports: [],    // Live array from Firestore collection('dailyReports')
   allowedUsers: [],    // Live array (admin only)
+  presenceList: [],    // Live online users from collection('activePresence')
+  knownOnlineEmails: null,
+  unsubPresence: null,
+  presenceHeartbeatTimer: null,
+  presenceRefreshTimer: null,
   cpptCheckins: [],    // Live array for selected patient's checkins subcollection
   cpptLoading: false,
 
@@ -408,6 +413,7 @@ async function loginWithGoogle() {
 }
 
 async function logout() {
+  await stopPresenceTracking(true);
   cleanupListeners();
   closeModal("modalStaff");
   await signOut(auth);
@@ -424,14 +430,204 @@ function copyPendingEmail() {
 }
 
 function cleanupListeners() {
-  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker].forEach(fn => {
+  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker, state.unsubPresence].forEach(fn => {
     if (typeof fn === "function") fn();
   });
-  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = null;
+  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = state.unsubPresence = null;
+  if (state.presenceHeartbeatTimer) { clearInterval(state.presenceHeartbeatTimer); state.presenceHeartbeatTimer = null; }
+  if (state.presenceRefreshTimer) { clearInterval(state.presenceRefreshTimer); state.presenceRefreshTimer = null; }
+  state.presenceList = [];
+  state.knownOnlineEmails = null;
+  document.getElementById("livePresenceWrap")?.classList.add("hidden");
+  document.getElementById("presencePopover")?.classList.add("hidden");
   financeCtrl.cleanup();
   kpiCtrl.cleanup();
   p3aiCtrl.cleanup();
   imtCtrl.cleanup();
+}
+
+// ==================== LIVE ONLINE PRESENCE (ALA GOOGLE SHEETS) ====================
+const PRESENCE_TTL_MS = 95000; // Consider user active if heartbeat within last 95s
+const PRESENCE_PALETTE = ["#2563EB", "#9333EA", "#EA580C", "#DB2777", "#0D9488", "#4F46E5", "#CA8A04", "#059669"];
+
+function getPresenceTabLabel(tab = state.currentTab) {
+  if (tab === "cppt" && state.rmSubTab === "imt") return "Tab IMT";
+  return {
+    dashboard: "Tab Hari Ini",
+    cppt: "Tab Rekam Medis",
+    wa: "Tab Lapor WA",
+    rekap: "Tab Raker",
+    finance: "Tab Finance",
+    p3ai: "Tab P3AI"
+  }[tab] || "GSM Workspace";
+}
+
+function getPresenceAvatarColor(email) {
+  let h = 0;
+  const s = String(email || "u");
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  return PRESENCE_PALETTE[Math.abs(h) % PRESENCE_PALETTE.length];
+}
+
+function getPresenceInitials(name) {
+  const parts = String(name || "?").trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return (parts[0] || "?").slice(0, 2).toUpperCase();
+}
+
+function getPresenceRoleMeta(role) {
+  if (role === "admin") return { label: "🛡️ Admin", cls: "is-admin" };
+  if (role === "pimpinan") return { label: "👔 Pengawas", cls: "is-pimpinan" };
+  return { label: "🩺 Petugas", cls: "is-petugas" };
+}
+
+async function writePresenceHeartbeat(isOnline = true) {
+  const email = (state.profile?.email || "").toLowerCase();
+  if (!email || !state.user) return;
+  try {
+    await setDoc(doc(db, "activePresence", email), {
+      email,
+      name: String(state.profile.name || email.split("@")[0]).slice(0, 100),
+      role: ["admin", "petugas", "pimpinan"].includes(state.profile.role) ? state.profile.role : "petugas",
+      currentTab: getPresenceTabLabel().slice(0, 40),
+      online: Boolean(isOnline),
+      lastSeenMs: Date.now(),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    console.warn("Presence heartbeat skipped:", err?.code || err?.message);
+  }
+}
+
+async function stopPresenceTracking(markOffline = false) {
+  if (state.presenceHeartbeatTimer) { clearInterval(state.presenceHeartbeatTimer); state.presenceHeartbeatTimer = null; }
+  if (state.presenceRefreshTimer) { clearInterval(state.presenceRefreshTimer); state.presenceRefreshTimer = null; }
+  if (markOffline) await writePresenceHeartbeat(false);
+  if (typeof state.unsubPresence === "function") {
+    state.unsubPresence();
+    state.unsubPresence = null;
+  }
+}
+
+function startPresenceTracking() {
+  if (!state.profile?.email) return;
+  writePresenceHeartbeat(true);
+
+  if (state.presenceHeartbeatTimer) clearInterval(state.presenceHeartbeatTimer);
+  state.presenceHeartbeatTimer = setInterval(() => {
+    if (!document.hidden && state.profile?.email) writePresenceHeartbeat(true);
+  }, 35000);
+
+  if (state.presenceRefreshTimer) clearInterval(state.presenceRefreshTimer);
+  state.presenceRefreshTimer = setInterval(() => renderPresenceBar(), 20000);
+
+  state.unsubPresence = onSnapshot(
+    collection(db, "activePresence"),
+    (snapshot) => {
+      state.presenceList = snapshot.docs.map(d => ({ ...d.data(), email: d.id }));
+      renderPresenceBar();
+    },
+    (err) => console.warn("Presence listener error:", err?.code || err?.message)
+  );
+}
+
+function renderPresenceBar() {
+  const wrap = document.getElementById("livePresenceWrap");
+  const avWrap = document.getElementById("presenceAvatars");
+  const cntBadge = document.getElementById("presenceCountBadge");
+  const popMeta = document.getElementById("presencePopMeta");
+  const popList = document.getElementById("presencePopList");
+  if (!wrap || !avWrap || !cntBadge) return;
+
+  const myEmail = (state.profile?.email || "").toLowerCase();
+  if (!myEmail) {
+    wrap.classList.add("hidden");
+    return;
+  }
+
+  const now = Date.now();
+  const activeUsers = state.presenceList
+    .filter(u => u && u.online === true && typeof u.lastSeenMs === "number" && (now - u.lastSeenMs) <= PRESENCE_TTL_MS)
+    .sort((a, b) => {
+      const aMe = a.email === myEmail ? 1 : 0;
+      const bMe = b.email === myEmail ? 1 : 0;
+      if (aMe !== bMe) return aMe - bMe;
+      return (b.lastSeenMs || 0) - (a.lastSeenMs || 0);
+    });
+
+  if (!activeUsers.some(u => u.email === myEmail) && state.profile) {
+    activeUsers.push({
+      email: myEmail,
+      name: state.profile.name,
+      role: state.profile.role,
+      currentTab: getPresenceTabLabel(),
+      online: true,
+      lastSeenMs: now
+    });
+  }
+
+  // Toast alert when another team member / pengawas newly joins while you are using the app!
+  const currentOtherEmails = new Set(activeUsers.filter(u => u.email !== myEmail).map(u => u.email));
+  if (state.knownOnlineEmails instanceof Set) {
+    for (const u of activeUsers) {
+      if (u.email !== myEmail && !state.knownOnlineEmails.has(u.email)) {
+        const rm = getPresenceRoleMeta(u.role);
+        showToast(`🟢 ${u.name} (${rm.label.replace(/^[^\s]+\s*/, "")}) sedang membuka aplikasi`);
+        break;
+      }
+    }
+  }
+  state.knownOnlineEmails = currentOtherEmails;
+
+  wrap.classList.remove("hidden");
+  const maxShown = 4;
+  const shown = activeUsers.slice(0, maxShown);
+  const extra = activeUsers.length - shown.length;
+
+  avWrap.innerHTML = shown.map(u => {
+    const col = getPresenceAvatarColor(u.email);
+    const ini = getPresenceInitials(u.name);
+    const isMe = u.email === myEmail;
+    return `<span class="presence-av" style="background:${col};" title="${esc(u.name)}${isMe ? " (Anda)" : ""} — ${esc(u.currentTab || "Online")}">${esc(ini)}<span class="presence-dot"></span></span>`;
+  }).join("") + (extra > 0 ? `<span class="presence-av presence-av-more">+${extra}</span>` : "");
+
+  const otherCount = currentOtherEmails.size;
+  cntBadge.textContent = otherCount > 0 ? `${activeUsers.length} online` : "1 online";
+
+  if (popMeta) {
+    popMeta.textContent = otherCount > 0 ? `${activeUsers.length} pengguna aktif` : "Hanya Anda saat ini";
+  }
+  if (popList) {
+    popList.innerHTML = activeUsers.map(u => {
+      const col = getPresenceAvatarColor(u.email);
+      const ini = getPresenceInitials(u.name);
+      const rm = getPresenceRoleMeta(u.role);
+      const isMe = u.email === myEmail;
+      const secs = Math.max(0, Math.round((now - (u.lastSeenMs || now)) / 1000));
+      const ago = secs < 15 ? "Aktif barusan" : `Aktif ${secs} dtk lalu`;
+      return `
+        <div class="presence-row">
+          <div class="presence-row-av" style="background:${col};">${esc(ini)}<span class="presence-dot"></span></div>
+          <div class="presence-row-info">
+            <div class="presence-row-name">
+              <span>${esc(u.name)}${isMe ? " <em>(Anda)</em>" : ""}</span>
+              <span class="presence-role-tag ${rm.cls}">${rm.label}</span>
+            </div>
+            <div class="presence-row-meta">📍 ${esc(u.currentTab || "GSM Workspace")} • ${ago}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+}
+
+function togglePresencePopover(ev) {
+  if (ev) ev.stopPropagation();
+  const pop = document.getElementById("presencePopover");
+  if (!pop) return;
+  const opening = pop.classList.contains("hidden");
+  pop.classList.toggle("hidden", !opening);
+  if (opening) renderPresenceBar();
 }
 
 async function handleSignedInUser(user) {
@@ -572,6 +768,9 @@ function startRealtimeListeners() {
 
   // 8. Pemeriksaan IMT & Rapor Orang Tua Listeners (imtRecords)
   imtCtrl.startListeners();
+
+  // 9. Live Online Presence (Google Sheets-style active viewers indicator)
+  startPresenceTracking();
 }
 
 function subscribeCpptCheckins(patientId) {
@@ -7013,6 +7212,7 @@ function switchTab(tab) {
   if (tab === "finance") financeCtrl.render();
   if (tab === "p3ai") p3aiCtrl.render();
   if (tab === "wa") renderWaReport();
+  if (state.profile?.email) writePresenceHeartbeat(true);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -7136,7 +7336,7 @@ function refreshAll() {
 
 // Expose global API for HTML event handlers
 window.app = {
-  loginWithGoogle, logout, copyPendingEmail,
+  loginWithGoogle, logout, copyPendingEmail, togglePresencePopover,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, searchRekamMedis, clearRmSearch, pickRekamMedis, selectRekapDate,
   selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
@@ -7266,9 +7466,22 @@ window.app = {
   commitImtImport: () => imtCtrl.commitImport()
 };
 
-// Bootstrap Auth Listener & Auto-Date Rollover Guard
+// Bootstrap Auth Listener, Live Presence Lifecycle & Auto-Date Rollover Guard
+document.addEventListener("click", (ev) => {
+  const pop = document.getElementById("presencePopover");
+  const wrap = document.getElementById("livePresenceWrap");
+  if (pop && !pop.classList.contains("hidden") && wrap && !wrap.contains(ev.target)) {
+    pop.classList.add("hidden");
+  }
+});
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) syncClockDateIfRolledOver();
+  if (!document.hidden) {
+    syncClockDateIfRolledOver();
+    if (state.profile?.email) writePresenceHeartbeat(true);
+  }
+});
+window.addEventListener("pagehide", () => {
+  if (state.profile?.email) writePresenceHeartbeat(false);
 });
 setInterval(syncClockDateIfRolledOver, 60000);
 

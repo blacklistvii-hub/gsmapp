@@ -644,6 +644,24 @@ service cloud.firestore {
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
 
+    function isValidPresence(data, presenceEmail) {
+      return data.keys().hasOnly([
+               'email', 'name', 'role', 'currentTab', 'online', 'lastSeenMs', 'updatedAt'
+             ]) &&
+             data.keys().hasAll([
+               'email', 'name', 'role', 'currentTab', 'online', 'lastSeenMs', 'updatedAt'
+             ]) &&
+             presenceEmail.size() >= 3 && presenceEmail.size() <= 120 &&
+             data.email is string && data.email == presenceEmail &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.role in ['admin', 'petugas', 'pimpinan'] &&
+             data.currentTab is string && data.currentTab.size() >= 1 && data.currentTab.size() <= 40 &&
+             data.online is bool &&
+             data.lastSeenMs is int && data.lastSeenMs > 0 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64));
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -851,6 +869,17 @@ service cloud.firestore {
                        areImmutableFieldsUnchanged(['id', 'createdBy']);
 
       allow delete: if isAdmin();
+    }
+
+    // 15. Live Online Presence (Google Sheets-style active viewers indicator in topbar)
+    match /activePresence/{presenceEmail} {
+      allow read: if isAuthorizedReader();
+
+      allow create, update: if isAuthorizedReader() &&
+                               presenceEmail == userEmail() &&
+                               isValidPresence(request.resource.data, presenceEmail);
+
+      allow delete: if isAdmin() || (isAuthorizedReader() && presenceEmail == userEmail());
     }
 
     // Default Deny — block all other paths

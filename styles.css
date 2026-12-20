@@ -355,6 +355,187 @@ button, select, input, textarea {
   margin-left: auto;
 }
 
+/* ==================== LIVE ONLINE PRESENCE (ALA GOOGLE SHEETS) ==================== */
+.presence-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.presence-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(2, 44, 34, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 99px;
+  padding: 3px 9px 3px 4px;
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.presence-trigger:hover {
+  background: rgba(2, 44, 34, 0.42);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.presence-avatars {
+  display: flex;
+  align-items: center;
+}
+
+.presence-av {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff;
+  border: 2px solid #047857;
+  margin-left: -7px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+
+.presence-av:first-child {
+  margin-left: 0;
+}
+
+.presence-av-more {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ECFDF5;
+  font-size: 10px;
+}
+
+.presence-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: #4ADE80;
+  border: 1.5px solid #065F46;
+}
+
+.presence-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: #ECFDF5;
+  white-space: nowrap;
+}
+
+.presence-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 295px;
+  max-width: calc(100vw - 24px);
+  background: #FFFFFF;
+  color: var(--text);
+  border: 1px solid #D1FAE5;
+  border-radius: 16px;
+  box-shadow: 0 18px 42px rgba(2, 44, 34, 0.26);
+  z-index: 90;
+  overflow: hidden;
+  text-align: left;
+}
+
+.presence-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  background: linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%);
+  border-bottom: 1px solid #D1FAE5;
+  font-size: 12.5px;
+  color: #065F46;
+}
+
+.presence-pop-list {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.presence-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #F1F5F9;
+}
+
+.presence-row:last-child {
+  border-bottom: none;
+}
+
+.presence-row-av {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.presence-row-av .presence-dot {
+  border-color: #FFFFFF;
+  width: 9px;
+  height: 9px;
+}
+
+.presence-row-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.presence-row-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0F172A;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.presence-row-meta {
+  font-size: 11px;
+  color: #64748B;
+  margin-top: 1px;
+}
+
+.presence-role-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: #F1F5F9;
+  color: #334155;
+}
+
+.presence-role-tag.is-admin { background: #ECFDF5; color: #065F46; }
+.presence-role-tag.is-pimpinan { background: #FEF3C7; color: #92400E; }
+.presence-role-tag.is-petugas { background: #E0F2FE; color: #075985; }
+
+@media (max-width: 520px) {
+  .presence-count { display: none; }
+  .presence-trigger { padding: 3px 5px; }
+  .presence-popover { right: -48px; width: 275px; }
+}
+
 .shift-toggle {
   display: flex;
   background: rgba(2, 44, 34, 0.26);

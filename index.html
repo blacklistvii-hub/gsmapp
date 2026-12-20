@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=52" />
+  <link rel="stylesheet" href="styles.css?v=62" />
 </head>
 <body>
 
@@ -80,6 +80,19 @@
         </div>
 
         <div class="topbar-controls">
+          <div id="livePresenceWrap" class="presence-wrap hidden" aria-live="polite">
+            <button type="button" id="btnPresenceTrigger" class="presence-trigger" onclick="app.togglePresencePopover(event)" title="Lihat siapa yang sedang membuka GSM Workspace sekarang">
+              <div id="presenceAvatars" class="presence-avatars"></div>
+              <span id="presenceCountBadge" class="presence-count">1</span>
+            </button>
+            <div id="presencePopover" class="presence-popover hidden">
+              <div class="presence-pop-head">
+                <strong>🟢 Sedang Online Sekarang</strong>
+                <span id="presencePopMeta" class="muted-sm">Real-time</span>
+              </div>
+              <div id="presencePopList" class="presence-pop-list"></div>
+            </div>
+          </div>
           <div class="shift-toggle" role="group" aria-label="Pilih Shift">
             <button id="btnShiftPagi" class="shift-btn active" onclick="app.setShift('Pagi')">☀️ Pagi</button>
             <button id="btnShiftMalam" class="shift-btn" onclick="app.setShift('Malam')">🌙 Malam</button>
@@ -2308,6 +2321,6 @@
   <script src="year2026-archive.js?v=24"></script>
   <script src="masyarakat-rm.js?v=55"></script>
   <script src="imt-archive-2026.js?v=43"></script>
-  <script type="module" src="app.js?v=61"></script>
+  <script type="module" src="app.js?v=62"></script>
 </body>
 </html>
