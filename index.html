@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=65" />
+  <link rel="stylesheet" href="styles.css?v=66" />
 </head>
 <body>
 
@@ -134,12 +134,14 @@
             <div id="dashRecentDatesBar" class="dash-recent-dates no-print"></div>
           </div>
           <div class="context-actions">
+            <button class="btn-add-mini btn-soft-emerald" id="btnQuickRehabTop" onclick="app.openRehabQuick()">🦴 Fisio</button>
             <button class="btn-add-mini btn-soft-emerald" id="btnQuickImtTop" onclick="app.openImtQuick()">📏 Cek IMT</button>
             <button class="btn-add-mini btn-soft-emerald" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
             <button class="btn-add-mini" id="btnAddPatientTop" onclick="app.openNewPatientModal()">+ Pasien Baru</button>
           </div>
         </div>
         <div id="dashDateHintBanner" class="info-strip-soap hidden" style="margin-bottom:10px;"></div>
+        <div id="rehabDashboardReminderStrip" class="hidden no-print"></div>
 
         <div class="progress-card">
           <div class="progress-head">
@@ -220,6 +222,7 @@
         <div class="rm-subtabs no-print" role="tablist">
           <button type="button" id="btnRmSubTabRm" class="rm-subtab-btn active" onclick="app.setRmSubTab('rm')">🗂️ Data Rekam Medis</button>
           <button type="button" id="btnRmSubTabImt" class="rm-subtab-btn" onclick="app.setRmSubTab('imt')">📏 Pemeriksaan IMT &amp; Rapor Wali</button>
+          <button type="button" id="btnRmSubTabRehab" class="rm-subtab-btn" onclick="app.setRmSubTab('rehab')">🦴 Fisioterapi &amp; Kronis</button>
         </div>
 
         <div id="rmPanelProfile">
@@ -246,6 +249,7 @@
         </div>
 
         <div id="rmPanelImt" class="hidden"></div>
+        <div id="rmPanelRehab" class="hidden"></div>
       </section>
 
       <!-- ==================== TAB 3: DASHBOARD LAPORAN RAKER BULANAN ==================== -->
@@ -2318,6 +2322,318 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: PROGRAM FISIOTERAPI & KRONIS ==================== -->
+  <div id="modalRehabProgram" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalRehabProgram')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:620px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="rpModalTitle">🦴 Daftar Program Fisioterapi / Kronis</h3>
+          <div class="muted-sm">Untuk Pengasuh, Wakil Pengasuh, Khusnul Khotimah, maupun Orang Tua / Lansia</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalRehabProgram')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitRehabProgram(event)">
+        <input type="hidden" id="rpPatientId" />
+        <div class="form-group">
+          <label>Tautkan dari Direktori Rekam Medis (Opsional)</label>
+          <input type="text" id="rpRmSearch" placeholder="Ketik nama untuk cari RM (mis. Anton)..." oninput="app.searchRmForRehab(this.value)" />
+          <div id="rpRmResults" class="rm-search-results hidden" style="margin-top:4px;"></div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nama Pasien *</label>
+            <input type="text" id="rpPatientName" required maxlength="120" placeholder="Contoh: Pak Anton" />
+          </div>
+          <div class="form-group">
+            <label>Peran / Kategori *</label>
+            <select id="rpRoleLabel">
+              <option value="Wakil Pengasuh">Wakil Pengasuh</option>
+              <option value="Wakil Wakil Pengasuh">Wakil Wakil Pengasuh</option>
+              <option value="Pengasuh">Pengasuh</option>
+              <option value="Khusnul Khotimah">Khusnul Khotimah</option>
+              <option value="Orang Tua / Lansia">Orang Tua / Lansia</option>
+              <option value="Ketua Divisi">Ketua Divisi</option>
+              <option value="Pengurus">Pengurus</option>
+              <option value="Santri">Santri</option>
+              <option value="Keluarga / Umum">Keluarga / Umum</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Diagnosis Utama *</label>
+            <input type="text" id="rpDiagnosis" required maxlength="200" placeholder="Contoh: Frozen Shoulder" />
+          </div>
+          <div class="form-group">
+            <label>Area Fokus Terapi</label>
+            <input type="text" id="rpAreaFokus" maxlength="120" placeholder="Contoh: Bahu Kanan / Lutut / Punggung" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Riwayat Penyakit Kronis / Komorbid</label>
+          <input type="text" id="rpComorbid" maxlength="250" placeholder="Contoh: Riwayat Gula Darah Tinggi (DM), Hipertensi" />
+        </div>
+        <div class="three-col">
+          <div class="form-group">
+            <label>Target Fisio / Pekan</label>
+            <input type="number" id="rpTargetFisio" min="0" max="14" value="5" />
+          </div>
+          <div class="form-group">
+            <label>Reminder GCU (Tiap ... Hr)</label>
+            <input type="number" id="rpGcuInterval" min="0" max="90" value="7" />
+            <small class="ref-hint">7 = tiap pekan (0 = nonaktif)</small>
+          </div>
+          <div class="form-group">
+            <label>Reminder Lab (Mulai Tgl)</label>
+            <input type="number" id="rpLabDueDay" min="0" max="31" value="25" />
+            <small class="ref-hint">25 = akhir bulan (0 = nonaktif)</small>
+          </div>
+        </div>
+        <div class="three-col">
+          <div class="form-group">
+            <label>Hari Rutin GCU</label>
+            <select id="rpGcuDay">
+              <option value="Senin">Senin</option>
+              <option value="Selasa">Selasa</option>
+              <option value="Rabu">Rabu</option>
+              <option value="Kamis">Kamis</option>
+              <option value="Jumat" selected>Jumat</option>
+              <option value="Sabtu">Sabtu</option>
+              <option value="Ahad">Ahad</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>No. WA Pasien / Keluarga</label>
+            <input type="tel" id="rpWaliHp" maxlength="30" placeholder="0812xxxxxxxx" />
+          </div>
+          <div class="form-group">
+            <label>Status Program</label>
+            <select id="rpStatus">
+              <option value="aktif">Aktif</option>
+              <option value="pemeliharaan">Pemeliharaan</option>
+              <option value="selesai">Selesai</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal Mulai Program *</label>
+            <input type="date" id="rpStartDate" required />
+          </div>
+          <div class="form-group">
+            <label>Catatan Rencana Terapi</label>
+            <input type="text" id="rpNotes" maxlength="500" placeholder="Contoh: Fokus evaluasi ROM & stabilkan gula darah" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalRehabProgram')">Batal</button>
+          <button type="submit" id="btnSaveRehabProgram" class="btn-primary">☁️ Simpan Program</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: INPUT SESI FISIOTERAPI ==================== -->
+  <div id="modalRehabFisio" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalRehabFisio')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="rfModalTitle">🦴 Catat Sesi Fisioterapi</h3>
+          <div class="muted-sm" id="rfModalSub">-</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalRehabFisio')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitRehabFisio(event)">
+        <input type="hidden" id="rfProgramId" />
+        <div class="three-col">
+          <div class="form-group">
+            <label>Tanggal *</label>
+            <input type="date" id="rfDate" required />
+          </div>
+          <div class="form-group">
+            <label>Jam</label>
+            <input type="time" id="rfTime" />
+          </div>
+          <div class="form-group">
+            <label>Skala Nyeri VAS (0–10)</label>
+            <input type="number" id="rfVasPain" min="0" max="10" placeholder="0=bebas, 10=berat" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Tindakan / Modalitas Fisioterapi (klik untuk pilih)</label>
+          <div id="rfModalityChips" class="quick-tags-wrap"></div>
+        </div>
+        <div class="form-group">
+          <label>Progres Rentang Gerak (ROM) &amp; Respon Pasien</label>
+          <div id="rfRomChips" class="quick-tags-wrap" style="margin-bottom:6px;"></div>
+          <input type="text" id="rfRomProgress" maxlength="300" placeholder="Contoh: Bahu kanan sudah bisa diangkat 120°, nyeri malam berkurang" />
+        </div>
+        <div class="three-col">
+          <div class="form-group">
+            <label>Sistolik (Opsional)</label>
+            <input type="number" id="rfSistolik" min="40" max="300" placeholder="120" />
+          </div>
+          <div class="form-group">
+            <label>Diastolik (Opsional)</label>
+            <input type="number" id="rfDiastolik" min="20" max="200" placeholder="80" />
+          </div>
+          <div class="form-group">
+            <label>Nadi (bpm)</label>
+            <input type="number" id="rfNadi" min="20" max="250" placeholder="78" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Latihan Mandiri / PR di Rumah</label>
+            <input type="text" id="rfHomework" maxlength="300" placeholder="Contoh: Wall climbing & pendulum 10 menit pagi" />
+          </div>
+          <div class="form-group">
+            <label>Catatan Terapis</label>
+            <input type="text" id="rfNotes" maxlength="500" placeholder="Catatan tambahan sesi ini" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalRehabFisio')">Batal</button>
+          <button type="submit" id="btnSaveRehabFisio" class="btn-primary">☁️ Simpan Sesi Fisioterapi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: INPUT CEK GCU PEKANAN & UJI LAB BULANAN ==================== -->
+  <div id="modalRehabGcuLab" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalRehabGcuLab')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="rgModalTitle">🩸 Input Cek GCU / Uji Lab</h3>
+          <div class="muted-sm" id="rgModalSub">-</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalRehabGcuLab')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitRehabGcuLab(event)">
+        <input type="hidden" id="rgProgramId" />
+        <div id="rgModeToggleWrap" class="imt-fmt-toggle" style="margin-bottom:10px;" role="group">
+          <button type="button" id="btnRehabModeGcu" class="imt-fmt-btn active" onclick="app.switchRehabGcuLabMode('gcu')">🩸 Cek GCU Pekanan</button>
+          <button type="button" id="btnRehabModeLab" class="imt-fmt-btn" onclick="app.switchRehabGcuLabMode('lab')">🧪 Uji Lab Bulanan</button>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Tanggal Pemeriksaan *</label>
+            <input type="date" id="rgDate" required />
+          </div>
+          <div class="form-group">
+            <label>Jam</label>
+            <input type="time" id="rgTime" />
+          </div>
+        </div>
+
+        <div id="rehabGcuFields">
+          <div class="three-col">
+            <div class="form-group">
+              <label>Kondisi Cek Gula</label>
+              <select id="rgGlucoseCond" onchange="app.updateRehabGcuLivePreview()">
+                <option value="GDS">GDS (Sewaktu)</option>
+                <option value="GDP">GDP (Puasa ≥8 jam)</option>
+                <option value="G2PP">G2PP (2 Jam PP)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Gula Darah (mg/dL)</label>
+              <input type="number" step="0.1" min="20" max="1000" id="rgGulaDarah" placeholder="Contoh: 175" oninput="app.updateRehabGcuLivePreview()" />
+            </div>
+            <div class="form-group">
+              <label>Asam Urat (mg/dL)</label>
+              <input type="number" step="0.1" min="0" max="30" id="rgAsamUrat" placeholder="Contoh: 6.2" />
+            </div>
+          </div>
+          <div id="rgLivePreview" style="margin-bottom:8px;"></div>
+          <div class="three-col">
+            <div class="form-group">
+              <label>Kolesterol (mg/dL)</label>
+              <input type="number" step="0.1" min="50" max="800" id="rgKolesterol" placeholder="Contoh: 195" />
+            </div>
+            <div class="form-group">
+              <label>Sistolik (mmHg)</label>
+              <input type="number" min="40" max="300" id="rgSistolik" placeholder="125" />
+            </div>
+            <div class="form-group">
+              <label>Diastolik (mmHg)</label>
+              <input type="number" min="20" max="200" id="rgDiastolik" placeholder="80" />
+            </div>
+          </div>
+        </div>
+
+        <div id="rehabLabFields" class="hidden">
+          <div class="form-group">
+            <label>Nama Lab / Puskesmas / RS</label>
+            <input type="text" id="rlFacility" maxlength="120" placeholder="Contoh: Puskesmas Korpri / Lab Klinik / RS Untan" />
+          </div>
+          <div class="three-col">
+            <div class="form-group">
+              <label>GDP (mg/dL)</label>
+              <input type="number" step="0.1" min="20" max="1000" id="rlGdp" placeholder="135" />
+            </div>
+            <div class="form-group">
+              <label>G2PP (mg/dL)</label>
+              <input type="number" step="0.1" min="20" max="1000" id="rlG2pp" placeholder="180" />
+            </div>
+            <div class="form-group">
+              <label>HbA1c (%)</label>
+              <input type="number" step="0.1" min="2" max="25" id="rlHba1c" placeholder="7.2" />
+            </div>
+          </div>
+          <div class="two-col">
+            <div class="form-group">
+              <label>Kolesterol Total (mg/dL)</label>
+              <input type="number" step="0.1" min="50" max="800" id="rlKolTotal" placeholder="198" />
+            </div>
+            <div class="form-group">
+              <label>Trigliserida (mg/dL)</label>
+              <input type="number" step="0.1" min="20" max="2000" id="rlTrigliserida" placeholder="150" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Ringkasan Hasil Lab Lainnya</label>
+            <textarea id="rlSummary" rows="2" maxlength="600" placeholder="Contoh: Fungsi ginjal (Ureum/Kreatinin) normal, LDL 115"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Arahan / Evaluasi Dokter</label>
+            <textarea id="rlDoctorAdvice" rows="2" maxlength="500" placeholder="Contoh: Lanjutkan obat gula rutin, evaluasi ulang bulan depan"></textarea>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Catatan Tambahan</label>
+          <input type="text" id="rgNotes" maxlength="500" placeholder="Contoh: Sudah minum obat pagi / makan teratur" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalRehabGcuLab')">Batal</button>
+          <button type="submit" id="btnSaveRehabGcuLab" class="btn-primary">☁️ Simpan Hasil</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PREVIEW LAPORAN WA FISIOTERAPI & KRONIS ==================== -->
+  <div id="modalRehabWa" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalRehabWa')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:640px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="rwModalTitle">📤 Laporan Progres Fisioterapi &amp; Kronis</h3>
+          <div class="muted-sm" id="rwModalSub">-</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalRehabWa')">×</button>
+      </div>
+      <div class="modal-body">
+        <textarea id="rwPreviewText" rows="16" class="wa-editable-box" style="width:100%;font-family:inherit;"></textarea>
+        <div class="modal-footer" style="margin-top:10px;">
+          <button type="button" class="btn-secondary" onclick="app.copyRehabWaPreview()">📋 Salin Teks</button>
+          <button type="button" class="btn-whatsapp" onclick="app.sendRehabWaPreview()">📤 Kirim ke WhatsApp</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: AUDIT LOG RIWAYAT PERUBAHAN (ADMIN & PENGAWAS) ==================== -->
   <div id="modalAuditLog" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalAuditLog')">
     <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:740px;">
@@ -2346,6 +2662,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=65"></script>
+  <script type="module" src="app.js?v=66"></script>
 </body>
 </html>

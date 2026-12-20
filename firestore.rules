@@ -686,7 +686,7 @@ service cloud.firestore {
              data.keys().hasOnly(['id', 'entity', 'docId', 'action', 'summary', 'actorEmail', 'actorName', 'before', 'after', 'createdAt']) &&
              data.keys().hasAll(['id', 'entity', 'docId', 'action', 'summary', 'actorEmail', 'actorName', 'createdAt']) &&
              data.id == logId &&
-             data.entity in ['patient', 'checkin', 'biodata', 'medicalProfile', 'imt', 'financeSale', 'financeExpense', 'p3ai', 'archive'] &&
+             data.entity in ['patient', 'checkin', 'biodata', 'medicalProfile', 'imt', 'financeSale', 'financeExpense', 'p3ai', 'archive', 'rehabProgram', 'rehabLog'] &&
              data.docId is string && data.docId.size() >= 1 && data.docId.size() <= 100 &&
              data.action in ['create', 'update', 'delete', 'migrate', 'discharge'] &&
              data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
@@ -695,6 +695,86 @@ service cloud.firestore {
              (!('before' in data) || (data.before is string && data.before.size() <= 2000)) &&
              (!('after' in data) || (data.after is string && data.after.size() <= 2000)) &&
              data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64;
+    }
+
+    function isValidRehabProgram(data, programId) {
+      return programId.size() >= 1 && programId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'patientId', 'patientName', 'roleLabel', 'diagnosis', 'comorbid', 'areaFokus',
+               'targetFisioPerWeek', 'gcuIntervalDays', 'gcuPreferredDay', 'labMonthlyDueDay',
+               'waliHp', 'status', 'startDate', 'notes', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'patientName', 'roleLabel', 'diagnosis', 'targetFisioPerWeek',
+               'gcuIntervalDays', 'labMonthlyDueDay', 'status', 'startDate',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == programId &&
+             (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 64)) &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 60 &&
+             data.diagnosis is string && data.diagnosis.size() >= 1 && data.diagnosis.size() <= 200 &&
+             (!('comorbid' in data) || (data.comorbid is string && data.comorbid.size() <= 250)) &&
+             (!('areaFokus' in data) || (data.areaFokus is string && data.areaFokus.size() <= 120)) &&
+             data.targetFisioPerWeek is int && data.targetFisioPerWeek >= 0 && data.targetFisioPerWeek <= 14 &&
+             data.gcuIntervalDays is int && data.gcuIntervalDays >= 0 && data.gcuIntervalDays <= 90 &&
+             (!('gcuPreferredDay' in data) || (data.gcuPreferredDay is string && data.gcuPreferredDay.size() <= 20)) &&
+             data.labMonthlyDueDay is int && data.labMonthlyDueDay >= 0 && data.labMonthlyDueDay <= 31 &&
+             (!('waliHp' in data) || (data.waliHp is string && data.waliHp.size() <= 30)) &&
+             data.status in ['aktif', 'pemeliharaan', 'selesai'] &&
+             isValidIsoDate(data.startDate) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidRehabLog(data, logId) {
+      return logId.size() >= 1 && logId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'programId', 'patientId', 'patientName', 'logType', 'date', 'monthId', 'time', 'petugas',
+               'modalities', 'vasPain', 'romProgress', 'sistolik', 'diastolik', 'nadi', 'homework',
+               'glucoseCondition', 'gulaDarah', 'asamUrat', 'kolesterol',
+               'labFacility', 'gdp', 'g2pp', 'hba1c', 'kolesterolTotal', 'trigliserida', 'labSummary', 'doctorAdvice',
+               'notes', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'programId', 'patientName', 'logType', 'date', 'monthId', 'petugas',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == logId &&
+             data.programId is string && data.programId.size() >= 1 && data.programId.size() <= 80 &&
+             (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 64)) &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
+             data.logType in ['fisio', 'gcu', 'lab'] &&
+             isValidIsoDate(data.date) &&
+             data.monthId is string && data.monthId.size() == 7 && data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             (!('time' in data) || (data.time is string && data.time.size() <= 20)) &&
+             data.petugas is string && data.petugas.size() >= 1 && data.petugas.size() <= 100 &&
+             (!('modalities' in data) || (data.modalities is list && data.modalities.size() <= 15)) &&
+             (!('vasPain' in data) || data.vasPain == null || (data.vasPain is int && data.vasPain >= 0 && data.vasPain <= 10)) &&
+             (!('romProgress' in data) || (data.romProgress is string && data.romProgress.size() <= 300)) &&
+             (!('sistolik' in data) || data.sistolik == null || (data.sistolik is int && data.sistolik >= 40 && data.sistolik <= 300)) &&
+             (!('diastolik' in data) || data.diastolik == null || (data.diastolik is int && data.diastolik >= 20 && data.diastolik <= 200)) &&
+             (!('sistolik' in data) || !('diastolik' in data) || data.sistolik == null || data.diastolik == null || data.sistolik > data.diastolik) &&
+             (!('nadi' in data) || data.nadi == null || (data.nadi is int && data.nadi >= 20 && data.nadi <= 250)) &&
+             (!('homework' in data) || (data.homework is string && data.homework.size() <= 300)) &&
+             (!('glucoseCondition' in data) || data.glucoseCondition in ['', 'GDP', 'GDS', 'G2PP']) &&
+             (!('gulaDarah' in data) || data.gulaDarah == null || (data.gulaDarah is number && data.gulaDarah >= 20 && data.gulaDarah <= 1000)) &&
+             (!('asamUrat' in data) || data.asamUrat == null || (data.asamUrat is number && data.asamUrat >= 0 && data.asamUrat <= 30)) &&
+             (!('kolesterol' in data) || data.kolesterol == null || (data.kolesterol is number && data.kolesterol >= 50 && data.kolesterol <= 800)) &&
+             (!('labFacility' in data) || (data.labFacility is string && data.labFacility.size() <= 120)) &&
+             (!('gdp' in data) || data.gdp == null || (data.gdp is number && data.gdp >= 20 && data.gdp <= 1000)) &&
+             (!('g2pp' in data) || data.g2pp == null || (data.g2pp is number && data.g2pp >= 20 && data.g2pp <= 1000)) &&
+             (!('hba1c' in data) || data.hba1c == null || (data.hba1c is number && data.hba1c >= 2 && data.hba1c <= 25)) &&
+             (!('kolesterolTotal' in data) || data.kolesterolTotal == null || (data.kolesterolTotal is number && data.kolesterolTotal >= 50 && data.kolesterolTotal <= 800)) &&
+             (!('trigliserida' in data) || data.trigliserida == null || (data.trigliserida is number && data.trigliserida >= 20 && data.trigliserida <= 2000)) &&
+             (!('labSummary' in data) || (data.labSummary is string && data.labSummary.size() <= 600)) &&
+             (!('doctorAdvice' in data) || (data.doctorAdvice is string && data.doctorAdvice.size() <= 500)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
 
     // ===============================================================
@@ -935,6 +1015,34 @@ service cloud.firestore {
                        isValidAuditLog(request.resource.data, logId);
 
       allow update, delete: if false;
+    }
+
+    // 18. Program Fisioterapi & Monitoring Penyakit Kronis (Rehabilitasi Medik + Prolanis)
+    match /rehabPrograms/{programId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidRehabProgram(request.resource.data, programId);
+
+      allow update: if isClinicalWriter() &&
+                       isValidRehabProgram(request.resource.data, programId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 19. Log Sesi Fisioterapi, Cek GCU Pekanan & Uji Lab Bulanan
+    match /rehabLogs/{logId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidRehabLog(request.resource.data, logId);
+
+      allow update: if isClinicalWriter() &&
+                       isValidRehabLog(request.resource.data, logId) &&
+                       areImmutableFieldsUnchanged(['id', 'programId', 'logType', 'createdBy']);
+
+      allow delete: if isAdmin();
     }
 
     // Default Deny — block all other paths

@@ -40,7 +40,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=65";
+} from "./raker.js?v=66";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -48,7 +48,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=65";
+} from "./wa-import.js?v=66";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -64,11 +64,12 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=65";
-import { createFinanceController } from "./finance-ui.js?v=65";
-import { createKpiController } from "./kpi-ui.js?v=65";
-import { createP3aiController } from "./p3ai-ui.js?v=65";
-import { createImtController } from "./imt-ui.js?v=65";
+} from "./clinical-rs.js?v=66";
+import { createFinanceController } from "./finance-ui.js?v=66";
+import { createKpiController } from "./kpi-ui.js?v=66";
+import { createP3aiController } from "./p3ai-ui.js?v=66";
+import { createImtController } from "./imt-ui.js?v=66";
+import { createRehabController } from "./rehab-ui.js?v=66";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -499,6 +500,20 @@ const imtCtrl = createImtController({
   writeAuditLog
 });
 
+const rehabCtrl = createRehabController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
+  getState: () => state,
+  getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
+  canWriteClinical,
+  isAdmin,
+  showToast,
+  closeModal,
+  writeAuditLog,
+  onRehabChanged: () => {
+    rehabCtrl.renderDashboardReminderStrip();
+  }
+});
+
 function addDaysIso(iso, deltaDays) {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
@@ -708,6 +723,7 @@ function cleanupListeners() {
   kpiCtrl.cleanup();
   p3aiCtrl.cleanup();
   imtCtrl.cleanup();
+  rehabCtrl.cleanup();
 }
 
 // ==================== LIVE ONLINE PRESENCE (ALA GOOGLE SHEETS) ====================
@@ -1035,6 +1051,7 @@ function startRealtimeListeners() {
 
   // 8. Pemeriksaan IMT & Rapor Orang Tua Listeners (imtRecords)
   imtCtrl.startListeners();
+  rehabCtrl.startListeners();
 
   // 9. Live Online Presence (Google Sheets-style active viewers indicator)
   startPresenceTracking();
@@ -1429,6 +1446,7 @@ function getUnifiedLivePatients(todayRep = null) {
 
 // ==================== RENDER DASHBOARD ====================
 function renderDashboard() {
+  rehabCtrl.renderDashboardReminderStrip();
   const viewIso = state.viewDateIso || state.todayIso;
   const isViewingToday = viewIso === state.todayIso;
   const rawTodayRep = state.dailyReports.find(d => d.date === viewIso) || null;
@@ -7667,6 +7685,7 @@ function switchTab(tab) {
   if (tab === "cppt") {
     syncRmSubTabDom();
     if (state.rmSubTab === "imt") imtCtrl.render();
+    else if (state.rmSubTab === "rehab") rehabCtrl.render();
     else renderCppt();
   }
   if (tab === "rekap") renderRekap();
@@ -7678,22 +7697,30 @@ function switchTab(tab) {
 }
 
 function syncRmSubTabDom() {
-  const isImt = state.rmSubTab === "imt";
-  document.getElementById("btnRmSubTabRm")?.classList.toggle("active", !isImt);
-  document.getElementById("btnRmSubTabImt")?.classList.toggle("active", isImt);
-  document.getElementById("rmPanelProfile")?.classList.toggle("hidden", isImt);
-  document.getElementById("rmPanelImt")?.classList.toggle("hidden", !isImt);
+  const sub = state.rmSubTab || "rm";
+  document.getElementById("btnRmSubTabRm")?.classList.toggle("active", sub === "rm");
+  document.getElementById("btnRmSubTabImt")?.classList.toggle("active", sub === "imt");
+  document.getElementById("btnRmSubTabRehab")?.classList.toggle("active", sub === "rehab");
+  document.getElementById("rmPanelProfile")?.classList.toggle("hidden", sub !== "rm");
+  document.getElementById("rmPanelImt")?.classList.toggle("hidden", sub !== "imt");
+  document.getElementById("rmPanelRehab")?.classList.toggle("hidden", sub !== "rehab");
 }
 
 function setRmSubTab(sub) {
-  state.rmSubTab = sub === "imt" ? "imt" : "rm";
+  state.rmSubTab = (sub === "imt" || sub === "rehab") ? sub : "rm";
   syncRmSubTabDom();
   if (state.rmSubTab === "imt") imtCtrl.render();
+  else if (state.rmSubTab === "rehab") rehabCtrl.render();
   else renderCppt();
 }
 
 function openImtQuick() {
   state.rmSubTab = "imt";
+  switchTab("cppt");
+}
+
+function openRehabQuick() {
+  state.rmSubTab = "rehab";
   switchTab("cppt");
 }
 
@@ -7787,6 +7814,7 @@ function refreshAll() {
   renderDashboard();
   if (state.currentTab === "cppt") {
     if (state.rmSubTab === "imt") imtCtrl.render();
+    else if (state.rmSubTab === "rehab") rehabCtrl.render();
     else renderCppt();
   }
   if (state.currentTab === "rekap") renderRekap();
@@ -7924,7 +7952,32 @@ window.app = {
   exportImtCsv: () => imtCtrl.exportCsv(),
   openImtImportModal: () => imtCtrl.openImportModal(),
   previewImtImport: () => imtCtrl.previewImport(),
-  commitImtImport: () => imtCtrl.commitImport()
+  commitImtImport: () => imtCtrl.commitImport(),
+  // Program Fisioterapi & Monitoring Kronis (GCU Pekanan + Uji Lab Bulanan) API
+  openRehabQuick,
+  selectRehabMonth: (m) => rehabCtrl.selectMonth(m),
+  setRehabStatusFilter: (f) => rehabCtrl.setStatusFilter(f),
+  toggleRehabHistory: (pid) => rehabCtrl.toggleHistory(pid),
+  setRehabHistoryFilter: (f) => rehabCtrl.setHistoryFilter(f),
+  openRehabProgramModal: (id, preset) => rehabCtrl.openProgramModal(id, preset),
+  searchRmForRehab: (q) => rehabCtrl.searchRmForRehab(q),
+  pickRehabRmPatient: (id) => rehabCtrl.pickRmPatient(id),
+  submitRehabProgram: (e) => rehabCtrl.submitProgram(e),
+  deleteRehabProgram: (id) => rehabCtrl.deleteProgram(id),
+  openRehabFisioModal: (pid, lid) => rehabCtrl.openFisioModal(pid, lid),
+  toggleRehabModality: (m) => rehabCtrl.toggleModality(m),
+  pickRehabRomPreset: (t) => rehabCtrl.pickRomPreset(t),
+  submitRehabFisio: (e) => rehabCtrl.submitFisio(e),
+  openRehabGcuLabModal: (pid, mode, lid) => rehabCtrl.openGcuLabModal(pid, mode, lid),
+  switchRehabGcuLabMode: (m) => rehabCtrl.switchGcuLabMode(m),
+  updateRehabGcuLivePreview: () => rehabCtrl.updateGcuLivePreview(),
+  submitRehabGcuLab: (e) => rehabCtrl.submitGcuLab(e),
+  deleteRehabLog: (id) => rehabCtrl.deleteLog(id),
+  openRehabWaPreview: (pid) => rehabCtrl.openWaPreview(pid),
+  copyRehabWaPreview: () => rehabCtrl.copyWaPreview(),
+  sendRehabWaPreview: () => rehabCtrl.sendWaPreview(),
+  downloadRehabIcs: (pid) => rehabCtrl.downloadIcs(pid),
+  exportRehabCsv: (pid) => rehabCtrl.exportCsv(pid)
 };
 
 // Bootstrap Auth Listener, Live Presence Lifecycle & Auto-Date Rollover Guard
