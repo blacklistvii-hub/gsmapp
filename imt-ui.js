@@ -4,7 +4,25 @@
 // Fitur: Input Cepat, Impor Excel/Tabel, Antrean WA Massal, PDF 1 Hal/Santri
 // ===============================================================
 
-import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=41";
+import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=64";
+
+// WHO 2006 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age Balita (0..4 thn)
+// Format per usia (tahun): [sdMinus3, sdMinus2, sdPlus1, sdPlus2, sdPlus3]
+export const IMTU_UNDER5_BOYS = {
+  0: [13.0, 14.0, 19.2, 21.1, 23.0],
+  1: [13.4, 14.4, 18.2, 19.8, 21.6],
+  2: [12.9, 13.8, 17.3, 18.7, 20.3],
+  3: [12.4, 13.4, 16.9, 18.4, 20.0],
+  4: [12.1, 13.1, 16.7, 18.2, 19.9]
+};
+
+export const IMTU_UNDER5_GIRLS = {
+  0: [12.7, 13.7, 18.8, 20.8, 22.9],
+  1: [12.7, 13.8, 17.7, 19.4, 21.4],
+  2: [12.4, 13.3, 17.0, 18.4, 20.0],
+  3: [12.1, 13.1, 16.8, 18.4, 20.0],
+  4: [11.8, 12.8, 16.8, 18.5, 20.6]
+};
 
 // WHO 2007 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age (5..18 thn)
 // Format per usia: [sdMinus3, sdMinus2, sdPlus1, sdPlus2]
@@ -75,6 +93,22 @@ export const SEED_IMT_NOV_2026 = [
 
 // ==================== PURE CLINICAL ENGINE ====================
 
+function getLocalTodayIsoImt() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function parseDecimalInput(raw) {
+  const s = String(raw ?? "").trim().replace(",", ".");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function isPediatricKelompok(kelompok) {
+  return /^(ashqaf|ashqaf junior|maryam kids|baby tahfidz|auladul|cheng ho|madrasah)/i.test(String(kelompok || "").trim());
+}
+
 export function decodeNikDob(nik) {
   const s = String(nik || "").replace(/\D/g, "");
   if (s.length !== 16) return null;
@@ -84,7 +118,8 @@ export function decodeNikDob(nik) {
   let gender = "L";
   if (dd > 40) { dd -= 40; gender = "P"; }
   if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
-  const yyyy = yy <= 26 ? 2000 + yy : 1900 + yy;
+  const curYy = new Date().getFullYear() % 100;
+  const yyyy = yy <= curYy ? 2000 + yy : 1900 + yy;
   return {
     dob: `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`,
     gender
@@ -95,7 +130,7 @@ export function calcAgeYears(dobIso, refIso) {
   if (!dobIso || typeof dobIso !== "string" || dobIso.length < 10) return null;
   const [by, bm, bd] = dobIso.slice(0, 10).split("-").map(Number);
   if (!by || !bm || !bd) return null;
-  const ref = (refIso && refIso.length >= 10) ? refIso : new Date().toISOString().slice(0, 10);
+  const ref = (refIso && refIso.length >= 10) ? refIso : getLocalTodayIsoImt();
   const [ry, rm, rd] = ref.slice(0, 10).split("-").map(Number);
   let age = ry - by;
   if (rm < bm || (rm === bm && rd < bd)) age -= 1;
@@ -109,37 +144,66 @@ export function resolvePatientAgeYears(patient, refDateIso) {
   return calcAgeYears(dob, refDateIso);
 }
 
-export function computeImtScore(bbKg, tbCm) {
+export function computeImtRaw(bbKg, tbCm) {
   const bb = Number(bbKg);
   const tb = Number(tbCm);
   if (!Number.isFinite(bb) || !Number.isFinite(tb) || bb <= 0 || tb <= 0) return null;
   const m = tb / 100;
-  return Math.round((bb / (m * m)) * 10) / 10;
+  return bb / (m * m);
+}
+
+export function computeImtScore(bbKg, tbCm) {
+  const raw = computeImtRaw(bbKg, tbCm);
+  if (raw == null) return null;
+  return Math.round(raw * 10) / 10;
 }
 
 /**
- * Klasifikasi IMT sesuai Standar Kemenkes RI:
- * - Usia 5..18 tahun: IMT/U (Permenkes No. 2 Tahun 2020 / WHO 2007)
- * - Usia >= 19 tahun atau usia belum diisi: IMT Dewasa Kemenkes RI
+ * Klasifikasi IMT sesuai Standar Kemenkes RI (Permenkes No. 2 Tahun 2020):
+ * - Usia 0..4 tahun (Balita / Baby Tahfidz): IMT/U Balita WHO 2006 / Kemenkes RI
+ * - Usia 5..18 tahun: IMT/U Anak & Remaja WHO 2007 / Kemenkes RI
+ * - Usia >= 19 tahun: IMT Dewasa Kemenkes RI
+ * - Usia kosong pada kelompok santri anak: ditandai "Usia Belum Diisi" agar tidak keliru memakai batas dewasa!
  */
-export function classifyImt({ bb, tb, gender = "L", ageYears = null }) {
-  const imt = computeImtScore(bb, tb);
-  if (imt == null) {
+export function classifyImt({ bb, tb, gender = "L", ageYears = null, kelompok = "" }) {
+  const rawImt = computeImtRaw(bb, tb);
+  if (rawImt == null) {
     return { imt: null, category: "-", tone: "neutral", standardUsed: "IMT Dewasa", detail: "" };
   }
+  const imt = Math.round(rawImt * 10) / 10;
   const ageInt = (ageYears != null && ageYears !== "" && Number.isFinite(Number(ageYears)))
-    ? Math.round(Number(ageYears))
+    ? Math.max(0, Math.min(120, Math.round(Number(ageYears))))
     : null;
+
+  if (ageInt != null && ageInt >= 0 && ageInt <= 4) {
+    const tbl = gender === "P" ? IMTU_UNDER5_GIRLS : IMTU_UNDER5_BOYS;
+    const [sdM3, sdM2, sdP1, sdP2, sdP3] = tbl[ageInt];
+    let category = "Gizi Baik (Normal)";
+    let tone = "normal";
+    if (rawImt < sdM3) { category = "Gizi Buruk"; tone = "danger"; }
+    else if (rawImt < sdM2) { category = "Gizi Kurang"; tone = "under"; }
+    else if (rawImt <= sdP1) { category = "Gizi Baik (Normal)"; tone = "normal"; }
+    else if (rawImt <= sdP2) { category = "Berisiko Gizi Lebih"; tone = "over"; }
+    else if (rawImt <= sdP3) { category = "Gizi Lebih"; tone = "over"; }
+    else { category = "Obesitas"; tone = "obese"; }
+    return {
+      imt,
+      category,
+      tone,
+      standardUsed: "IMT/U (0-4 thn)",
+      detail: `Rentang normal balita usia ${ageInt} thn (${gender === "P" ? "P" : "L"}): ${sdM2.toFixed(1)}–${sdP1.toFixed(1)}`
+    };
+  }
 
   if (ageInt != null && ageInt >= 5 && ageInt <= 18) {
     const tbl = gender === "P" ? IMTU_GIRLS : IMTU_BOYS;
     const [sdM3, sdM2, sdP1, sdP2] = tbl[ageInt];
     let category = "Gizi Baik (Normal)";
     let tone = "normal";
-    if (imt < sdM3) { category = "Gizi Buruk"; tone = "danger"; }
-    else if (imt < sdM2) { category = "Gizi Kurang"; tone = "under"; }
-    else if (imt <= sdP1) { category = "Gizi Baik (Normal)"; tone = "normal"; }
-    else if (imt <= sdP2) { category = "Gizi Lebih"; tone = "over"; }
+    if (rawImt < sdM3) { category = "Gizi Buruk"; tone = "danger"; }
+    else if (rawImt < sdM2) { category = "Gizi Kurang"; tone = "under"; }
+    else if (rawImt <= sdP1) { category = "Gizi Baik (Normal)"; tone = "normal"; }
+    else if (rawImt <= sdP2) { category = "Gizi Lebih"; tone = "over"; }
     else { category = "Obesitas"; tone = "obese"; }
     return {
       imt,
@@ -150,18 +214,30 @@ export function classifyImt({ bb, tb, gender = "L", ageYears = null }) {
     };
   }
 
+  if (ageInt == null && isPediatricKelompok(kelompok)) {
+    return {
+      imt,
+      category: "Usia Belum Diisi",
+      tone: "neutral",
+      standardUsed: "Menunggu Usia",
+      detail: "Lengkapi TTL/NIK atau isi Usia (thn) agar kategori IMT/U anak tidak keliru memakai standar dewasa."
+    };
+  }
+
   let category = "Normal";
   let tone = "normal";
-  if (imt < 18.5) { category = "Kurus"; tone = "under"; }
-  else if (imt <= 25.0) { category = "Normal"; tone = "normal"; }
-  else if (imt <= 27.0) { category = "Gemuk"; tone = "over"; }
+  if (rawImt < 18.5) { category = "Kurus"; tone = "under"; }
+  else if (rawImt <= 25.0) { category = "Normal"; tone = "normal"; }
+  else if (rawImt <= 27.0) { category = "Gemuk"; tone = "over"; }
   else { category = "Obesitas"; tone = "obese"; }
   return {
     imt,
     category,
     tone,
     standardUsed: "IMT Dewasa",
-    detail: "Rentang normal dewasa Kemenkes RI: 18,5–25,0"
+    detail: ageInt == null
+      ? "Usia belum diisi — sementara memakai acuan dewasa Kemenkes RI (18,5–25,0)"
+      : "Rentang normal dewasa Kemenkes RI: 18,5–25,0"
   };
 }
 
@@ -208,13 +284,15 @@ export function buildAutoConclusion(rec, prevRec, sickSummary) {
   const cat = rec.imtCategory || "";
   if (/Menunggu TB/i.test(cat) || rec.imt == null) {
     parts.push("Berat badan & tanda vital telah tercatat; pengukuran tinggi badan (TB) akan dilengkapi pada pengecekan berikutnya untuk menghitung kategori IMT lengkap.");
+  } else if (/Usia Belum Diisi/i.test(cat)) {
+    parts.push("Berat badan, tinggi badan, dan nilai IMT telah tercatat; mohon lengkapi tanggal lahir/usia Ananda agar klasifikasi IMT/U anak dapat ditentukan secara akurat.");
   } else if (/Gizi Baik|Normal/i.test(cat)) {
     parts.push("Pertumbuhan dan status gizi Ananda berada dalam kategori *baik/normal*. Pertahankan pola makan seimbang, cukup minum air putih, dan istirahat teratur.");
   } else if (/Gizi Buruk|Gizi Kurang|Kurus/i.test(cat)) {
     parts.push("Berat badan Ananda masih di bawah rentang ideal. Disarankan menambah asupan protein (telur, ikan, ayam, susu/kacang-kacangan), makan teratur 3× sehari + camilan bergizi, serta pantau kenaikan BB bulan depan.");
   } else if (/Obesitas/i.test(cat)) {
     parts.push("Status gizi berada di kategori *Obesitas*. Disarankan mengurangi minuman manis, gorengan, dan camilan berlebih, memperbanyak sayur/buah, serta rutin olahraga fisik minimal 30 menit/hari.");
-  } else if (/Gizi Lebih|Gemuk/i.test(cat)) {
+  } else if (/Berisiko Gizi Lebih|Gizi Lebih|Gemuk/i.test(cat)) {
     parts.push("Berat badan Ananda mulai memasuki kategori *Gizi Lebih*. Perlu pengaturan porsi karbohidrat/gula, perbanyak sayur & buah, serta aktif berolahraga agar kembali ke rentang ideal.");
   }
 
@@ -382,6 +460,7 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
     .map(l => l.trim())
     .filter(Boolean);
   const parsed = [];
+  const skippedRows = [];
 
   const toNum = (v) => {
     const cleaned = String(v || "").replace(",", ".").replace(/[^0-9.\-]/g, "");
@@ -391,15 +470,28 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
   };
   const parseTd = (v) => {
     const m = String(v || "").match(/(\d{2,3})\s*[/\\-]\s*(\d{2,3})/);
-    return m ? { sistolik: parseInt(m[1], 10), diastolik: parseInt(m[2], 10) } : { sistolik: null, diastolik: null };
+    if (!m) return { sistolik: null, diastolik: null };
+    const sVal = parseInt(m[1], 10);
+    const dVal = parseInt(m[2], 10);
+    if (!(sVal > dVal)) return { sistolik: null, diastolik: null };
+    return { sistolik: sVal, diastolik: dVal };
+  };
+  const splitRowCols = (line) => {
+    if (line.includes("\t")) return line.split("\t").map(c => c.trim());
+    if (line.includes(";")) return line.split(";").map(c => c.trim());
+    // Smart comma split: protect Indonesian decimal commas (digit,digit) like "51,5"
+    const protectedLine = line.replace(/(\d),(\d)/g, "$1__DEC__$2");
+    return protectedLine.split(",").map(c => c.replace(/__DEC__/g, ",").trim());
   };
 
   for (const line of lines) {
     // Skip header / summary lines
     if (/^(no\b|nama\b|rata|data pemeriksaan|rekapitulasi|catatan)/i.test(line)) continue;
-    const sep = line.includes("\t") ? "\t" : (line.includes(";") ? ";" : ",");
-    const cols = line.split(sep).map(c => c.trim());
-    if (cols.length < 3) continue;
+    const cols = splitRowCols(line);
+    if (cols.length < 3) {
+      skippedRows.push({ line: line.slice(0, 60), reason: "Kolom kurang dari 3" });
+      continue;
+    }
 
     let kelompok = defaultKelompok;
     let nama = "";
@@ -450,14 +542,21 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
       sb = cols[start + 6] != null ? toNum(cols[start + 6]) : null;
     }
 
-    if (!nama || bb == null || tb == null || bb < 2 || bb > 300 || tb < 40 || tb > 250) continue;
+    if (!nama || bb == null || bb < 2 || bb > 300) {
+      skippedRows.push({ line: line.slice(0, 60), reason: "Nama/BB tidak valid (wajib 2–300 kg)" });
+      continue;
+    }
+    if (tb != null && (tb < 40 || tb > 250)) {
+      skippedRows.push({ line: line.slice(0, 60), reason: `TB ${tb} cm di luar rentang 40–250 cm` });
+      continue;
+    }
     const td = parseTd(tdRaw);
     parsed.push({
       kelompok,
       patientName: nama.slice(0, 120),
       gender: defaultGender,
       bb: Math.round(bb * 10) / 10,
-      tb: Math.round(tb * 10) / 10,
+      tb: tb != null ? Math.round(tb * 10) / 10 : null,
       lp: lp != null && lp >= 20 && lp <= 200 ? Math.round(lp * 10) / 10 : null,
       sistolik: td.sistolik != null && td.sistolik >= 40 && td.sistolik <= 300 ? td.sistolik : null,
       diastolik: td.diastolik != null && td.diastolik >= 20 && td.diastolik <= 200 ? td.diastolik : null,
@@ -466,6 +565,7 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
     });
   }
 
+  parsed.skippedRows = skippedRows;
   return parsed;
 }
 
@@ -479,6 +579,38 @@ function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
+function buildDeterministicImtId(dateIso, patientId, patientName) {
+  const dt = String(dateIso || "").replace(/[^0-9]/g, "").slice(0, 8) || "00000000";
+  const keyBase = (patientId && String(patientId).trim())
+    ? String(patientId).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")
+    : String(patientName || "santri").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `imt-${dt}-${(keyBase || "santri").slice(0, 42)}`.slice(0, 80);
+}
+
+function getDeletedImtArchiveSet() {
+  try {
+    const raw = localStorage.getItem("gsm_imt_deleted_archive_ids");
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function markImtArchiveDeleted(id) {
+  try {
+    const set = getDeletedImtArchiveSet();
+    set.add(id);
+    localStorage.setItem("gsm_imt_deleted_archive_ids", JSON.stringify(Array.from(set)));
+  } catch { /* ignore */ }
+}
+
+function safeImtCsvCell(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return `"${v}"`;
+  let s = String(v ?? "");
+  if (/^[\t\r]*[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 function slugId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -487,7 +619,7 @@ export function createImtController(deps) {
   const {
     db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
     getState, getAllRekamMedisPatients, getRakerMergedDataset,
-    canWriteClinical, isAdmin, showToast, closeModal
+    canWriteClinical, isAdmin, showToast, closeModal, writeAuditLog
   } = deps;
 
   const imtState = {
@@ -503,6 +635,7 @@ export function createImtController(deps) {
     editingId: null,
     previewRecordId: null,
     importDraftRows: [],
+    saving: false,
     unsub: null
   };
 
@@ -543,8 +676,11 @@ export function createImtController(deps) {
 
   function rebuildMergedRecords() {
     const byId = new Map();
+    const deletedArch = getDeletedImtArchiveSet();
     const archList = window.GSM_IMT_ARCHIVE_2026?.records || [];
-    archList.forEach(r => byId.set(r.id, { ...r, _fromArchive: true }));
+    archList.forEach(r => {
+      if (!deletedArch.has(r.id)) byId.set(r.id, { ...r, _fromArchive: true });
+    });
     imtState.cloudRecords.forEach(r => byId.set(r.id, { ...r, _fromArchive: false }));
     const rmById = new Map((getAllRekamMedisPatients() || []).map(p => [p.id, p]));
     imtState.records = Array.from(byId.values())
@@ -622,15 +758,43 @@ export function createImtController(deps) {
     if (!nameOrId) return null;
     const byId = all.find(p => p.id === nameOrId);
     if (byId) return byId;
-    const norm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const tokens = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+
+    const STOP_TOKENS = new Set([
+      "muhammad", "muh", "moh", "mohammad", "moch", "ahmad", "abdul", "nur", "siti", "putri",
+      "kak", "bang", "bg", "ust", "ustadz", "ustadzah", "ummi", "abi", "ibu", "pak", "bapak", "bin", "binti"
+    ]);
+    const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const tokens = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    const extractAlias = s => {
+      const m = String(s || "").match(/\(([^)]+)\)/);
+      return m ? norm(m[1]) : "";
+    };
+
     const nq = norm(nameOrId);
-    const tq = tokens(nameOrId);
-    let m = all.find(p => norm(p.name) === nq || norm(p.biodata?.namaKtp) === nq);
-    if (!m && tq[0] && tq[0].length >= 4) {
-      m = all.find(p => tokens(`${p.name} ${p.biodata?.namaKtp || ""}`).includes(tq[0]));
-    }
-    return m || null;
+    const aq = extractAlias(nameOrId);
+    if (!nq) return null;
+
+    // 1. Exact full name / KTP / alias match
+    const exactHits = all.filter(p => {
+      const pn = norm(p.name);
+      const pk = norm(p.biodata?.namaLengkap || p.biodata?.namaKtp);
+      const aliases = (p._aliasNames || []).map(norm).filter(Boolean);
+      return pn === nq || (pk && pk === nq) || aliases.includes(nq) || (aq && (pn === aq || aliases.includes(aq)));
+    });
+    if (exactHits.length === 1) return exactHits[0];
+    if (exactHits.length > 1) return null; // Ambiguous — let staff select manually
+
+    // 2. Multi-token subset match (must match ALL non-stop tokens AND be uniquely 1 person!)
+    const tqAll = tokens(nameOrId);
+    const tqSig = tqAll.filter(t => t.length >= 3 && !STOP_TOKENS.has(t));
+    if (tqSig.length === 0) return null;
+
+    const tokenHits = all.filter(p => {
+      const pToks = new Set(tokens(`${p.name} ${p.biodata?.namaLengkap || ""} ${p.biodata?.namaKtp || ""} ${(p._aliasNames || []).join(" ")}`));
+      return tqSig.every(t => pToks.has(t));
+    });
+    // Only auto-link if UNIQUE match (1 person); if 2+ people share the name, NEVER guess!
+    return tokenHits.length === 1 ? tokenHits[0] : null;
   }
 
   function getPersonHistory(rec) {
@@ -766,46 +930,49 @@ export function createImtController(deps) {
 
     const email = getState().profile?.email || "system@gsm";
     const nowIso = new Date().toISOString();
-    const batch = writeBatch(db);
     let count = 0;
 
-    for (const raw of toUpload) {
-      const cls = raw.tb != null
-        ? classifyImt({ bb: raw.bb, tb: raw.tb, gender: raw.gender, ageYears: raw.ageYears })
-        : { imt: null, category: raw.imtCategory || "Menunggu TB", standardUsed: raw.standardUsed || "IMT Dewasa" };
-      const flags = Array.isArray(raw.flags) ? raw.flags : evaluateImtFlags(raw);
-      const payload = {
-        id: raw.id,
-        date: raw.date,
-        monthId: raw.monthId || raw.date.slice(0, 7),
-        periodType: raw.periodType || "bulanan",
-        kelompok: raw.kelompok || "Umum",
-        patientId: raw.patientId || "",
-        patientName: raw.patientName,
-        gender: raw.gender || "L",
-        ageYears: raw.ageYears ?? null,
-        bb: raw.bb,
-        tb: raw.tb ?? null,
-        lp: raw.lp ?? null,
-        sistolik: raw.sistolik ?? null,
-        diastolik: raw.diastolik ?? null,
-        nadi: raw.nadi ?? null,
-        suhu: raw.suhu ?? null,
-        imt: cls.imt ?? null,
-        imtCategory: cls.category,
-        standardUsed: cls.standardUsed,
-        flags,
-        note: raw.note || "",
-        waliHp: raw.waliHp || "",
-        createdBy: email,
-        updatedAt: nowIso,
-        updatedBy: email
-      };
-      batch.set(doc(db, "imtRecords", raw.id), payload);
-      count++;
-    }
     try {
-      await batch.commit();
+      for (let i = 0; i < toUpload.length; i += 400) {
+        const chunk = toUpload.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const raw of chunk) {
+          const cls = raw.tb != null
+            ? classifyImt({ bb: raw.bb, tb: raw.tb, gender: raw.gender, ageYears: raw.ageYears, kelompok: raw.kelompok })
+            : { imt: null, category: raw.imtCategory || "Menunggu TB", standardUsed: raw.standardUsed || "IMT Dewasa" };
+          const flags = Array.isArray(raw.flags) ? raw.flags : evaluateImtFlags(raw);
+          const payload = {
+            id: raw.id,
+            date: raw.date,
+            monthId: raw.monthId || raw.date.slice(0, 7),
+            periodType: raw.periodType || "bulanan",
+            kelompok: raw.kelompok || "Umum",
+            patientId: raw.patientId || "",
+            patientName: raw.patientName,
+            gender: raw.gender || "L",
+            ageYears: raw.ageYears ?? null,
+            bb: raw.bb,
+            tb: raw.tb ?? null,
+            lp: raw.lp ?? null,
+            sistolik: raw.sistolik ?? null,
+            diastolik: raw.diastolik ?? null,
+            nadi: raw.nadi ?? null,
+            suhu: raw.suhu ?? null,
+            imt: cls.imt ?? null,
+            imtCategory: cls.category,
+            standardUsed: cls.standardUsed,
+            flags,
+            note: raw.note || "",
+            waliHp: raw.waliHp || "",
+            createdBy: email,
+            updatedAt: nowIso,
+            updatedBy: email
+          };
+          batch.set(doc(db, "imtRecords", raw.id), payload);
+          count++;
+        }
+        await batch.commit();
+      }
       showToast(`✅ ${count} data IMT 2026 (Jan–Nov) berhasil disinkronkan ke Cloud!`);
       render();
     } catch (err) {
@@ -1021,7 +1188,7 @@ export function createImtController(deps) {
                 <span><strong>Suhu:</strong> ${r.suhu != null ? `${fmtNumId(r.suhu)}°C` : "-"}</span>
               </div>
 
-              ${histStr ? `<div class="muted-sm" style="margin-top:5px;color:#065F46;font-weight:600;">📈 Tren BB 2026 (${hist.length}× cek): ${esc(histStr)}</div>` : ""}
+              ${histStr ? `<div class="muted-sm" style="margin-top:5px;color:#065F46;font-weight:600;">📈 Tren BB (${hist.length}× cek): ${esc(histStr)}</div>` : ""}
               ${r.note ? `<div class="muted-sm" style="margin-top:3px;">📝 ${esc(r.note)}</div>` : ""}
 
               ${realFlags.length > 0 ? `
@@ -1150,7 +1317,7 @@ export function createImtController(deps) {
     const txt = document.getElementById("imtWaPreviewText").value;
     const hp = rec ? normalizeWaPhone(resolveWaliHp(rec)) : "";
     const url = hp ? `https://wa.me/${hp}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
-    window.open(url, "_blank");
+    window.open(url, "_blank", "noopener,noreferrer");
     if (rec) markSent(rec.id, true);
   }
 
@@ -1166,7 +1333,7 @@ export function createImtController(deps) {
     const txt = getWaTextForRecord(rec);
     const hp = normalizeWaPhone(resolveWaliHp(rec));
     const url = hp ? `https://wa.me/${hp}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
-    window.open(url, "_blank");
+    window.open(url, "_blank", "noopener,noreferrer");
     if (autoMark) markSent(rec.id, true);
   }
 
@@ -1253,7 +1420,7 @@ export function createImtController(deps) {
       const conclusion = buildAutoConclusion(r, prev, sick).replace(/\*([^*]+)\*/g, "<strong>$1</strong>");
       const tone = getToneOfRecord(r);
       const tdStr = (r.sistolik && r.diastolik) ? `${r.sistolik}/${r.diastolik} mmHg` : "-";
-      const clsInfo = classifyImt({ bb: r.bb, tb: r.tb, gender: r.gender, ageYears: r.ageYears });
+      const clsInfo = classifyImt({ bb: r.bb, tb: r.tb, gender: r.gender, ageYears: r.ageYears, kelompok: r.kelompok });
       const bbDelta = (prev && prev.bb != null)
         ? (() => {
             const d = Math.round((Number(r.bb) - Number(prev.bb)) * 10) / 10;
@@ -1349,7 +1516,7 @@ export function createImtController(deps) {
       "Tekanan Darah", "Nadi (bpm)", "Suhu (C)", "Catatan Klinis / Flag",
       "Riwayat Sakit Bulan Ini", "Kesimpulan & Saran GSM", "No HP Wali"
     ];
-    const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const q = safeImtCsvCell;
     const lines = [headers.map(q).join(",")];
     rows.forEach((r, i) => {
       const prev = getPreviousRecord(r);
@@ -1459,24 +1626,29 @@ export function createImtController(deps) {
   function updateLivePreview() {
     const box = document.getElementById("imtLivePreview");
     if (!box) return;
-    const bb = parseFloat(document.getElementById("imtBb").value);
-    const tb = parseFloat(document.getElementById("imtTb").value);
+    const bb = parseDecimalInput(document.getElementById("imtBb").value);
+    const tb = parseDecimalInput(document.getElementById("imtTb").value);
     const gender = document.getElementById("imtGender").value || "L";
-    const ageRaw = document.getElementById("imtAgeYears").value;
+    const kelompok = document.getElementById("imtKelompok").value || "";
+    const ageRaw = document.getElementById("imtAgeYears").value.trim();
     const ageYears = ageRaw !== "" ? parseInt(ageRaw, 10) : null;
-    if (!bb || !tb || bb < 2 || tb < 40) {
+    if (!Number.isFinite(bb) || !Number.isFinite(tb) || bb < 2 || tb < 40) {
       box.innerHTML = `<div class="muted-sm">Isi <strong>Berat Badan (kg)</strong> &amp; <strong>Tinggi Badan (cm)</strong> untuk melihat hasil IMT/U Kemenkes secara langsung.</div>`;
       return;
     }
-    const cls = classifyImt({ bb, tb, gender, ageYears });
+    const cls = classifyImt({ bb, tb, gender, ageYears, kelompok });
+    const sis = document.getElementById("imtSistolik").value ? parseInt(document.getElementById("imtSistolik").value, 10) : null;
+    const dia = document.getElementById("imtDiastolik").value ? parseInt(document.getElementById("imtDiastolik").value, 10) : null;
+    const bpInvalid = sis != null && dia != null && sis <= dia;
     const flags = evaluateImtFlags({
       gender, ageYears,
-      lp: document.getElementById("imtLp").value ? parseFloat(document.getElementById("imtLp").value) : null,
-      sistolik: document.getElementById("imtSistolik").value ? parseInt(document.getElementById("imtSistolik").value, 10) : null,
-      diastolik: document.getElementById("imtDiastolik").value ? parseInt(document.getElementById("imtDiastolik").value, 10) : null,
+      lp: document.getElementById("imtLp").value ? parseDecimalInput(document.getElementById("imtLp").value) : null,
+      sistolik: bpInvalid ? null : sis,
+      diastolik: bpInvalid ? null : dia,
       nadi: document.getElementById("imtNadi").value ? parseInt(document.getElementById("imtNadi").value, 10) : null,
-      suhu: document.getElementById("imtSuhu").value ? parseFloat(document.getElementById("imtSuhu").value) : null
+      suhu: document.getElementById("imtSuhu").value ? parseDecimalInput(document.getElementById("imtSuhu").value) : null
     });
+    if (bpInvalid) flags.unshift(`Tensi terbalik/tidak valid (${sis}/${dia}) — Sistolik wajib lebih besar dari Diastolik!`);
     box.innerHTML = `
       <div class="imt-live-card is-${cls.tone}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1492,46 +1664,109 @@ export function createImtController(deps) {
 
   async function submitRecord(e, saveAndNext = false) {
     if (e && e.preventDefault) e.preventDefault();
-    if (!canWriteClinical()) return;
+    if (!canWriteClinical() || imtState.saving) return;
+
+    // Enforce HTML5 native validation even when triggered by "Simpan & Input Berikutnya" (type="button")
+    const formEl = document.getElementById("imtRecordForm");
+    if (saveAndNext && formEl && !formEl.reportValidity()) return;
+
+    imtState.saving = true;
     const btn = document.getElementById("btnSaveImtRecord");
+    const btnNext = document.getElementById("btnSaveImtAndNext");
     if (btn) btn.disabled = true;
+    if (btnNext) btnNext.disabled = true;
 
     try {
       const date = document.getElementById("imtDate").value || getState().todayIso;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        throw new Error("Format tanggal pemeriksaan harus YYYY-MM-DD yang valid.");
+      }
       const monthId = date.slice(0, 7);
       const periodType = document.getElementById("imtPeriodType").value === "pekanan" ? "pekanan" : "bulanan";
       const kelompok = (document.getElementById("imtKelompok").value || "Umum").trim().slice(0, 80);
       const patientId = (document.getElementById("imtPatientId").value || "").trim().slice(0, 64);
       const patientName = (document.getElementById("imtPatientName").value || "").trim().slice(0, 120);
       const gender = document.getElementById("imtGender").value === "P" ? "P" : "L";
+
       const ageRaw = document.getElementById("imtAgeYears").value.trim();
-      const ageYears = ageRaw !== "" ? Math.max(0, Math.min(120, parseInt(ageRaw, 10))) : null;
-      const bb = Math.round(parseFloat(document.getElementById("imtBb").value) * 10) / 10;
-      const tbRaw = document.getElementById("imtTb").value.trim();
-      const tb = tbRaw !== "" ? Math.round(parseFloat(tbRaw) * 10) / 10 : null;
-      const lpRaw = document.getElementById("imtLp").value.trim();
-      const lp = lpRaw !== "" ? Math.round(parseFloat(lpRaw) * 10) / 10 : null;
+      let ageYears = null;
+      if (ageRaw !== "") {
+        const parsedAge = parseInt(ageRaw, 10);
+        if (!Number.isInteger(parsedAge) || parsedAge < 0 || parsedAge > 120) {
+          throw new Error("Usia harus berupa angka bulat antara 0–120 tahun.");
+        }
+        ageYears = parsedAge;
+      }
+
+      const bbParsed = parseDecimalInput(document.getElementById("imtBb").value);
+      if (!patientName) throw new Error("Nama santri wajib diisi.");
+      if (bbParsed == null || !Number.isFinite(bbParsed) || bbParsed < 2 || bbParsed > 300) {
+        throw new Error("Berat Badan (BB) wajib angka antara 2–300 kg.");
+      }
+      const bb = Math.round(bbParsed * 10) / 10;
+
+      const tbParsed = parseDecimalInput(document.getElementById("imtTb").value);
+      if (tbParsed != null && (!Number.isFinite(tbParsed) || tbParsed < 40 || tbParsed > 250)) {
+        throw new Error("Tinggi Badan (TB) harus antara 40–250 cm.");
+      }
+      const tb = tbParsed != null ? Math.round(tbParsed * 10) / 10 : null;
+
+      const lpParsed = parseDecimalInput(document.getElementById("imtLp").value);
+      if (lpParsed != null && (!Number.isFinite(lpParsed) || lpParsed < 20 || lpParsed > 200)) {
+        throw new Error("Lingkar Perut (LP) harus antara 20–200 cm.");
+      }
+      const lp = lpParsed != null ? Math.round(lpParsed * 10) / 10 : null;
+
       const sisRaw = document.getElementById("imtSistolik").value.trim();
       const diaRaw = document.getElementById("imtDiastolik").value.trim();
       const nadiRaw = document.getElementById("imtNadi").value.trim();
-      const suhuRaw = document.getElementById("imtSuhu").value.trim();
+      const suhuParsed = parseDecimalInput(document.getElementById("imtSuhu").value);
+
       const sistolik = sisRaw !== "" ? parseInt(sisRaw, 10) : null;
       const diastolik = diaRaw !== "" ? parseInt(diaRaw, 10) : null;
       const nadi = nadiRaw !== "" ? parseInt(nadiRaw, 10) : null;
-      const suhu = suhuRaw !== "" ? Math.round(parseFloat(suhuRaw) * 10) / 10 : null;
+      const suhu = suhuParsed != null ? Math.round(suhuParsed * 10) / 10 : null;
+
+      if ((sistolik != null && diastolik == null) || (sistolik == null && diastolik != null)) {
+        throw new Error("Tekanan darah harus diisi lengkap (Sistolik dan Diastolik bersamaan).");
+      }
+      if (sistolik != null && (!Number.isInteger(sistolik) || sistolik < 40 || sistolik > 300)) {
+        throw new Error("Tensi Sistolik harus antara 40–300 mmHg.");
+      }
+      if (diastolik != null && (!Number.isInteger(diastolik) || diastolik < 20 || diastolik > 200)) {
+        throw new Error("Tensi Diastolik harus antara 20–200 mmHg.");
+      }
+      if (sistolik != null && diastolik != null && sistolik <= diastolik) {
+        throw new Error(`Tensi tidak valid (${sistolik}/${diastolik}): nilai Sistolik wajib lebih besar dari Diastolik.`);
+      }
+      if (nadi != null && (!Number.isInteger(nadi) || nadi < 20 || nadi > 250)) {
+        throw new Error("Denyut Nadi harus antara 20–250 bpm.");
+      }
+      if (suhu != null && (!Number.isFinite(suhu) || suhu < 30 || suhu > 45)) {
+        throw new Error("Suhu badan harus antara 30,0–45,0 °C.");
+      }
+
       const note = (document.getElementById("imtNote").value || "").trim().slice(0, 400);
       const waliHp = (document.getElementById("imtWaliHp").value || "").trim().slice(0, 30);
 
-      if (!patientName || !Number.isFinite(bb)) {
-        throw new Error("Nama santri dan Berat Badan (BB) wajib diisi dengan angka valid.");
+      const cls = (tb != null && Number.isFinite(tb))
+        ? classifyImt({ bb, tb, gender, ageYears, kelompok })
+        : {
+            imt: null,
+            category: "Menunggu TB",
+            standardUsed: (ageYears != null && ageYears <= 4)
+              ? "IMT/U (0-4 thn)"
+              : ((ageYears != null && ageYears <= 18) ? "IMT/U (5-18 thn)" : (isPediatricKelompok(kelompok) ? "Menunggu Usia" : "IMT Dewasa"))
+          };
+      if (cls.imt != null && (cls.imt < 5 || cls.imt > 80)) {
+        throw new Error(`Hasil IMT tidak wajar (${cls.imt}). Periksa kembali input BB (${bb} kg) dan TB (${tb} cm).`);
       }
 
-      const cls = (tb != null && Number.isFinite(tb))
-        ? classifyImt({ bb, tb, gender, ageYears })
-        : { imt: null, category: "Menunggu TB", standardUsed: (ageYears != null && ageYears >= 5 && ageYears <= 18) ? "IMT/U (5-18 thn)" : "IMT Dewasa" };
       const flags = evaluateImtFlags({ gender, ageYears, lp, sistolik, diastolik, nadi, suhu });
       const existing = imtState.editingId ? imtState.records.find(r => r.id === imtState.editingId) : null;
-      const id = existing ? existing.id : slugId("imt");
+      const detId = buildDeterministicImtId(date, patientId, patientName);
+      const sameDateExisting = !existing ? imtState.cloudRecords.find(r => r.id === detId) : null;
+      const id = existing ? existing.id : detId;
       const email = getState().profile?.email || "petugas@gsm";
 
       const payload = {
@@ -1541,12 +1776,22 @@ export function createImtController(deps) {
         imtCategory: cls.category,
         standardUsed: cls.standardUsed,
         flags, note, waliHp,
-        createdBy: existing?.createdBy || email,
+        createdBy: existing?.createdBy || sameDateExisting?.createdBy || email,
         updatedAt: new Date().toISOString(),
         updatedBy: email
       };
 
       await setDoc(doc(db, "imtRecords", id), payload);
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "imt",
+          docId: id,
+          action: existing ? "update" : "create",
+          summary: `${existing ? "Ubah" : "Catat"} IMT ${patientName} (${date}): BB ${bb}kg, TB ${tb ?? "-"}cm, IMT ${cls.imt ?? "-"} (${cls.category})`,
+          before: existing ? { bb: existing.bb, tb: existing.tb, imt: existing.imt, imtCategory: existing.imtCategory, sistolik: existing.sistolik, diastolik: existing.diastolik } : null,
+          after: { bb, tb, imt: cls.imt, imtCategory: cls.category, sistolik, diastolik }
+        });
+      }
       imtState.selectedMonth = monthId;
       imtState.monthAutoPicked = true;
       showToast(`✅ IMT ${patientName} (${cls.imt != null ? `${cls.imt} — ` : ""}${cls.category}) tersimpan!`);
@@ -1577,7 +1822,9 @@ export function createImtController(deps) {
       console.error("Save IMT error:", err);
       showToast("❌ Gagal menyimpan IMT: " + err.message);
     } finally {
+      imtState.saving = false;
       if (btn) btn.disabled = false;
+      if (btnNext) btnNext.disabled = false;
     }
   }
 
@@ -1588,6 +1835,19 @@ export function createImtController(deps) {
     if (!confirm(`Hapus data IMT "${rec.patientName}" (${fmtDateId(rec.date)}) dari Cloud?`)) return;
     try {
       await deleteDoc(doc(db, "imtRecords", recordId));
+      markImtArchiveDeleted(recordId);
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "imt",
+          docId: recordId,
+          action: "delete",
+          summary: `Hapus data IMT ${rec.patientName} (${rec.date})`,
+          before: { patientName: rec.patientName, date: rec.date, bb: rec.bb, tb: rec.tb, imt: rec.imt },
+          after: null
+        });
+      }
+      rebuildMergedRecords();
+      render();
       showToast("🗑️ Data IMT berhasil dihapus");
     } catch (err) {
       showToast("❌ Gagal menghapus: " + err.message);
@@ -1621,7 +1881,9 @@ export function createImtController(deps) {
       const g = m?.gender === "P" || m?.gender === "L" ? m.gender : r.gender;
       const age = m ? resolvePatientAgeYears(m, date) : null;
       const rmRole = m ? inferPondokRole(m) : normalizeLegacyKelompok(r.kelompok);
-      const cls = classifyImt({ bb: r.bb, tb: r.tb, gender: g, ageYears: age });
+      const cls = r.tb != null
+        ? classifyImt({ bb: r.bb, tb: r.tb, gender: g, ageYears: age, kelompok: rmRole })
+        : { imt: null, category: "Menunggu TB", standardUsed: (age != null && age <= 4) ? "IMT/U (0-4 thn)" : ((age != null && age <= 18) ? "IMT/U (5-18 thn)" : (isPediatricKelompok(rmRole) ? "Menunggu Usia" : "IMT Dewasa")) };
       const flags = evaluateImtFlags({ ...r, gender: g, ageYears: age });
       return {
         ...r,
@@ -1641,17 +1903,20 @@ export function createImtController(deps) {
     imtState.importDraftRows = enriched;
     const box = document.getElementById("imtImportPreview");
     const btn = document.getElementById("btnCommitImtImport");
+    const skipped = rows.skippedRows || [];
 
     if (enriched.length === 0) {
-      box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada baris valid yang terbaca. Pastikan menyalin kolom minimal <strong>Nama, BB, TB</strong> atau format Excel <strong>Nama | TD | DJ | BB | TB | LP | SB</strong>.</div>`;
+      box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada baris valid yang terbaca.${skipped.length ? ` (${skipped.length} baris dilewati karena format/rentang tidak valid)` : ""} Pastikan menyalin kolom minimal <strong>Nama, BB, TB</strong> atau format Excel <strong>Nama | TD | DJ | BB | TB | LP | SB</strong>.</div>`;
       btn.classList.add("hidden");
       return;
     }
 
+    const unmatchedCount = enriched.filter(x => !x.patientId).length;
     box.innerHTML = `
       <div class="wa-cc-block is-ok" style="margin-bottom:8px;">
-        ✅ Terbaca <strong>${enriched.length} santri</strong> (${enriched.filter(x => x.patientId).length} otomatis cocok dengan Direktori RM &amp; usia NIK).
+        ✅ Terbaca <strong>${enriched.length} santri</strong> (${enriched.filter(x => x.patientId).length} cocok unik dengan Direktori RM &amp; usia NIK${unmatchedCount ? `; <strong>${unmatchedCount} belum tertaut RM</strong> — bisa ditautkan manual setelah simpan` : ""}).
       </div>
+      ${skipped.length ? `<div class="wa-cc-block is-warn" style="margin-bottom:8px;">⚠️ <strong>${skipped.length} baris dilewati</strong> karena angka/format di luar batas: ${skipped.slice(0, 3).map(s => `<code>${esc(s.line)}</code> (${esc(s.reason)})`).join("; ")}${skipped.length > 3 ? " ..." : ""}</div>` : ""}
       <div style="max-height:220px;overflow:auto;border:1px solid #E2E8F0;border-radius:8px;">
         <table class="fin-table" style="font-size:11.5px;">
           <thead><tr><th>#</th><th>Nama (RM)</th><th>Usia</th><th>BB/TB</th><th>IMT</th><th>Kategori</th></tr></thead>
@@ -1659,10 +1924,10 @@ export function createImtController(deps) {
             ${enriched.map((x, i) => `
               <tr>
                 <td>${i + 1}</td>
-                <td><strong>${esc(x.patientName)}</strong> ${x.patientId ? `<span class="rm-id-tag">${esc(x.patientId)}</span>` : ""}</td>
+                <td><strong>${esc(x.patientName)}</strong> ${x.patientId ? `<span class="rm-id-tag">${esc(x.patientId)}</span>` : `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">⚠️ Belum tertaut RM</span>`}</td>
                 <td>${x.ageYears != null ? `${x.ageYears} th` : "-"}</td>
-                <td>${x.bb}/${x.tb}</td>
-                <td><strong>${fmtNumId(x.imt)}</strong></td>
+                <td>${x.bb}/${x.tb ?? "-"}</td>
+                <td><strong>${x.imt != null ? fmtNumId(x.imt) : "-"}</strong></td>
                 <td>${esc(x.imtCategory)}</td>
               </tr>
             `).join("")}
@@ -1684,37 +1949,46 @@ export function createImtController(deps) {
       const periodType = document.getElementById("imtImportPeriod").value === "pekanan" ? "pekanan" : "bulanan";
       const email = getState().profile?.email || "petugas@gsm";
       const nowIso = new Date().toISOString();
-      const batch = writeBatch(db);
+      const cloudById = new Map(imtState.cloudRecords.map(r => [r.id, r]));
+      const rowsToCommit = imtState.importDraftRows;
 
-      imtState.importDraftRows.forEach((r, idx) => {
-        const id = slugId(`imt${idx}`);
-        batch.set(doc(db, "imtRecords", id), {
-          id, date, monthId, periodType,
-          kelompok: r.kelompok,
-          patientId: r.patientId || "",
-          patientName: r.patientName.slice(0, 120),
-          gender: r.gender,
-          ageYears: r.ageYears ?? null,
-          bb: r.bb,
-          tb: r.tb,
-          lp: r.lp ?? null,
-          sistolik: r.sistolik ?? null,
-          diastolik: r.diastolik ?? null,
-          nadi: r.nadi ?? null,
-          suhu: r.suhu ?? null,
-          imt: r.imt,
-          imtCategory: r.imtCategory,
-          standardUsed: r.standardUsed,
-          flags: r.flags || [],
-          note: "",
-          waliHp: r.waliHp || "",
-          createdBy: email,
-          updatedAt: nowIso,
-          updatedBy: email
+      // Chunk writes at 400 ops (Firestore max 500) & use deterministic date+student ID so re-importing never creates duplicates!
+      for (let i = 0; i < rowsToCommit.length; i += 400) {
+        const chunk = rowsToCommit.slice(i, i + 400);
+        const batch = writeBatch(db);
+        const seenBatchIds = new Set();
+        chunk.forEach((r, idx) => {
+          let id = buildDeterministicImtId(date, r.patientId, r.patientName);
+          if (seenBatchIds.has(id)) id = `${id}-${idx + 1}`.slice(0, 80);
+          seenBatchIds.add(id);
+          const prevCloud = cloudById.get(id);
+          batch.set(doc(db, "imtRecords", id), {
+            id, date, monthId, periodType,
+            kelompok: r.kelompok,
+            patientId: r.patientId || "",
+            patientName: r.patientName.slice(0, 120),
+            gender: r.gender,
+            ageYears: r.ageYears ?? null,
+            bb: r.bb,
+            tb: r.tb ?? null,
+            lp: r.lp ?? null,
+            sistolik: r.sistolik ?? null,
+            diastolik: r.diastolik ?? null,
+            nadi: r.nadi ?? null,
+            suhu: r.suhu ?? null,
+            imt: r.imt ?? null,
+            imtCategory: r.imtCategory,
+            standardUsed: r.standardUsed,
+            flags: r.flags || [],
+            note: prevCloud?.note || "",
+            waliHp: r.waliHp || prevCloud?.waliHp || "",
+            createdBy: prevCloud?.createdBy || email,
+            updatedAt: nowIso,
+            updatedBy: email
+          });
         });
-      });
-
-      await batch.commit();
+        await batch.commit();
+      }
       const total = imtState.importDraftRows.length;
       imtState.selectedMonth = monthId;
       imtState.monthAutoPicked = true;
@@ -1733,6 +2007,7 @@ export function createImtController(deps) {
   return {
     startListeners,
     cleanup,
+    rebuildMergedRecords,
     render,
     seedNovemberExcel,
     selectMonth: (m) => { imtState.selectedMonth = m; imtState.monthAutoPicked = true; render(); },

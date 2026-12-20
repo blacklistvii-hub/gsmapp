@@ -3,7 +3,7 @@
 // Cashflow Monitor + Pondasi Keanggotaan (~300) & Jobdesc 14 Kab/Kota
 // ===============================================================
 
-import { formatRpFinance, formatDateShortTable } from "./finance.js?v=26";
+import { formatRpFinance, formatDateShortTable, safeCsvCell } from "./finance.js?v=64";
 
 export const P3AI_KALBAR_REGIONS = [
   "DPD Prov. Kalbar / Dinkes",
@@ -95,8 +95,13 @@ function formatMonthLabel(monthId) {
 export function createP3aiController(deps) {
   const {
     db, collection, doc, setDoc, deleteDoc, onSnapshot,
-    getState, isAdmin, showToast, closeModal
+    getState, isAdmin, showToast, closeModal, writeAuditLog
   } = deps;
+
+  function isP3aiViewer() {
+    const role = getState().profile?.role;
+    return role === "admin" || role === "pimpinan";
+  }
 
   const p3 = {
     subTab: "cashflow",      // 'cashflow' | 'anggota' | 'jobdesc'
@@ -118,6 +123,10 @@ export function createP3aiController(deps) {
 
   function startListeners() {
     cleanup();
+    if (!isP3aiViewer()) {
+      p3.cashflow = [];
+      return;
+    }
     p3.unsubCashflow = onSnapshot(
       collection(db, "p3aiCashflow"),
       (snap) => {
@@ -215,6 +224,13 @@ export function createP3aiController(deps) {
 
   function render() {
     const admin = isAdmin();
+    const canView = isP3aiViewer();
+    const cfPanel = document.getElementById("p3aiPanelCashflow");
+    if (!canView && cfPanel) {
+      cfPanel.innerHTML = `<div class="card-block"><div class="empty-state" style="padding:28px 16px;">🔒 <strong>Cashflow Organisasi P3AI Kalbar</strong> hanya dapat diakses oleh akun <strong>Admin</strong> dan <strong>Pengawas / Pimpinan</strong>.</div></div>`;
+      document.getElementById("btnP3aiAddTx")?.classList.add("hidden");
+      return;
+    }
 
     // Update sub-tab active buttons & panels
     document.querySelectorAll(".p3ai-subtab-btn").forEach(btn => {
@@ -457,13 +473,12 @@ export function createP3aiController(deps) {
       const category = document.getElementById("p3Category").value.trim().slice(0, 80);
       const daerah = document.getElementById("p3Daerah").value.trim().slice(0, 80);
       const description = document.getElementById("p3Desc").value.trim().slice(0, 240);
-      const amount = Number(document.getElementById("p3Amount").value) || 0;
+      const amount = Number(document.getElementById("p3Amount").value);
       const hasNota = Boolean(document.getElementById("p3HasNota").checked);
       const note = document.getElementById("p3Note").value.trim().slice(0, 300);
 
-      if (!date || date.length !== 10 || !description || amount < 0) {
-        showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal!");
-        btn.disabled = false;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !description || !Number.isFinite(amount) || amount < 0) {
+        showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal (>= 0)!");
         return;
       }
 
@@ -488,6 +503,16 @@ export function createP3aiController(deps) {
       };
 
       await setDoc(doc(db, "p3aiCashflow", txId), payload);
+      if (typeof writeAuditLog === "function" && existing) {
+        writeAuditLog({
+          entity: "p3ai",
+          docId: txId,
+          action: "update",
+          summary: `Ubah kas P3AI ${description} (${date}): ${formatRpFinance(amount)}`,
+          before: { description: existing.description, amount: existing.amount, flowType: existing.flowType, daerah: existing.daerah },
+          after: { description, amount, flowType, daerah }
+        });
+      }
       closeModal("modalP3aiTx");
       showToast(existing ? "✅ Cashflow P3AI diperbarui!" : "✅ Transaksi Cashflow P3AI tersimpan ke Cloud!");
     } catch (err) {
@@ -528,8 +553,19 @@ export function createP3aiController(deps) {
   async function deleteTx(txId) {
     if (!isAdmin()) return;
     if (!confirm("Hapus transaksi Cashflow P3AI ini dari Cloud?")) return;
+    const existing = p3.cashflow.find(t => t.id === txId);
     try {
       await deleteDoc(doc(db, "p3aiCashflow", txId));
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "p3ai",
+          docId: txId,
+          action: "delete",
+          summary: `Hapus kas P3AI ${existing?.description || txId} (${existing?.date || "-"})`,
+          before: existing ? { description: existing.description, date: existing.date, amount: existing.amount, flowType: existing.flowType } : null,
+          after: null
+        });
+      }
       showToast("🗑️ Transaksi P3AI dihapus");
     } catch (err) {
       showToast("❌ Gagal menghapus: " + err.message);
@@ -601,7 +637,7 @@ export function createP3aiController(deps) {
   function exportCsv() {
     const rows = getFilteredRows();
     const sum = computeSummary(rows);
-    const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csvEsc = safeCsvCell;
     const lines = [
       [`LAPORAN CASHFLOW P3AI KALIMANTAN BARAT — ${formatMonthLabel(p3.selectedMonth).toUpperCase()}`].map(csvEsc).join(","),
       "",

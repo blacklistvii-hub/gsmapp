@@ -159,8 +159,12 @@ export function formatRp(num) {
   return "Rp " + Math.round(Number(num) || 0).toLocaleString("id-ID");
 }
 
+export function isFullYearMonthId(ym) {
+  return /^\d{4}-ALL$/.test(String(ym || ""));
+}
+
 export function formatMonthId(ym) {
-  if (ym === "2026-ALL") return "Setahun Penuh 2026 (Jan–Des)";
+  if (isFullYearMonthId(ym)) return `Setahun Penuh ${String(ym).slice(0, 4)} (Jan–Des)`;
   if (!ym || ym.length !== 7) return ym || "-";
   const months = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -379,10 +383,11 @@ function addDaysIso(iso, deltaDays) {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
-// Compute complete Raker analytics for a selected YYYY-MM month OR "2026-ALL" (full year 2026)
+// Compute complete Raker analytics for a selected YYYY-MM month OR "YYYY-ALL" (full year)
 export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
-  const isFullYear = monthId === "2026-ALL";
-  const prefix = isFullYear ? "2026-" : monthId;
+  const isFullYear = isFullYearMonthId(monthId);
+  const yearStr = isFullYear ? String(monthId).slice(0, 4) : String(monthId || "").slice(0, 4);
+  const prefix = isFullYear ? `${yearStr}-` : monthId;
 
   // 1. Daily reports belonging to monthId (or entire year 2026)
   const monthDays = dailyReports
@@ -538,7 +543,14 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   const isPatientActiveInPeriod = (p) => {
     if (p.status === "sembuh") return false;
     if (isFullYear) {
-      return !p._fromArchive2026 && p.status === "aktif";
+      if (p._fromArchive2026) return false;
+      const curYear = String(new Date().getFullYear());
+      if (yearStr !== curYear) {
+        const rec = patientDayMap.get(p.id);
+        const lastD = rec?.lastDate || p.lastSeen || "";
+        return lastD.startsWith(`${yearStr}-12-`) && p.status === "aktif";
+      }
+      return p.status === "aktif";
     }
     if (p._fromArchive2026) {
       const rec = patientDayMap.get(p.id);
@@ -915,12 +927,12 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     })
   );
 
-  // When viewing full year 2026 ("2026-ALL"), compute 12-month summary array
+  // When viewing full year ("YYYY-ALL"), compute 12-month summary array for that year
   let yearlyMonths = null;
   if (isFullYear) {
     yearlyMonths = [];
     for (let m = 1; m <= 12; m++) {
-      const ym = `2026-${String(m).padStart(2, "0")}`;
+      const ym = `${yearStr}-${String(m).padStart(2, "0")}`;
       const ma = computeMonthlyRakerAnalytics(patients, dailyReports, ym);
       const topC = ma.topComplaints[0]?.count > 0 ? `${shortComplaintLabel[ma.topComplaints[0].key] || ma.topComplaints[0].key} (${ma.topComplaints[0].count} org)` : "—";
       yearlyMonths.push({
@@ -951,6 +963,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
   return {
     monthId,
     isFullYear,
+    yearStr,
     yearlyMonths,
     monthLabel: formatMonthId(monthId),
     monthDays,

@@ -10,9 +10,9 @@ import {
   SOURCE_BADGE_STYLES,
   buildTrelloCardsForMember,
   computeKpiFromDailyLogs
-} from "./kpi-catalog.js?v=14";
-import { parseWaKoordinasiForKpi } from "./kpi-wa-parser.js?v=14";
-import { createDefaultKpiTeam, calcKpiScore, formatMonthId } from "./raker.js?v=14";
+} from "./kpi-catalog.js?v=64";
+import { parseWaKoordinasiForKpi } from "./kpi-wa-parser.js?v=64";
+import { createDefaultKpiTeam, calcKpiScore, formatMonthId } from "./raker.js?v=64";
 
 function esc(str) {
   return String(str ?? "")
@@ -851,10 +851,23 @@ export function createKpiController(deps) {
   function previewEvidencePhoto(evId) {
     const ev = kpi.evidenceList.find(x => x.id === evId);
     if (!ev || !ev.photoDataUrl) return;
-    const w = window.open("", "_blank");
-    if (w) {
-      w.document.write(`<title>${esc(ev.title)}</title><body style="margin:0;background:#0F172A;color:#fff;font-family:sans-serif;text-align:center;padding:16px;"><h3>${esc(ev.title)}</h3><p>${esc(ev.date)} • Peserta: ${esc((ev.participants || []).join(", "))}</p><img src="${ev.photoDataUrl}" style="max-width:100%;border-radius:12px;" /></body>`);
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(String(ev.photoDataUrl))) {
+      showToast("⚠️ Format foto bukti tidak valid.");
+      return;
     }
+    const w = window.open("", "_blank", "noopener,noreferrer");
+    if (!w) return;
+    w.document.title = ev.title || "Foto Bukti KPI";
+    w.document.body.style.cssText = "margin:0;background:#0F172A;color:#fff;font-family:sans-serif;text-align:center;padding:16px;";
+    const h3 = w.document.createElement("h3");
+    h3.textContent = ev.title || "Foto Bukti";
+    const p = w.document.createElement("p");
+    p.textContent = `${ev.date || ""} • Peserta: ${(ev.participants || []).join(", ")}`;
+    const img = w.document.createElement("img");
+    img.src = ev.photoDataUrl;
+    img.alt = ev.title || "Foto Bukti";
+    img.style.cssText = "max-width:100%;border-radius:12px;";
+    w.document.body.append(h3, p, img);
   }
 
   // ==================== ADMIN MODAL: HUBUNGKAN GMAIL TIM ====================

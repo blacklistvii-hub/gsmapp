@@ -8,7 +8,7 @@ import {
   DEFAULT_LEGENDA_CATALOG,
   DEFAULT_DAILY_TARGET,
   OPR_SUBCATEGORIES
-} from "./finance-catalog.js?v=26";
+} from "./finance-catalog.js?v=64";
 
 /**
  * Classify an operational expense into the 3 Raker Cashflow PPT columns:
@@ -199,7 +199,14 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
     cashflowGroups[scKey].total += (Number(e.amount) || 0);
   }
 
-  const bagiTiga = Math.round(profitBersih / 3);
+  // Exact integer 3-way split so bagiPengelola + bagiKoperasi + bagiPondok === profitBersih (zero Rp1-Rp2 drift)
+  const bagiBase = Math.trunc(profitBersih / 3);
+  const bagiRem = profitBersih - (bagiBase * 3);
+  const remStep = bagiRem > 0 ? 1 : (bagiRem < 0 ? -1 : 0);
+  const absRem = Math.abs(bagiRem);
+  const bagiPengelola = bagiBase + (absRem >= 1 ? remStep : 0);
+  const bagiKoperasi = bagiBase + (absRem >= 2 ? remStep : 0);
+  const bagiPondok = bagiBase;
   const notaJasaComplete = jasaExpenses.filter(e => e.hasNota).length;
   const notaOprComplete = oprExpenses.filter(e => e.hasNota).length;
 
@@ -220,9 +227,10 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
     sisaModalJasa,
     pengeluaranOperasional,
     profitBersih,
-    bagiPengelola: bagiTiga,
-    bagiKoperasi: bagiTiga,
-    bagiPondok: bagiTiga,
+    bagiPengelola,
+    bagiKoperasi,
+    bagiPondok,
+    bagiSelisihPembulatan: absRem,
     notaJasaComplete,
     notaOprComplete,
     byPos: Object.values(byPos)
@@ -593,8 +601,15 @@ export function parseTelegramFinanceText(rawInput, catalog = DEFAULT_LEGENDA_CAT
  * Export Finance GSM report to Excel-compatible UTF-8 BOM CSV.
  * @param {string} scope - 'all' | 'sales' | 'jasa_bhp' | 'operasional'
  */
+export function safeCsvCell(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return `"${v}"`;
+  let s = String(v ?? "");
+  if (/^[\t\r]*[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all") {
-  const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csvEsc = safeCsvCell;
   const lines = [];
 
   if (scope === "dashboard") {
@@ -658,9 +673,9 @@ export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all"
     lines.push("");
     lines.push(["RINGKASAN CASHFLOW & BAGI HASIL 1/3", "NOMINAL (Rp)"].map(csvEsc).join(","));
     lines.push(["Profit Kotor", summary.profitKotor].map(csvEsc).join(","));
-    lines.push(["- Cashflow: Operasional", cf.operasional?.total || 0].map(csvEsc).join(","));
-    lines.push(["- Cashflow: Pengobatan", cf.pengobatan?.total || 0].map(csvEsc).join(","));
-    lines.push(["- Cashflow: Konsumsi", cf.konsumsi?.total || 0].map(csvEsc).join(","));
+    lines.push(["  • Cashflow: Operasional", cf.operasional?.total || 0].map(csvEsc).join(","));
+    lines.push(["  • Cashflow: Pengobatan", cf.pengobatan?.total || 0].map(csvEsc).join(","));
+    lines.push(["  • Cashflow: Konsumsi", cf.konsumsi?.total || 0].map(csvEsc).join(","));
     lines.push(["Total Pengeluaran Operasional", summary.pengeluaranOperasional].map(csvEsc).join(","));
     lines.push(["Profit Bersih", summary.profitBersih].map(csvEsc).join(","));
     lines.push(["1/3 Pengelola", summary.bagiPengelola].map(csvEsc).join(","));

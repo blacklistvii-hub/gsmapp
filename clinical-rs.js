@@ -4,7 +4,7 @@
 // (Doctor SBAR + Pengasuh WA), and Treatment/Puskesmas Analytics
 // =====================================================================
 
-import { canonicalKey } from "./wa-import.js?v=31";
+import { canonicalKey } from "./wa-import.js?v=64";
 
 export const KELUHAN_QUICK_TAGS = [
   "Demam",
@@ -856,9 +856,12 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
   const seenMakNurKey = new Set();
   const seenPakMarlanKey = new Set();
 
+  const isYearAll = /^\d{4}-ALL$/.test(String(monthPrefix || ""));
+  const effPrefix = isYearAll ? `${String(monthPrefix).slice(0, 4)}-` : monthPrefix;
+
   for (const r of records) {
     const dt = r.date || "";
-    if (monthPrefix && monthPrefix !== "2026-ALL" && !dt.startsWith(monthPrefix)) continue;
+    if (effPrefix && !dt.startsWith(effPrefix)) continue;
 
     // Collect treatment text from either checkin object or dailyReport entry (including pagi/malam snapshots)
     const txChunks = [];

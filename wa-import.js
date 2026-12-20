@@ -191,8 +191,12 @@ function parseVitals(suhuStr, tensiStr, asamUratStr) {
   if (tensiStr) {
     const tm = tensiStr.match(/(\d{2,3})\s*\/\s*(\d{2,3})/);
     if (tm) {
-      sistolik = parseInt(tm[1], 10);
-      diastolik = parseInt(tm[2], 10);
+      const sVal = parseInt(tm[1], 10);
+      const dVal = parseInt(tm[2], 10);
+      if (sVal > dVal) {
+        sistolik = sVal;
+        diastolik = dVal;
+      }
     }
     const nm = tensiStr.match(/\(\s*(\d{2,3})\s*\)/) || tensiStr.match(/nadi\s*[:=]?\s*(\d{2,3})/i);
     if (nm) nadi = parseInt(nm[1], 10);
@@ -535,6 +539,15 @@ function addDaysIso(iso, deltaDays) {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
+function getLocalTodayIsoWa() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function randomShortTag() {
+  return Math.random().toString(36).slice(2, 5).toUpperCase();
+}
+
 export function buildMergePlan(reports, existingPatients, existingDailyReports, options = {}) {
   const { adminEmail = "blacklistvii@gmail.com", autoDischargeMissing = false, archivePatients = [] } = options;
   if (!reports.length) {
@@ -608,7 +621,7 @@ export function buildMergePlan(reports, existingPatients, existingDailyReports, 
           const ym = rep.isoDate.slice(2, 4) + rep.isoDate.slice(5, 7);
           do {
             maxSeq += 1;
-            id = `GSM-${ym}-${String(maxSeq).padStart(2, "0")}`;
+            id = `GSM-${ym}-${String(maxSeq).padStart(2, "0")}-${randomShortTag()}`;
           } while (usedIds.has(id));
           usedIds.add(id);
         } else {
@@ -1000,7 +1013,7 @@ export function parseQuickCheckText(rawText, fallbackIso = null, fallbackShift =
 
   // Detect date from first 10 lines (e.g. "Rabu, 09 Desember 2026")
   const headStr = lines.slice(0, 10).join(" ").replace(/[_*]/g, " ");
-  let isoDate = fallbackIso || new Date().toISOString().slice(0, 10);
+  let isoDate = fallbackIso || getLocalTodayIsoWa();
   const dm = headStr.match(/(\d{1,2})\s+([a-zA-Z]+)\s+(20\d{2})/);
   if (dm) {
     const dNum = parseInt(dm[1], 10);
@@ -1254,7 +1267,7 @@ export function composeOfficialPengasuhReport({
   selectedExtraIds = null,
   inferPondokRoleFn = null
 }) {
-  const isoDate = quickReport?.isoDate || new Date().toISOString().slice(0, 10);
+  const isoDate = quickReport?.isoDate || getLocalTodayIsoWa();
   const shift = quickReport?.shift || "Pagi";
   const shiftLow = shift.toLowerCase();
   const dayName = getIndoDayName(isoDate);
@@ -1554,7 +1567,7 @@ export function composeDoctorSbarReport({
   selectedExtraIds = null,
   inferPondokRoleFn = null
 }) {
-  const isoDate = quickReport?.isoDate || new Date().toISOString().slice(0, 10);
+  const isoDate = quickReport?.isoDate || getLocalTodayIsoWa();
   const shift = quickReport?.shift || "Pagi";
   const dayName = getIndoDayName(isoDate);
   const dateLong = formatIndoDateFull(isoDate);

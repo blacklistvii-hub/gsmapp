@@ -30,6 +30,7 @@ import {
   createDefaultJikaMetrics,
   calcKpiScore,
   formatRp,
+  isFullYearMonthId,
   formatMonthId,
   formatShortMonth,
   PONDOK_ROLES,
@@ -39,7 +40,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=63";
+} from "./raker.js?v=64";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -47,7 +48,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=60";
+} from "./wa-import.js?v=64";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -63,11 +64,11 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=59";
-import { createFinanceController } from "./finance-ui.js?v=26";
-import { createKpiController } from "./kpi-ui.js?v=14";
-import { createP3aiController } from "./p3ai-ui.js?v=27";
-import { createImtController } from "./imt-ui.js?v=52";
+} from "./clinical-rs.js?v=64";
+import { createFinanceController } from "./finance-ui.js?v=64";
+import { createKpiController } from "./kpi-ui.js?v=64";
+import { createP3aiController } from "./p3ai-ui.js?v=64";
+import { createImtController } from "./imt-ui.js?v=64";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -77,6 +78,257 @@ const db = initializeFirestore(fbApp, {
 });
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
+
+// ==================== AUDIT LOG & PRIVATE CLOUD ARCHIVES ====================
+const _inFlightOps = new Set();
+let _auditLogCache = [];
+let _auditLogFilter = "all";
+
+async function writeAuditLog({ entity, docId, action, summary, before = null, after = null }) {
+  try {
+    if (!state.profile?.email || !canWriteClinical()) return;
+    const nowIso = new Date().toISOString();
+    const rand = Math.random().toString(36).slice(2, 7);
+    const id = `aud-${Date.now().toString(36)}-${rand}`;
+    const trunc = (obj) => {
+      if (obj == null) return "";
+      const s = typeof obj === "string" ? obj : JSON.stringify(obj);
+      return s.length > 1950 ? s.slice(0, 1950) + "…" : s;
+    };
+    const payload = {
+      id,
+      entity,
+      docId: String(docId || "-").slice(0, 100),
+      action,
+      summary: String(summary || "-").slice(0, 300),
+      actorEmail: state.profile.email.toLowerCase(),
+      actorName: (state.profile.name || state.profile.email).slice(0, 100),
+      ...(before != null ? { before: trunc(before) } : {}),
+      ...(after != null ? { after: trunc(after) } : {}),
+      createdAt: nowIso
+    };
+    await setDoc(doc(db, "auditLogs", id), payload);
+  } catch (err) {
+    console.warn("Audit log skipped:", err?.code || err?.message);
+  }
+}
+
+async function loadPrivateArchivesFromCloud() {
+  const docIds = ["masyarakatRm", "archive2026_patients", "archive2026_daily", "imtArchive2026", "initialNov2026"];
+  try {
+    const snaps = await Promise.all(docIds.map(id => getDoc(doc(db, "privateArchives", id))));
+    const map = {};
+    snaps.forEach((s, i) => {
+      if (s.exists() && typeof s.data()?.payloadJson === "string") {
+        try { map[docIds[i]] = JSON.parse(s.data().payloadJson); } catch { /* ignore */ }
+      }
+    });
+    if (map.masyarakatRm) {
+      window.GSM_MASYARAKAT_RM = map.masyarakatRm;
+      state.privateArchivesLoaded.masyarakatRm = map.masyarakatRm.records?.length || 0;
+    }
+    if (map.archive2026_patients || map.archive2026_daily) {
+      const prev = window.GSM_ARCHIVE_2026 || {};
+      window.GSM_ARCHIVE_2026 = {
+        meta: map.archive2026_patients?.meta || prev.meta || {},
+        patients: map.archive2026_patients?.patients || prev.patients || [],
+        dailyReports: map.archive2026_daily?.dailyReports || prev.dailyReports || []
+      };
+      state.privateArchivesLoaded.archive2026Patients = window.GSM_ARCHIVE_2026.patients.length;
+      state.privateArchivesLoaded.archive2026Daily = window.GSM_ARCHIVE_2026.dailyReports.length;
+    }
+    if (map.imtArchive2026) {
+      window.GSM_IMT_ARCHIVE_2026 = map.imtArchive2026;
+      state.privateArchivesLoaded.imtArchive2026 = map.imtArchive2026.records?.length || 0;
+      if (typeof imtCtrl.rebuildMergedRecords === "function") imtCtrl.rebuildMergedRecords();
+    }
+    if (map.initialNov2026) {
+      window.GSM_INITIAL_DATA = map.initialNov2026;
+      state.privateArchivesLoaded.initialNov2026 = map.initialNov2026.patients?.length || 0;
+    }
+  } catch (err) {
+    console.warn("Private archive cloud load skipped:", err?.code || err?.message);
+  }
+}
+
+async function migratePrivateArchivesToCloud() {
+  if (!isAdmin() || _inFlightOps.has("migratePrivateArchives")) return;
+  _inFlightOps.add("migratePrivateArchives");
+  const btn = document.getElementById("btnMigratePrivateArchives");
+  const metaEl = document.getElementById("privateArchiveStatusMeta");
+  if (btn) btn.disabled = true;
+  if (metaEl) metaEl.textContent = "⏳ Mengunggah & memverifikasi 4 arsip privat ke Cloud Firestore...";
+
+  try {
+    const email = state.profile.email;
+    const nowIso = new Date().toISOString();
+    const version = "v65";
+
+    const items = [];
+    if (window.GSM_MASYARAKAT_RM?.records?.length) {
+      items.push({
+        id: "masyarakatRm",
+        recordCount: window.GSM_MASYARAKAT_RM.records.length,
+        payloadJson: JSON.stringify(window.GSM_MASYARAKAT_RM)
+      });
+    }
+    if (window.GSM_ARCHIVE_2026?.patients?.length) {
+      items.push({
+        id: "archive2026_patients",
+        recordCount: window.GSM_ARCHIVE_2026.patients.length,
+        payloadJson: JSON.stringify({ meta: window.GSM_ARCHIVE_2026.meta || {}, patients: window.GSM_ARCHIVE_2026.patients })
+      });
+    }
+    if (window.GSM_ARCHIVE_2026?.dailyReports?.length) {
+      items.push({
+        id: "archive2026_daily",
+        recordCount: window.GSM_ARCHIVE_2026.dailyReports.length,
+        payloadJson: JSON.stringify({ dailyReports: window.GSM_ARCHIVE_2026.dailyReports })
+      });
+    }
+    if (window.GSM_IMT_ARCHIVE_2026?.records?.length) {
+      items.push({
+        id: "imtArchive2026",
+        recordCount: window.GSM_IMT_ARCHIVE_2026.records.length,
+        payloadJson: JSON.stringify(window.GSM_IMT_ARCHIVE_2026)
+      });
+    }
+    if (window.GSM_INITIAL_DATA?.patients?.length) {
+      items.push({
+        id: "initialNov2026",
+        recordCount: window.GSM_INITIAL_DATA.patients.length,
+        payloadJson: JSON.stringify(window.GSM_INITIAL_DATA)
+      });
+    }
+
+    if (items.length < 5) {
+      throw new Error(`Hanya ditemukan ${items.length}/5 dataset lokal — pastikan halaman sudah termuat penuh sebelum migrasi.`);
+    }
+
+    for (const it of items) {
+      await setDoc(doc(db, "privateArchives", it.id), {
+        id: it.id,
+        version,
+        recordCount: it.recordCount,
+        payloadJson: it.payloadJson,
+        updatedAt: nowIso,
+        updatedBy: email
+      });
+    }
+
+    // Immediate read-back verification!
+    await loadPrivateArchivesFromCloud();
+    const s = state.privateArchivesLoaded;
+    const summary = `5/5 arsip privat terverifikasi di Cloud: ${s.masyarakatRm || 0} RM/NIK, ${s.archive2026Patients || 0} pasien 2026, ${s.archive2026Daily || 0} hari 2026, ${s.imtArchive2026 || 0} IMT, ${s.initialNov2026 || 0} seed Nov`;
+    await writeAuditLog({ entity: "archive", docId: "privateArchives", action: "migrate", summary, before: null, after: s });
+    if (metaEl) metaEl.innerHTML = `<span style="color:#059669;font-weight:700;">✅ ${esc(summary)}</span>`;
+    showToast("✅ 5/5 Arsip Privat tersimpan & terverifikasi di Cloud!");
+  } catch (err) {
+    console.error("Private archive migration error:", err);
+    if (metaEl) metaEl.innerHTML = `<span style="color:#DC2626;">❌ Gagal migrasi: ${esc(err.message)}</span>`;
+    showToast("❌ Gagal migrasi arsip privat: " + err.message);
+  } finally {
+    _inFlightOps.delete("migratePrivateArchives");
+    if (btn) btn.disabled = false;
+  }
+}
+
+function isFinanceOrAuditViewer() {
+  return state.profile?.role === "admin" || state.profile?.role === "pimpinan";
+}
+
+async function openAuditLogModal() {
+  if (!isFinanceOrAuditViewer()) {
+    showToast("⚠️ Hanya Admin & Pengawas yang dapat melihat Audit Log.");
+    return;
+  }
+  closeModal("modalStaff");
+  const wrap = document.getElementById("auditLogListWrap");
+  if (wrap) wrap.innerHTML = `<div class="muted-sm" style="padding:18px;text-align:center;">⏳ Memuat riwayat audit dari Cloud...</div>`;
+  document.getElementById("modalAuditLog").classList.remove("hidden");
+  try {
+    const snap = await getDocs(collection(db, "auditLogs"));
+    _auditLogCache = snap.docs
+      .map(d => ({ ...d.data(), id: d.id }))
+      .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
+      .slice(0, 150);
+    filterAuditLogs("all");
+  } catch (err) {
+    if (wrap) wrap.innerHTML = `<div class="muted-sm" style="color:#DC2626;padding:16px;">❌ Gagal memuat Audit Log: ${esc(err.message)}</div>`;
+  }
+}
+
+function filterAuditLogs(f) {
+  _auditLogFilter = f || "all";
+  document.querySelectorAll("[data-audit-f]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.auditF === _auditLogFilter);
+  });
+  const wrap = document.getElementById("auditLogListWrap");
+  if (!wrap) return;
+  let rows = _auditLogCache;
+  if (_auditLogFilter === "clinical") rows = rows.filter(r => ["patient", "checkin", "biodata", "medicalProfile"].includes(r.entity));
+  else if (_auditLogFilter === "imt") rows = rows.filter(r => r.entity === "imt");
+  else if (_auditLogFilter === "finance") rows = rows.filter(r => ["financeSale", "financeExpense", "p3ai"].includes(r.entity));
+
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty-state" style="padding:22px;">Belum ada catatan perubahan pada filter ini. Setiap edit/hapus RM, IMT, dan Keuangan otomatis tercatat permanen di sini.</div>`;
+    return;
+  }
+  const actLabel = { create: "➕ Tambah", update: "✏️ Ubah", delete: "🗑️ Hapus", migrate: "🔀 Migrasi", discharge: "✅ Sembuh" };
+  wrap.innerHTML = rows.map(r => {
+    const dt = r.createdAt ? new Date(r.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " WIB" : "-";
+    return `
+      <div class="au-row" style="flex-direction:column;align-items:flex-start;gap:4px;">
+        <div style="display:flex;justify-content:space-between;width:100%;gap:8px;flex-wrap:wrap;">
+          <span><strong>${esc(actLabel[r.action] || r.action)}</strong> • <code>${esc(r.entity)}/${esc(r.docId)}</code></span>
+          <span class="muted-sm mono" style="font-size:11px;">${esc(dt)}</span>
+        </div>
+        <div style="font-size:12.5px;">${esc(r.summary)}</div>
+        <div class="muted-sm" style="font-size:11px;">👤 ${esc(r.actorName)} (${esc(r.actorEmail)})</div>
+        ${(r.before || r.after) ? `<details style="width:100%;font-size:11px;margin-top:2px;"><summary style="cursor:pointer;color:#0F766E;">Lihat Sebelum / Sesudah</summary><div class="mono" style="white-space:pre-wrap;word-break:break-all;background:#F8FAFC;padding:6px;border-radius:6px;margin-top:4px;">${r.before ? `SEBELUM: ${esc(r.before)}\n` : ""}${r.after ? `SESUDAH: ${esc(r.after)}` : ""}</div></details>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+// ==================== BATCH & CSV & ID HELPERS ====================
+function safeCsvCell(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return `"${v}"`;
+  let s = String(v ?? "");
+  if (/^[\t\r]*[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+async function commitOpsInBatches(ops, chunkSize = 400) {
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const chunk = ops.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      if (op.type === "delete") batch.delete(op.ref);
+      else if (op.merge) batch.set(op.ref, op.data, { merge: true });
+      else batch.set(op.ref, op.data);
+    }
+    await batch.commit();
+  }
+}
+
+function generateUniquePatientId(targetIso) {
+  const ym = targetIso.slice(2, 4) + targetIso.slice(5, 7);
+  const used = new Set([
+    ...state.patients.map(p => p.id),
+    ...(window.GSM_ARCHIVE_2026?.patients || []).map(p => p.id),
+    ...(window.GSM_MASYARAKAT_RM?.records || []).map(r => r.id)
+  ]);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const randPart = (typeof crypto !== "undefined" && crypto.getRandomValues)
+      ? Array.from(crypto.getRandomValues(new Uint8Array(3)), b => (b % 36).toString(36)).join("").toUpperCase()
+      : Math.random().toString(36).slice(2, 5).toUpperCase();
+    const tPart = Date.now().toString(36).slice(-3).toUpperCase();
+    const cand = `GSM-${ym}-${tPart}${randPart}`;
+    if (!used.has(cand)) return cand;
+  }
+  return `GSM-${ym}-${Date.now().toString(36).toUpperCase()}`;
+}
 
 // ==================== DATE & SHIFT HELPERS ====================
 function getLocalTodayIso() {
@@ -147,6 +399,7 @@ const state = {
   unsubPresence: null,
   presenceHeartbeatTimer: null,
   presenceRefreshTimer: null,
+  privateArchivesLoaded: {},
   cpptCheckins: [],    // Live array for selected patient's checkins subcollection
   cpptLoading: false,
 
@@ -201,7 +454,8 @@ const financeCtrl = createFinanceController({
   isAdmin,
   canWriteClinical,
   showToast,
-  closeModal
+  closeModal,
+  writeAuditLog
 });
 
 const kpiCtrl = createKpiController({
@@ -221,7 +475,8 @@ const p3aiCtrl = createP3aiController({
   getState: () => state,
   isAdmin,
   showToast,
-  closeModal
+  closeModal,
+  writeAuditLog
 });
 
 const imtCtrl = createImtController({
@@ -232,7 +487,8 @@ const imtCtrl = createImtController({
   canWriteClinical,
   isAdmin,
   showToast,
-  closeModal
+  closeModal,
+  writeAuditLog
 });
 
 function addDaysIso(iso, deltaDays) {
@@ -677,6 +933,9 @@ async function handleSignedInUser(user) {
     document.getElementById("currentStaffLabel").textContent = state.profile.name.split(" ")[0];
     document.getElementById("btnShiftPagi").classList.toggle("active", state.currentShift === "Pagi");
     document.getElementById("btnShiftMalam").classList.toggle("active", state.currentShift === "Malam");
+
+    // Hydrate private authenticated archives from Firestore BEFORE rendering any tab!
+    await loadPrivateArchivesFromCloud();
 
     showAuthScreen("app");
     startRealtimeListeners();
@@ -2677,6 +2936,14 @@ async function submitBiodata(e) {
       Object.assign(arch, patch);
     }
     closeModal("modalBiodata");
+    writeAuditLog({
+      entity: "biodata",
+      docId: patientId,
+      action: "update",
+      summary: `Update biodata RM ${biodata.namaLengkap || patientId}`,
+      before: existingLive?.biodata ? { namaLengkap: existingLive.biodata.namaLengkap, nik: existingLive.biodata.nik, waliHp: existingLive.biodata.waliHp } : null,
+      after: { namaLengkap: biodata.namaLengkap, nik: biodata.nik, waliHp: biodata.waliHp }
+    });
     renderCppt();
     showToast("✅ Biodata Rekam Medis tersimpan ke Cloud!");
   } catch (err) {
@@ -2759,6 +3026,14 @@ async function submitMedicalProfile(e) {
       Object.assign(arch, patch);
     }
     closeModal("modalMedicalProfile");
+    writeAuditLog({
+      entity: "medicalProfile",
+      docId: patientId,
+      action: "update",
+      summary: `Update profil medis permanen ${existingLive?.name || patientId}`,
+      before: existingLive ? { alergi: existingLive.alergi || "", riwayatKronis: existingLive.riwayatKronis || "", golDarah: existingLive.golDarah || "" } : null,
+      after: { alergi, riwayatKronis, pantangan, golDarah }
+    });
     renderCppt();
     showToast("✅ Profil Medis Permanen tersimpan ke Rekam Medis Cloud!");
   } catch (err) {
@@ -3014,7 +3289,10 @@ function getAvailableRakerMonths() {
     if (p.lastSeen?.length >= 7) set.add(p.lastSeen.slice(0, 7));
   });
   Object.keys(state.rakerDocs || {}).forEach(m => set.add(m));
-  return ["2026-ALL", ...Array.from(set).filter(x => x !== "2026-ALL").sort().reverse()];
+  const normalMonths = Array.from(set).filter(x => /^\d{4}-\d{2}$/.test(x)).sort().reverse();
+  const years = Array.from(new Set([state.todayIso.slice(0, 4), ...normalMonths.map(m => m.slice(0, 4))])).sort().reverse();
+  const fullYearEntries = years.map(y => `${y}-ALL`);
+  return [...fullYearEntries, ...normalMonths];
 }
 
 function getEffectiveRakerDoc(monthId, analytics) {
@@ -3071,13 +3349,13 @@ function buildUnitGroupedBarSvg(a, cmp3) {
       </div>
     `).join("");
     return `
-      <div class="raker-chart-title">📈 Diagram Proporsi Pasien per Unit — Setahun 2026</div>
+      <div class="raker-chart-title">📈 Diagram Proporsi Pasien per Unit — Setahun ${esc(a.yearStr || "2026")}</div>
       <div class="donut-layout">
-        <svg class="donut-svg" viewBox="0 0 152 152" width="152" height="152" role="img" aria-label="Diagram Proporsi Unit 2026">
+        <svg class="donut-svg" viewBox="0 0 152 152" width="152" height="152" role="img" aria-label="Diagram Proporsi Unit ${esc(a.yearStr || "2026")}">
           <circle cx="76" cy="76" r="${R}" fill="none" stroke="#E2EAE6" stroke-width="22"/>
           ${arcs}
           <text x="76" y="72" text-anchor="middle" font-size="22" font-weight="800" fill="#022C22" font-family="JetBrains Mono">${a.totalPatients}</text>
-          <text x="76" y="89" text-anchor="middle" font-size="10" font-weight="700" fill="#64748B">PASIEN 2026</text>
+          <text x="76" y="89" text-anchor="middle" font-size="10" font-weight="700" fill="#64748B">PASIEN ${esc(a.yearStr || "2026")}</text>
         </svg>
         <div class="donut-legend">${barsHtml}</div>
       </div>
@@ -3267,12 +3545,13 @@ function buildJikaChartHtml(jikaList, grandTotal) {
 function renderRekap() {
   const months = getAvailableRakerMonths();
   if (!months.includes(state.selectedRakerMonth)) {
-    state.selectedRakerMonth = months[1] || months[0] || "2026-11";
+    const firstNormal = months.find(m => !isFullYearMonthId(m));
+    state.selectedRakerMonth = firstNormal || months[0] || "2026-11";
   }
   const monthSel = document.getElementById("rakerMonthSelect");
   if (monthSel) {
     monthSel.innerHTML = months.map(m => {
-      const lbl = m === "2026-ALL" ? "🌟 Setahun Penuh 2026 (Jan–Des)" : `📅 ${formatMonthId(m)}`;
+      const lbl = isFullYearMonthId(m) ? `🌟 ${formatMonthId(m)}` : `📅 ${formatMonthId(m)}`;
       return `<option value="${m}" ${m === state.selectedRakerMonth ? "selected" : ""}>${lbl}</option>`;
     }).join("");
   }
@@ -3282,7 +3561,7 @@ function renderRekap() {
   const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, mId);
   const rakerDoc = getEffectiveRakerDoc(mId, a);
   const cmp3 = a.isFullYear
-    ? { snapshots: [{ shortLabel: "-" }, { shortLabel: "-" }, { shortLabel: "2026" }] }
+    ? { snapshots: [{ shortLabel: "-" }, { shortLabel: "-" }, { shortLabel: a.yearStr || "2026" }] }
     : computeThreeMonthComparison(rakerPatients, rakerDaily, mId, (mid, an) => getEffectiveRakerDoc(mid, an));
   const [mPrev2, mPrev1, mCurr] = cmp3.snapshots;
 
@@ -3517,7 +3796,7 @@ function renderRekap() {
   const daily = a.monthDays;
   if (a.isFullYear && Array.isArray(a.yearlyMonths)) {
     const maxY = Math.max(...a.yearlyMonths.map(x => x.totalPatients), 1);
-    document.getElementById("selectedDayBadge").textContent = "12 Bulan (Jan–Des 2026)";
+    document.getElementById("selectedDayBadge").textContent = `12 Bulan (Jan–Des ${a.yearStr || "2026"})`;
     document.getElementById("dailyBarChart").innerHTML = a.yearlyMonths.map(ym => {
       const hPct = Math.round((ym.totalPatients / maxY) * 100);
       return `
@@ -3528,7 +3807,7 @@ function renderRekap() {
         </div>
       `;
     }).join("");
-    document.getElementById("dayDetailTitle").textContent = "Ringkasan Setahun Penuh 2026";
+    document.getElementById("dayDetailTitle").textContent = `Ringkasan Setahun Penuh ${a.yearStr || "2026"}`;
     document.getElementById("dayDetailCount").textContent = `${a.totalPatients} pasien unik`;
     document.getElementById("dayPatientTable").innerHTML = `<div class="info-strip-soap" style="margin:0;">🌟 Ketuk salah satu batang bulan di atas (Jan–Des) atau klik baris bulan pada tabel Poin 2 untuk membuka rincian harian bulan tersebut.</div>`;
   } else {
@@ -4549,10 +4828,11 @@ async function saveJikaToCloud() {
 }
 
 async function applyVerifiedFisioToCloud() {
-  if (!isAdmin()) return;
+  if (!isAdmin() || _inFlightOps.has("applyFisio")) return;
   const mId = state.selectedRakerMonth;
   const verified = VERIFIED_FISIO_BY_MONTH[mId];
   if (!verified) return;
+  _inFlightOps.add("applyFisio");
   try {
     const a = computeMonthlyRakerAnalytics(state.patients, state.dailyReports, mId);
     const existing = getEffectiveRakerDoc(mId, a);
@@ -4572,6 +4852,8 @@ async function applyVerifiedFisioToCloud() {
     showToast(`☁️ Data 35 sesi Fisioterapi & ${verified.bekamTotal} Bekam tersimpan ke Cloud!`);
   } catch (err) {
     showToast("❌ Gagal menyimpan: " + err.message);
+  } finally {
+    _inFlightOps.delete("applyFisio");
   }
 }
 
@@ -4613,7 +4895,7 @@ function printRakerPdf(scope = "all") {
 function exportRakerCsv() {
   const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
   const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, state.selectedRakerMonth);
-  const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csvEsc = safeCsvCell;
   const headers = ["ID Kasus", "Nama", "Asal Kasus", "Jenis Kelamin", "Peran", "Peran di Pondok", "Unit Raker", "Divisi", "Frekuensi Sakit (Kali)", "Tgl Masuk", "Tgl Terakhir", "Lama Hari", "Status", "Triase", "Keluhan Terakhir", "Penanganan Terakhir", "Suhu", "Tensi", "Nadi", "Hasil Dokter/Lab"];
   const freqById = new Map((a.frequencyStats?.ranking || []).map(r => [r.id, r.episodeCount]));
   const rows = a.monthPatients.map(p => {
@@ -4621,7 +4903,7 @@ function exportRakerCsv() {
     const jk = inferPatientGender(p) === "L" ? "Laki-laki" : "Perempuan";
     const peran = inferPatientRole(p) === "pengurus" ? "Pengurus" : "Santri";
     const co = a.carryoverMap?.[p.id];
-    const asalKasus = a.isFullYear ? "2026" : (co ? co.originLabel : `Baru ${formatShortMonth(a.monthId)}`);
+    const asalKasus = a.isFullYear ? (a.yearStr || "2026") : (co ? co.originLabel : `Baru ${formatShortMonth(a.monthId)}`);
     return [
       p.id, p.name, asalKasus, jk, peran, inferPondokRole(p), classifyRakerUnit(p), p.divisi, freqById.get(p.id) || 1, p.firstSeen, p.lastSeen,
       p.currentHariKe, p.status, p.triage, c.keluhan || "", c.penanganan || "",
@@ -5447,11 +5729,12 @@ async function saveWaQuickToCloud() {
       { adminEmail: state.profile.email, autoDischargeMissing: false, archivePatients: window.GSM_ARCHIVE_2026?.patients || [] }
     );
 
-    const batch = writeBatch(db);
-    plan.patientWrites.forEach(w => batch.set(doc(db, "patients", w.patientId), w.data));
-    plan.checkinWrites.forEach(w => batch.set(doc(db, "patients", w.patientId, "checkins", w.checkinId), w.data));
-    plan.dailyWrites.forEach(w => batch.set(doc(db, "dailyReports", w.isoDate), w.data, { merge: true }));
-    await batch.commit();
+    const ops = [
+      ...plan.patientWrites.map(w => ({ ref: doc(db, "patients", w.patientId), data: w.data })),
+      ...plan.checkinWrites.map(w => ({ ref: doc(db, "patients", w.patientId, "checkins", w.checkinId), data: w.data })),
+      ...plan.dailyWrites.map(w => ({ ref: doc(db, "dailyReports", w.isoDate), data: w.data, merge: true }))
+    ];
+    await commitOpsInBatches(ops, 400);
 
     refreshAll();
     showToast(`☁️ ${plan.checkinWrites.length} hasil cek (${quick.isoDate} ${quick.shift}) tersinkron ke Tab Hari Ini & Rekam Medis!`);
@@ -5908,18 +6191,26 @@ function openCheckinModal(patientId, preferredShift = null) {
 }
 
 function evaluateLiveFormFlags() {
-  const suhu = parseFloat(document.getElementById("ciSuhu").value) || null;
-  const nadi = parseInt(document.getElementById("ciNadi").value, 10) || null;
-  const sistolik = parseInt(document.getElementById("ciSistolik").value, 10) || null;
-  const diastolik = parseInt(document.getElementById("ciDiastolik").value, 10) || null;
-  const rr = parseInt(document.getElementById("ciRr").value, 10) || null;
-  const spo2 = parseInt(document.getElementById("ciSpo2").value, 10) || null;
+  const suhu = parseOptDecimal(document.getElementById("ciSuhu").value);
+  const nadi = parseOptInt(document.getElementById("ciNadi").value);
+  const sistolik = parseOptInt(document.getElementById("ciSistolik").value);
+  const diastolik = parseOptInt(document.getElementById("ciDiastolik").value);
+  const rr = parseOptInt(document.getElementById("ciRr").value);
+  const spo2 = parseOptInt(document.getElementById("ciSpo2").value);
   const kesadaran = document.getElementById("ciKesadaran")?.value || "Sadar";
-  const nyeriRaw = document.getElementById("ciNyeri")?.value;
-  const nyeri = nyeriRaw !== "" && nyeriRaw != null ? parseInt(nyeriRaw, 10) : null;
+  const nyeri = parseOptInt(document.getElementById("ciNyeri")?.value);
   const keluhan = document.getElementById("ciKeluhan").value || "";
 
-  const ews = computeEwsNews2({ suhu, sistolik, diastolik, nadi, rr, spo2, kesadaran, nyeri });
+  const bpInverted = Number.isInteger(sistolik) && Number.isInteger(diastolik) && sistolik <= diastolik;
+  const effSis = bpInverted ? null : (Number.isInteger(sistolik) ? sistolik : null);
+  const effDia = bpInverted ? null : (Number.isInteger(diastolik) ? diastolik : null);
+  const effSuhu = Number.isFinite(suhu) ? suhu : null;
+  const effNadi = Number.isInteger(nadi) ? nadi : null;
+  const effRr = Number.isInteger(rr) ? rr : null;
+  const effSpo2 = Number.isInteger(spo2) ? spo2 : null;
+  const effNyeri = Number.isInteger(nyeri) ? nyeri : null;
+
+  const ews = computeEwsNews2({ suhu: effSuhu, sistolik: effSis, diastolik: effDia, nadi: effNadi, rr: effRr, spo2: effSpo2, kesadaran, nyeri: effNyeri });
   const ewsEl = document.getElementById("ciEwsBadge");
   if (ewsEl) {
     ewsEl.className = `pill pill-${ews.level}`;
@@ -5927,7 +6218,8 @@ function evaluateLiveFormFlags() {
   }
 
   const flags = Array.from(new Set([
-    ...computeFlagsFromCheckin({ suhu, nadi, sistolik, diastolik, rr, spo2 }, keluhan, 1),
+    ...(bpInverted ? [`Tensi terbalik (${sistolik}/${diastolik}) — Sistolik wajib lebih besar dari Diastolik!`] : []),
+    ...computeFlagsFromCheckin({ suhu: effSuhu, nadi: effNadi, sistolik: effSis, diastolik: effDia, rr: effRr, spo2: effSpo2 }, keluhan, 1),
     ...ews.reasons
   ]));
   const alertBox = document.getElementById("ciLiveAlert");
@@ -5943,10 +6235,56 @@ function evaluateLiveFormFlags() {
   updateLiveSymptomComparison();
 }
 
+function parseOptDecimal(raw) {
+  const s = String(raw ?? "").trim().replace(",", ".");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function parseOptInt(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  if (!/^-?\d+$/.test(s)) return NaN;
+  const n = parseInt(s, 10);
+  return Number.isInteger(n) ? n : NaN;
+}
+
+function validateClinicalVitals({ suhu, sistolik, diastolik, nadi, rr = null, spo2 = null, nyeri = null }) {
+  if (suhu != null && (!Number.isFinite(suhu) || suhu < 30 || suhu > 45)) {
+    throw new Error("Suhu badan tidak valid — wajib antara 30,0 sampai 45,0 °C (gunakan titik/koma, mis. 36.8).");
+  }
+  if ((sistolik != null && diastolik == null) || (sistolik == null && diastolik != null)) {
+    throw new Error("Tensi harus diisi lengkap: Sistolik dan Diastolik bersamaan.");
+  }
+  if (sistolik != null && (!Number.isInteger(sistolik) || sistolik < 40 || sistolik > 300)) {
+    throw new Error("Tensi Sistolik tidak valid — wajib antara 40–300 mmHg.");
+  }
+  if (diastolik != null && (!Number.isInteger(diastolik) || diastolik < 20 || diastolik > 200)) {
+    throw new Error("Tensi Diastolik tidak valid — wajib antara 20–200 mmHg.");
+  }
+  if (sistolik != null && diastolik != null && sistolik <= diastolik) {
+    throw new Error(`Tensi terbalik/tidak valid (${sistolik}/${diastolik}): nilai Sistolik wajib lebih besar dari Diastolik.`);
+  }
+  if (nadi != null && (!Number.isInteger(nadi) || nadi < 20 || nadi > 250)) {
+    throw new Error("Denyut Nadi tidak valid — wajib antara 20–250 x/menit.");
+  }
+  if (rr != null && (!Number.isInteger(rr) || rr < 5 || rr > 80)) {
+    throw new Error("Laju Napas (RR) tidak valid — wajib antara 5–80 x/menit.");
+  }
+  if (spo2 != null && (!Number.isInteger(spo2) || spo2 < 50 || spo2 > 100)) {
+    throw new Error("Saturasi Oksigen (SpO2) tidak valid — wajib antara 50–100%.");
+  }
+  if (nyeri != null && (!Number.isInteger(nyeri) || nyeri < 0 || nyeri > 10)) {
+    throw new Error("Skala Nyeri tidak valid — wajib angka bulat 0–10.");
+  }
+}
+
 async function submitCheckin(e) {
   e.preventDefault();
   if (!canWriteClinical()) return;
   const btn = document.getElementById("btnSubmitCheckin");
+  if (btn.disabled) return;
   btn.disabled = true;
 
   try {
@@ -5955,15 +6293,16 @@ async function submitCheckin(e) {
     if (!p) return;
 
     const shiftVal = document.getElementById("ciShiftValue")?.value === "Malam" ? "Malam" : "Pagi";
-    const suhu = parseFloat(document.getElementById("ciSuhu").value) || null;
-    const nadi = parseInt(document.getElementById("ciNadi").value, 10) || null;
-    const sistolik = parseInt(document.getElementById("ciSistolik").value, 10) || null;
-    const diastolik = parseInt(document.getElementById("ciDiastolik").value, 10) || null;
-    const rr = parseInt(document.getElementById("ciRr").value, 10) || null;
-    const spo2 = parseInt(document.getElementById("ciSpo2").value, 10) || null;
+    const suhuRaw = parseOptDecimal(document.getElementById("ciSuhu").value);
+    const suhu = suhuRaw != null && Number.isFinite(suhuRaw) ? Math.round(suhuRaw * 10) / 10 : suhuRaw;
+    const nadi = parseOptInt(document.getElementById("ciNadi").value);
+    const sistolik = parseOptInt(document.getElementById("ciSistolik").value);
+    const diastolik = parseOptInt(document.getElementById("ciDiastolik").value);
+    const rr = parseOptInt(document.getElementById("ciRr").value);
+    const spo2 = parseOptInt(document.getElementById("ciSpo2").value);
     const kesadaran = document.getElementById("ciKesadaran")?.value || "Sadar";
-    const nyeriRaw = document.getElementById("ciNyeri")?.value;
-    const nyeri = nyeriRaw !== "" && nyeriRaw != null ? Math.max(0, Math.min(10, parseInt(nyeriRaw, 10))) : null;
+    const nyeri = parseOptInt(document.getElementById("ciNyeri")?.value);
+    validateClinicalVitals({ suhu, sistolik, diastolik, nadi, rr, spo2, nyeri });
 
     // Auto-fix typos & normalize field staff text before saving!
     const keluhan = (cleanMedicalText(document.getElementById("ciKeluhan").value) || "-").slice(0, 500);
@@ -6021,22 +6360,8 @@ async function submitCheckin(e) {
     const newCount = (p.checkinCount || 0) + (alreadyHadThisShift ? 0 : 1);
     const effectiveLastSeen = (!p.lastSeen || targetIso >= p.lastSeen) ? targetIso : p.lastSeen;
 
-    const patientUpdate = {
-      id: p.id,
-      key: p.key || "",
-      name: p.name,
-      group: p.group,
-      divisi: p.divisi,
-      ...(p.gender ? { gender: p.gender } : {}),
-      ...(p.roleType ? { roleType: p.roleType } : {}),
-      ...(p.pondokRole ? { pondokRole: p.pondokRole } : {}),
-      ...(p.alergi ? { alergi: p.alergi } : {}),
-      ...(p.riwayatKronis ? { riwayatKronis: p.riwayatKronis } : {}),
-      ...(p.pantangan ? { pantangan: p.pantangan } : {}),
-      ...(p.golDarah ? { golDarah: p.golDarah } : {}),
-      ...(p.biodata ? { biodata: p.biodata } : {}),
-      ...(p.careMode ? { careMode: p.careMode } : {}),
-      firstSeen: p.firstSeen,
+    // Partial merge update on patients/{id} so concurrent offline/multi-phone edits NEVER overwrite biodata, alergi, or careMode!
+    const patientPatch = {
       lastSeen: effectiveLastSeen,
       triage,
       status: "aktif",
@@ -6093,7 +6418,7 @@ async function submitCheckin(e) {
 
     const batch = writeBatch(db);
     batch.set(doc(db, "patients", p.id, "checkins", cid), checkinDoc);
-    batch.set(doc(db, "patients", p.id), patientUpdate);
+    batch.set(doc(db, "patients", p.id), patientPatch, { merge: true });
     batch.set(doc(db, "dailyReports", targetIso), {
       date: targetIso,
       day: parseInt(targetIso.slice(8, 10), 10),
@@ -6103,6 +6428,18 @@ async function submitCheckin(e) {
       updatedAt: new Date().toISOString()
     }, { merge: true });
     await batch.commit();
+
+    if (alreadyHadThisShift) {
+      const prevSnap = shiftVal === "Pagi" ? prevEntry.pagi : prevEntry.malam;
+      writeAuditLog({
+        entity: "checkin",
+        docId: `${p.id}/${cid}`,
+        action: "update",
+        summary: `Edit visit ${shiftVal} ${p.name} (${targetIso})`,
+        before: prevSnap ? { keluhan: prevSnap.keluhan, suhu: prevSnap.suhu, sistolik: prevSnap.sistolik, diastolik: prevSnap.diastolik, penanganan: prevSnap.penanganan } : null,
+        after: { keluhan, suhu, sistolik, diastolik, penanganan }
+      });
+    }
 
     closeModal("modalCheckin");
     showToast(`☁️ Visit ${shiftVal} ${p.name} tersimpan (EWS ${ews.score}) — siap kirim WA!`);
@@ -6535,25 +6872,36 @@ async function submitEditPatientIdentity(e) {
         updatedBy: state.profile.email
       };
 
-      const batch = writeBatch(db);
-      batch.set(doc(db, "patients", sourceId), patch, { merge: true });
+      const ops = [{ ref: doc(db, "patients", sourceId), data: patch, merge: true }];
 
       state.dailyReports.forEach(rep => {
         if (rep?.entries?.[sourceId]) {
-          batch.set(doc(db, "dailyReports", rep.date), {
-            entries: {
-              [sourceId]: {
-                ...rep.entries[sourceId],
-                name,
-                divisi,
-                ...(rep.date === viewIso ? { hariKe: hariKeInput } : {})
-              }
+          ops.push({
+            ref: doc(db, "dailyReports", rep.date),
+            data: {
+              entries: {
+                [sourceId]: {
+                  ...rep.entries[sourceId],
+                  name,
+                  divisi,
+                  ...(rep.date === viewIso ? { hariKe: hariKeInput } : {})
+                }
+              },
+              updatedAt: nowIso
             },
-            updatedAt: nowIso
-          }, { merge: true });
+            merge: true
+          });
         }
       });
-      await batch.commit();
+      await commitOpsInBatches(ops, 400);
+      writeAuditLog({
+        entity: "patient",
+        docId: sourceId,
+        action: "update",
+        summary: `Ubah identitas pasien ${src.name} → ${name} (${pondokRole} • ${divisi}, Hr-${hariKeInput})`,
+        before: { name: src.name, pondokRole: src.pondokRole || src.group, divisi: src.divisi, hariKe: src.currentHariKe },
+        after: { name, pondokRole, divisi, hariKe: hariKeInput }
+      });
       closeModal("modalEditPatientIdentity");
       showToast(`✅ Identitas diperbarui: ${name} (${pondokRole} • ${divisi})`);
       return;
@@ -6614,15 +6962,17 @@ async function submitEditPatientIdentity(e) {
       updatedBy: state.profile.email
     };
 
-    const batch = writeBatch(db);
-    batch.set(doc(db, "patients", targetId), targetDoc);
+    const ops = [{ ref: doc(db, "patients", targetId), data: targetDoc }];
 
     for (const c of srcCheckins) {
-      batch.set(doc(db, "patients", targetId, "checkins", c.id), {
-        ...c.data,
-        id: c.id,
-        createdBy: state.profile.email,
-        updatedAt: nowIso
+      ops.push({
+        ref: doc(db, "patients", targetId, "checkins", c.id),
+        data: {
+          ...c.data,
+          id: c.id,
+          createdBy: c.data?.createdBy || state.profile.email,
+          updatedAt: nowIso
+        }
       });
     }
 
@@ -6646,33 +6996,64 @@ async function submitEditPatientIdentity(e) {
       if (!nextEntries[targetId].pagi) delete nextEntries[targetId].pagi;
       if (!nextEntries[targetId].malam) delete nextEntries[targetId].malam;
 
-      batch.set(doc(db, "dailyReports", rep.date), {
-        date: rep.date,
-        day: rep.day || parseInt(rep.date.slice(8, 10), 10),
-        totalSakit: Object.keys(nextEntries).length,
-        shifts: rep.shifts || ["Pagi"],
-        entries: nextEntries,
-        updatedAt: nowIso,
-        updatedBy: state.profile.email
+      ops.push({
+        ref: doc(db, "dailyReports", rep.date),
+        data: {
+          date: rep.date,
+          day: rep.day || parseInt(rep.date.slice(8, 10), 10),
+          totalSakit: Object.keys(nextEntries).length,
+          shifts: rep.shifts || ["Pagi"],
+          entries: nextEntries,
+          updatedAt: nowIso,
+          updatedBy: state.profile.email
+        }
       });
+    }
+
+    // Also migrate any IMT records referencing sourceId -> targetId so no orphaned relations remain!
+    try {
+      const imtSnap = await getDocs(collection(db, "imtRecords"));
+      imtSnap.forEach(d => {
+        const imtData = d.data();
+        if (imtData?.patientId === sourceId) {
+          ops.push({
+            ref: d.ref,
+            data: { ...imtData, patientId: targetId, patientName: name, updatedAt: nowIso, updatedBy: state.profile.email }
+          });
+        }
+      });
+    } catch (imtErr) {
+      console.warn("IMT relation sync skipped:", imtErr?.message);
     }
 
     if (isAdmin()) {
       for (const c of srcCheckins) {
-        batch.delete(doc(db, "patients", sourceId, "checkins", c.id));
+        ops.push({ type: "delete", ref: doc(db, "patients", sourceId, "checkins", c.id) });
       }
-      batch.delete(doc(db, "patients", sourceId));
+      ops.push({ type: "delete", ref: doc(db, "patients", sourceId) });
     } else {
-      batch.set(doc(db, "patients", sourceId), {
-        status: "sembuh",
-        triage: "sembuh",
-        dischargedDate: viewIso,
-        updatedAt: nowIso,
-        updatedBy: state.profile.email
-      }, { merge: true });
+      ops.push({
+        ref: doc(db, "patients", sourceId),
+        data: {
+          status: "sembuh",
+          triage: "sembuh",
+          dischargedDate: viewIso,
+          updatedAt: nowIso,
+          updatedBy: state.profile.email
+        },
+        merge: true
+      });
     }
 
-    await batch.commit();
+    await commitOpsInBatches(ops, 400);
+    writeAuditLog({
+      entity: "patient",
+      docId: `${sourceId}->${targetId}`,
+      action: "migrate",
+      summary: `Migrasi & gabungkan RM ${src.name} (${sourceId}) → ${name} (${targetId})`,
+      before: { sourceId, name: src.name, checkins: srcCheckins.length },
+      after: { targetId, name, pondokRole, divisi }
+    });
     if (state.selectedCpptId === sourceId) state.selectedCpptId = targetId;
     closeModal("modalEditPatientIdentity");
     showToast(`✅ Berhasil dipindahkan ke Rekam Medis resmi: ${name} (${targetId})!`);
@@ -6787,15 +7168,15 @@ async function submitNewPatient(e) {
     const onsetIso = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) && startDateRaw <= targetIso ? startDateRaw : targetIso;
     const autoHariKe = Math.max(1, Math.min(3650, daysBetween(onsetIso, targetIso) + 1));
     const keluhan = (cleanMedicalText(document.getElementById("npKeluhan").value.trim()) || "-").slice(0, 500);
-    const suhu = parseFloat(document.getElementById("npSuhu").value) || null;
-    const nadi = parseInt(document.getElementById("npNadi").value, 10) || null;
-    const sistolik = parseInt(document.getElementById("npSistolik").value, 10) || null;
-    const diastolik = parseInt(document.getElementById("npDiastolik").value, 10) || null;
+    const suhuRaw = parseOptDecimal(document.getElementById("npSuhu").value);
+    const suhu = suhuRaw != null && Number.isFinite(suhuRaw) ? Math.round(suhuRaw * 10) / 10 : suhuRaw;
+    const nadi = parseOptInt(document.getElementById("npNadi").value);
+    const sistolik = parseOptInt(document.getElementById("npSistolik").value);
+    const diastolik = parseOptInt(document.getElementById("npDiastolik").value);
+    validateClinicalVitals({ suhu, sistolik, diastolik, nadi });
     const penanganan = (cleanMedicalText(document.getElementById("npPenanganan").value.trim()) || "-").slice(0, 500);
 
-    const ym = targetIso.slice(2, 4) + targetIso.slice(5, 7);
-    const randSuffix = String(Date.now()).slice(-4);
-    const id = linkedRec ? linkedRec.id : `GSM-${ym}-${randSuffix}`;
+    const id = linkedRec ? linkedRec.id : generateUniquePatientId(targetIso);
     const cid = `${targetIso}_${shiftVal}`;
     const timeStr = nowTimeStr();
     const ttvVerified = Boolean(suhu != null || sistolik != null || nadi != null);
@@ -6903,8 +7284,15 @@ async function submitNewPatient(e) {
     const newTotalCount = Object.keys({ ...(existingDay?.entries || {}), [id]: nextNewEntry }).length;
     const mergedShifts = Array.from(new Set([...(existingDay?.shifts || []), shiftVal]));
 
+    const existingLiveDoc = state.patients.find(x => x.id === id) || null;
     const batch = writeBatch(db);
-    batch.set(doc(db, "patients", id), patientDoc);
+    if (existingLiveDoc) {
+      // Partial merge so existing biodata/alergi/firstSeen are NEVER clobbered by another phone!
+      const { firstSeen: _fs, biodata: _bio, alergi: _al, riwayatKronis: _rk, pantangan: _pt, golDarah: _gd, ...mergeSafeDoc } = patientDoc;
+      batch.set(doc(db, "patients", id), mergeSafeDoc, { merge: true });
+    } else {
+      batch.set(doc(db, "patients", id), patientDoc);
+    }
     batch.set(doc(db, "patients", id, "checkins", cid), check);
     batch.set(doc(db, "dailyReports", targetIso), {
       date: targetIso,
@@ -6971,26 +7359,53 @@ async function deletePatientRecord(patientId) {
   try {
     // 1. Delete checkins subcollection docs
     const checkSnap = await getDocs(collection(db, "patients", patientId, "checkins"));
-    const batch = writeBatch(db);
-    checkSnap.forEach(d => batch.delete(d.ref));
+    const ops = [];
+    checkSnap.forEach(d => ops.push({ type: "delete", ref: d.ref }));
     // 2. Delete main patient document
-    batch.delete(doc(db, "patients", patientId));
+    ops.push({ type: "delete", ref: doc(db, "patients", patientId) });
     // 3. Remove from Cloud dailyReports entries where present
+    const nowIso = new Date().toISOString();
     for (const day of state.dailyReports) {
       if (day?.entries && day.entries[patientId]) {
         const nextEntries = { ...day.entries };
         delete nextEntries[patientId];
-        batch.set(doc(db, "dailyReports", day.date), {
-          date: day.date,
-          day: day.day || parseInt(day.date.slice(8, 10), 10),
-          totalSakit: Object.keys(nextEntries).length,
-          shifts: day.shifts || [],
-          entries: nextEntries,
-          updatedAt: new Date().toISOString()
+        ops.push({
+          ref: doc(db, "dailyReports", day.date),
+          data: {
+            date: day.date,
+            day: day.day || parseInt(day.date.slice(8, 10), 10),
+            totalSakit: Object.keys(nextEntries).length,
+            shifts: day.shifts || [],
+            entries: nextEntries,
+            updatedAt: nowIso
+          }
         });
       }
     }
-    await batch.commit();
+    // 4. Unlink any IMT records pointing to this deleted patientId (preserve IMT history without broken link)
+    try {
+      const imtSnap = await getDocs(collection(db, "imtRecords"));
+      imtSnap.forEach(d => {
+        const imtData = d.data();
+        if (imtData?.patientId === patientId) {
+          ops.push({
+            ref: d.ref,
+            data: { ...imtData, patientId: "", updatedAt: nowIso, updatedBy: state.profile.email }
+          });
+        }
+      });
+    } catch (imtErr) {
+      console.warn("IMT unlink skipped:", imtErr?.message);
+    }
+    await commitOpsInBatches(ops, 400);
+    writeAuditLog({
+      entity: "patient",
+      docId: patientId,
+      action: "delete",
+      summary: `Hapus permanen RM Cloud "${p.name}" (${patientId})`,
+      before: { id: p.id, name: p.name, divisi: p.divisi, firstSeen: p.firstSeen, lastSeen: p.lastSeen },
+      after: null
+    });
     if (state.selectedCpptId === patientId) {
       state.selectedCpptId = null;
     }
@@ -7003,9 +7418,10 @@ async function deletePatientRecord(patientId) {
 }
 
 async function reactivatePatient(patientId) {
-  if (!canWriteClinical()) return;
+  if (!canWriteClinical() || _inFlightOps.has(`reactivate:${patientId}`)) return;
   const p = state.patients.find(x => x.id === patientId);
   if (!p) return;
+  _inFlightOps.add(`reactivate:${patientId}`);
   try {
     await setDoc(doc(db, "patients", p.id), {
       status: "aktif",
@@ -7014,10 +7430,20 @@ async function reactivatePatient(patientId) {
       updatedAt: new Date().toISOString(),
       updatedBy: state.profile.email
     }, { merge: true });
+    writeAuditLog({
+      entity: "patient",
+      docId: p.id,
+      action: "update",
+      summary: `Aktifkan kembali pasien ${p.name} ke daftar pantauan`,
+      before: { status: p.status },
+      after: { status: "aktif" }
+    });
     showToast(`🔄 ${p.name} diaktifkan kembali ke daftar pantauan Tab Hari Ini!`);
   } catch (err) {
     console.error("Reactivate error:", err);
     showToast("❌ Gagal mengaktifkan kembali: " + err.message);
+  } finally {
+    _inFlightOps.delete(`reactivate:${patientId}`);
   }
 }
 
@@ -7073,24 +7499,10 @@ async function submitDischarge(e) {
       updatedAt: new Date().toISOString()
     };
 
+    const nowIso = new Date().toISOString();
     const batch = writeBatch(db);
     batch.set(doc(db, "patients", p.id, "checkins", cid), dcCheck);
     batch.set(doc(db, "patients", p.id), {
-      id: p.id,
-      key: p.key || "",
-      name: p.name,
-      group: p.group,
-      divisi: p.divisi,
-      ...(p.gender ? { gender: p.gender } : {}),
-      ...(p.roleType ? { roleType: p.roleType } : {}),
-      ...(p.pondokRole ? { pondokRole: p.pondokRole } : {}),
-      ...(p.alergi ? { alergi: p.alergi } : {}),
-      ...(p.riwayatKronis ? { riwayatKronis: p.riwayatKronis } : {}),
-      ...(p.pantangan ? { pantangan: p.pantangan } : {}),
-      ...(p.golDarah ? { golDarah: p.golDarah } : {}),
-      ...(p.biodata ? { biodata: p.biodata } : {}),
-      ...(p.careMode ? { careMode: p.careMode } : {}),
-      firstSeen: p.firstSeen,
       lastSeen: targetIso,
       triage: "sembuh",
       status: "sembuh",
@@ -7108,10 +7520,38 @@ async function submitDischarge(e) {
         petugas: state.profile.name,
         ttvVerified: true
       },
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       updatedBy: state.profile.email
-    });
+    }, { merge: true });
+
+    // Also discharge any deduplicated twin Cloud docs (_dupIds) so discharged patients NEVER reappear as zombie active cards!
+    const unified = getUnifiedLivePatients().patients.find(u => u.id === p.id || (u._dupIds || []).includes(p.id));
+    const extraDupIds = (unified?._dupIds || []).filter(did => did !== p.id);
+    for (const dupId of extraDupIds) {
+      const dupP = state.patients.find(x => x.id === dupId);
+      if (dupP && dupP.status !== "sembuh") {
+        batch.set(doc(db, "patients", dupId), {
+          lastSeen: targetIso,
+          triage: "sembuh",
+          status: "sembuh",
+          trend: "membaik",
+          flags: [],
+          dischargedDate: targetIso,
+          isCluster: false,
+          updatedAt: nowIso,
+          updatedBy: state.profile.email
+        }, { merge: true });
+      }
+    }
     await batch.commit();
+    writeAuditLog({
+      entity: "patient",
+      docId: p.id,
+      action: "discharge",
+      summary: `Nyatakan SEMBUH: ${p.name} (${targetIso}, Hr-${hariKe}${extraDupIds.length ? `, +${extraDupIds.length} duplikat ditutup` : ""})`,
+      before: { status: p.status, triage: p.triage },
+      after: { status: "sembuh", dischargedDate: targetIso, note }
+    });
 
     closeModal("modalDischarge");
     showToast(`🎉 Alhamdulillah! ${p.name} dinyatakan SEMBUH.`);
@@ -7133,8 +7573,19 @@ function openStaffModal() {
     pimpinan: "👔 Pengawas / Wakil Pengasuh (Mode Pantau Saja)"
   }[state.profile?.role] || "";
   document.getElementById("profileRoleText").textContent = roleDesc;
+  document.getElementById("auditLogStaffSection")?.classList.toggle("hidden", !isFinanceOrAuditViewer());
   document.getElementById("adminStaffSection").classList.toggle("hidden", !isAdmin());
-  if (isAdmin()) renderAllowedUsersList();
+  if (isAdmin()) {
+    renderAllowedUsersList();
+    const metaEl = document.getElementById("privateArchiveStatusMeta");
+    if (metaEl) {
+      const s = state.privateArchivesLoaded || {};
+      const ok = Boolean(s.masyarakatRm && s.archive2026Patients && s.archive2026Daily && s.imtArchive2026);
+      metaEl.innerHTML = ok
+        ? `<span style="color:#059669;font-weight:700;">✅ Cloud Privat Aktif: ${s.masyarakatRm} RM/NIK • ${s.archive2026Patients} pasien 2026 • ${s.imtArchive2026} IMT</span>`
+        : `<span style="color:#B45309;font-weight:600;">⚠️ Belum dimigrasi ke Cloud Privat — klik tombol di bawah untuk mengunci 4 arsip dari akses publik.</span>`;
+    }
+  }
   document.getElementById("modalStaff").classList.remove("hidden");
 }
 
@@ -7306,7 +7757,7 @@ function copyWaReport() {
 }
 
 function openWhatsApp() {
-  window.open(`https://wa.me/?text=${encodeURIComponent(getActiveWaOutputText())}`, "_blank");
+  window.open(`https://wa.me/?text=${encodeURIComponent(getActiveWaOutputText())}`, "_blank", "noopener,noreferrer");
 }
 
 function exportBackupJson() {
@@ -7360,7 +7811,7 @@ window.app = {
   setWaOutputType, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
   openBiodataModal, submitBiodata, openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
   openResumeMedisModal, copyResumeMedisWa, printResumeMedisPdf,
-  seedNovemberToCloud, renderDashboard, renderWaReport,
+  seedNovemberToCloud, migratePrivateArchivesToCloud, openAuditLogModal, filterAuditLogs, renderDashboard, renderWaReport,
   setDashboardDate, shiftDashboardDate, resetDashboardDateToday,
   // Finance GSM API
   selectFinanceMonth: (m) => financeCtrl.selectMonth(m),
@@ -7488,6 +7939,9 @@ window.addEventListener("pagehide", () => {
 setInterval(syncClockDateIfRolledOver, 60000);
 
 getRedirectResult(auth).catch(err => console.warn("Redirect result:", err));
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("./sw.js").catch(err => console.warn("SW register skipped:", err?.message));
+}
 onAuthStateChanged(auth, (user) => {
   if (user) {
     handleSignedInUser(user);

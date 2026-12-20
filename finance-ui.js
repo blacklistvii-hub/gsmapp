@@ -8,7 +8,7 @@ import {
   BHP_EXPENSE_PRESETS,
   OPR_EXPENSE_PRESETS,
   OPR_SUBCATEGORIES
-} from "./finance-catalog.js?v=26";
+} from "./finance-catalog.js?v=64";
 import {
   formatRpFinance,
   formatDateLongId,
@@ -20,7 +20,7 @@ import {
   buildTelegramDailyReport,
   parseTelegramFinanceText,
   buildFinanceCsv
-} from "./finance.js?v=26";
+} from "./finance.js?v=64";
 
 function esc(str) {
   return String(str ?? "")
@@ -45,7 +45,7 @@ function formatMonthLabel(monthId) {
 export function createFinanceController(deps) {
   const {
     db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
-    getState, isAdmin, canWriteClinical, showToast, closeModal
+    getState, isAdmin, canWriteClinical, showToast, closeModal, writeAuditLog
   } = deps;
 
   const fin = {
@@ -65,6 +65,7 @@ export function createFinanceController(deps) {
     editingSaleId: null,
     editingExpenseId: null,
     editingCatalogId: null,
+    savingCatalog: false,
     omzetManuallyEdited: false,
     subCatManuallyEdited: false,
     unsubCatalog: null,
@@ -473,7 +474,7 @@ export function createFinanceController(deps) {
           <strong class="mono" style="color:#DC2626;">− ${formatRpFinance(summary.pengeluaranOperasional)}</strong>
         </div>
         <div class="fin-ledger-row fin-ledger-total opr-tint">
-          <span>Profit Bersih (→ Bagi 3 = ${formatRpFinance(summary.bagiPengelola)} / pihak)</span>
+          <span>Profit Bersih (→ Bagi 3: Pengelola ${formatRpFinance(summary.bagiPengelola)} · Koperasi ${formatRpFinance(summary.bagiKoperasi)} · Pondok ${formatRpFinance(summary.bagiPondok)}${summary.bagiSelisihPembulatan ? ` · pas 100%` : ""})</span>
           <strong class="mono">${formatRpFinance(summary.profitBersih)}</strong>
         </div>
       `;
@@ -677,14 +678,17 @@ export function createFinanceController(deps) {
       const category = document.getElementById("fsCategory").value;
       const modalBucket = document.getElementById("fsModalBucket").value;
       const telegramPos = parseInt(document.getElementById("fsTelegramPos").value, 10) || 3;
-      const qty = Number(document.getElementById("fsQty").value) || 1;
-      const omzet = Number(document.getElementById("fsOmzet").value) || 0;
-      const modalUnit = Number(document.getElementById("fsModalUnit").value) || 0;
+      const qty = Number(document.getElementById("fsQty").value);
+      const omzet = Number(document.getElementById("fsOmzet").value);
+      const modalUnit = Number(document.getElementById("fsModalUnit").value || 0);
       const note = document.getElementById("fsNote").value.trim().slice(0, 300);
 
-      if (!date || date.length !== 10 || !itemName || qty <= 0) {
-        showToast("⚠️ Lengkapi tanggal, nama item, dan jumlah!");
-        btn.disabled = false;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !itemName || !Number.isFinite(qty) || qty <= 0) {
+        showToast("⚠️ Lengkapi tanggal, nama item, dan jumlah (> 0)!");
+        return;
+      }
+      if (!Number.isFinite(omzet) || omzet < 0 || !Number.isFinite(modalUnit) || modalUnit < 0) {
+        showToast("⚠️ Omzet dan Modal tidak boleh negatif atau kosong!");
         return;
       }
 
@@ -715,6 +719,16 @@ export function createFinanceController(deps) {
       };
 
       await setDoc(doc(db, "financeSales", saleId), payload);
+      if (typeof writeAuditLog === "function" && existing) {
+        writeAuditLog({
+          entity: "financeSale",
+          docId: saleId,
+          action: "update",
+          summary: `Ubah penjualan ${itemName} (${date}): Omzet ${formatRpFinance(omzet)}`,
+          before: { itemName: existing.itemName, qty: existing.qty, omzet: existing.omzet, totalModal: existing.totalModal },
+          after: { itemName, qty, omzet, totalModal }
+        });
+      }
       fin.selectedMonth = payload.monthId;
       closeModal("modalFinanceSale");
       showToast(existing ? "✅ Transaksi berhasil diperbarui!" : "✅ Pemasukan harian tersimpan ke Cloud!");
@@ -729,8 +743,19 @@ export function createFinanceController(deps) {
   async function deleteSale(saleId) {
     if (!isAdmin()) return;
     if (!confirm("Hapus baris transaksi penjualan ini dari Cloud?")) return;
+    const existing = fin.sales.find(s => s.id === saleId);
     try {
       await deleteDoc(doc(db, "financeSales", saleId));
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeSale",
+          docId: saleId,
+          action: "delete",
+          summary: `Hapus penjualan ${existing?.itemName || saleId} (${existing?.date || "-"})`,
+          before: existing ? { itemName: existing.itemName, date: existing.date, omzet: existing.omzet, qty: existing.qty } : null,
+          after: null
+        });
+      }
       showToast("🗑️ Transaksi dihapus");
     } catch (err) {
       showToast("❌ Gagal menghapus: " + err.message);
@@ -866,16 +891,15 @@ export function createFinanceController(deps) {
       const type = document.getElementById("feType").value;
       const date = document.getElementById("feDate").value;
       const description = document.getElementById("feDesc").value.trim().slice(0, 200);
-      const amount = Number(document.getElementById("feAmount").value) || 0;
+      const amount = Number(document.getElementById("feAmount").value);
       const hasNota = Boolean(document.getElementById("feHasNota").checked);
       const note = document.getElementById("feNote").value.trim().slice(0, 300);
       const subCategory = type === "operasional"
         ? (document.getElementById("feSubCategory")?.value || classifyOprSubCategory({ description, note }))
         : null;
 
-      if (!date || date.length !== 10 || !description || amount < 0) {
-        showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal!");
-        btn.disabled = false;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !description || !Number.isFinite(amount) || amount < 0) {
+        showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal (>= 0)!");
         return;
       }
 
@@ -899,6 +923,16 @@ export function createFinanceController(deps) {
       };
 
       await setDoc(doc(db, "financeExpenses", expId), payload);
+      if (typeof writeAuditLog === "function" && existing) {
+        writeAuditLog({
+          entity: "financeExpense",
+          docId: expId,
+          action: "update",
+          summary: `Ubah pengeluaran ${description} (${date}): ${formatRpFinance(amount)}`,
+          before: { description: existing.description, amount: existing.amount, type: existing.type, hasNota: existing.hasNota },
+          after: { description, amount, type, hasNota }
+        });
+      }
       fin.selectedMonth = payload.monthId;
       closeModal("modalFinanceExpense");
       showToast("✅ Pengeluaran tersimpan ke Cloud!");
@@ -939,8 +973,19 @@ export function createFinanceController(deps) {
   async function deleteExpense(expId) {
     if (!isAdmin()) return;
     if (!confirm("Hapus catatan pengeluaran ini dari Cloud?")) return;
+    const existing = fin.expenses.find(x => x.id === expId);
     try {
       await deleteDoc(doc(db, "financeExpenses", expId));
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeExpense",
+          docId: expId,
+          action: "delete",
+          summary: `Hapus pengeluaran ${existing?.description || expId} (${existing?.date || "-"})`,
+          before: existing ? { description: existing.description, date: existing.date, amount: existing.amount, type: existing.type } : null,
+          after: null
+        });
+      }
       showToast("🗑️ Pengeluaran dihapus");
     } catch (err) {
       showToast("❌ Gagal menghapus: " + err.message);
@@ -1050,8 +1095,30 @@ export function createFinanceController(deps) {
     const nowIso = new Date().toISOString();
 
     try {
+      // Deduplicate against already-saved sales (same date + item + qty + omzet) so re-importing Telegram never doubles Omzet!
+      const existingCounts = new Map();
+      for (const s of fin.sales) {
+        const fp = `${s.date}|${String(s.itemName || "").trim().toLowerCase()}|${Number(s.qty) || 0}|${Number(s.omzet) || 0}`;
+        existingCounts.set(fp, (existingCounts.get(fp) || 0) + 1);
+      }
+      const rows = [];
+      let skippedDup = 0;
+      for (const r of fin.telegramPreviewRows) {
+        const fp = `${r.date}|${String(r.itemName || "").trim().toLowerCase()}|${Number(r.qty) || 0}|${Number(r.omzet) || 0}`;
+        const remain = existingCounts.get(fp) || 0;
+        if (remain > 0) {
+          existingCounts.set(fp, remain - 1);
+          skippedDup += 1;
+        } else {
+          rows.push(r);
+        }
+      }
+      if (rows.length === 0) {
+        closeModal("modalTelegramImport");
+        showToast(`ℹ️ Seluruh ${skippedDup} baris dari Telegram sudah pernah diimpor sebelumnya (0 duplikat ditambahkan).`);
+        return;
+      }
       // Commit in batches of 400 (well under Firestore's 500 batch limit)
-      const rows = fin.telegramPreviewRows;
       for (let i = 0; i < rows.length; i += 400) {
         const chunk = rows.slice(i, i + 400);
         const batch = writeBatch(db);
@@ -1083,7 +1150,7 @@ export function createFinanceController(deps) {
       }
       fin.selectedMonth = rows[0].date.slice(0, 7);
       closeModal("modalTelegramImport");
-      showToast(`✅ ${rows.length} baris dari Telegram berhasil disimpan ke Cloud!`);
+      showToast(`✅ ${rows.length} baris dari Telegram disimpan ke Cloud${skippedDup ? ` (${skippedDup} duplikat dilewati otomatis)` : ""}!`);
     } catch (err) {
       console.error("Commit Telegram import error:", err);
       showToast("❌ Gagal mengimpor Telegram: " + err.message);
@@ -1197,9 +1264,13 @@ export function createFinanceController(deps) {
 
   async function saveCatalogItem(e) {
     e.preventDefault();
-    if (!isAdmin()) return;
+    if (!isAdmin() || fin.savingCatalog) return;
     const name = document.getElementById("fcName").value.trim().slice(0, 120);
     if (!name) return;
+
+    fin.savingCatalog = true;
+    const submitBtn = e?.target?.querySelector?.('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
 
     const itemId = fin.editingCatalogId || slugId("item");
     const userEmail = getState().profile.email;
@@ -1222,6 +1293,9 @@ export function createFinanceController(deps) {
       showToast(`✅ Master Harga "${name}" disimpan ke Cloud!`);
     } catch (err) {
       showToast("❌ Gagal menyimpan Master Harga: " + err.message);
+    } finally {
+      fin.savingCatalog = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 

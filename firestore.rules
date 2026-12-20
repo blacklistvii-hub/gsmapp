@@ -253,6 +253,10 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function isValidIsoDate(s) {
+      return s is string && s.size() == 10 && s.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    }
+
     function isKpiMemberOwner(memberId) {
       let p = /databases/$(database)/documents/kpiMembers/$(memberId);
       return isClinicalWriter() &&
@@ -299,8 +303,8 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.group is string && data.group.size() >= 1 && data.group.size() <= 60 &&
              data.divisi is string && data.divisi.size() <= 80 &&
-             data.firstSeen is string && data.firstSeen.size() == 10 &&
-             data.lastSeen is string && data.lastSeen.size() == 10 &&
+             isValidIsoDate(data.firstSeen) &&
+             isValidIsoDate(data.lastSeen) &&
              data.triage in ['merah', 'kuning', 'hijau', 'sembuh'] &&
              data.status in ['aktif', 'sembuh'] &&
              ((data.status == 'sembuh' && data.triage == 'sembuh') ||
@@ -322,7 +326,7 @@ service cloud.firestore {
              (!('biodata' in data) || data.biodata == null || (data.biodata is map && data.biodata.size() <= 16)) &&
              (!('careMode' in data) || data.careMode in ['rawat_inap', 'rawat_jalan', 'rumah']) &&
              (!('dischargedDate' in data) || data.dischargedDate == null ||
-               (data.dischargedDate is string && data.dischargedDate.size() == 10)) &&
+               isValidIsoDate(data.dischargedDate)) &&
              (!('latestCheckin' in data) || data.latestCheckin == null ||
                (data.latestCheckin is map && data.latestCheckin.size() <= 35)) &&
              (!('lastShiftChecked' in data) || data.lastShiftChecked == null ||
@@ -346,7 +350,7 @@ service cloud.firestore {
              ]) &&
              checkinId.size() >= 1 && checkinId.size() <= 100 &&
              data.id == checkinId &&
-             data.date is string && data.date.size() == 10 &&
+             isValidIsoDate(data.date) &&
              data.shift in ['Pagi', 'Malam'] &&
              data.time is string && data.time.size() >= 1 && data.time.size() <= 20 &&
              data.petugas is string && data.petugas.size() >= 1 && data.petugas.size() <= 100 &&
@@ -373,6 +377,7 @@ service cloud.firestore {
              (!('suhu' in data) || data.suhu == null || (data.suhu is number && data.suhu >= 30 && data.suhu <= 45)) &&
              (!('sistolik' in data) || data.sistolik == null || (data.sistolik is int && data.sistolik >= 40 && data.sistolik <= 300)) &&
              (!('diastolik' in data) || data.diastolik == null || (data.diastolik is int && data.diastolik >= 20 && data.diastolik <= 200)) &&
+             (!('sistolik' in data) || !('diastolik' in data) || data.sistolik == null || data.diastolik == null || data.sistolik > data.diastolik) &&
              (!('nadi' in data) || data.nadi == null || (data.nadi is int && data.nadi >= 20 && data.nadi <= 250)) &&
              (!('rr' in data) || data.rr == null || (data.rr is int && data.rr >= 5 && data.rr <= 80)) &&
              (!('spo2' in data) || data.spo2 == null || (data.spo2 is int && data.spo2 >= 50 && data.spo2 <= 100)) &&
@@ -380,7 +385,7 @@ service cloud.firestore {
     }
 
     function isValidDailyReport(data, isoDate) {
-      return isoDate.size() == 10 &&
+      return isValidIsoDate(isoDate) &&
              data.keys().hasOnly([
                'date', 'day', 'totalSakit', 'shifts', 'entries', 'updatedAt', 'updatedBy'
              ]) &&
@@ -469,7 +474,7 @@ service cloud.firestore {
                'createdBy', 'updatedAt', 'updatedBy'
              ]) &&
              data.id == saleId &&
-             data.date is string && data.date.size() == 10 &&
+             isValidIsoDate(data.date) &&
              data.monthId is string && data.monthId.size() == 7 &&
              data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
              data.category in ['Jasa', 'Produk'] &&
@@ -500,7 +505,7 @@ service cloud.firestore {
                'amount', 'createdBy', 'updatedAt', 'updatedBy'
              ]) &&
              data.id == expenseId &&
-             data.date is string && data.date.size() == 10 &&
+             isValidIsoDate(data.date) &&
              data.monthId is string && data.monthId.size() == 7 &&
              data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
              data.type in ['jasa_bhp', 'operasional'] &&
@@ -564,10 +569,11 @@ service cloud.firestore {
              data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
              data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 40 &&
              data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 60 &&
-             data.date is string && data.date.size() == 10 &&
+             isValidIsoDate(data.date) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
              data.participants is list && data.participants.size() >= 1 && data.participants.size() <= 30 &&
-             (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000)) &&
+             (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000 &&
+               (data.photoDataUrl == '' || data.photoDataUrl.matches("^data:image/(jpeg|jpg|png|webp);base64,.*")))) &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
              (data.updatedAt is timestamp ||
                (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
@@ -586,7 +592,7 @@ service cloud.firestore {
                'description', 'amount', 'hasNota', 'createdBy', 'updatedAt', 'updatedBy'
              ]) &&
              data.id == txId &&
-             data.date is string && data.date.size() == 10 &&
+             isValidIsoDate(data.date) &&
              data.monthId is string && data.monthId.size() == 7 &&
              data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
              data.flowType in ['masuk', 'keluar'] &&
@@ -616,7 +622,7 @@ service cloud.firestore {
                'createdBy', 'updatedAt', 'updatedBy'
              ]) &&
              data.id == recordId &&
-             data.date is string && data.date.size() == 10 &&
+             isValidIsoDate(data.date) &&
              data.monthId is string && data.monthId.size() == 7 &&
              data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
              data.periodType in ['bulanan', 'pekanan'] &&
@@ -630,11 +636,12 @@ service cloud.firestore {
              (!('lp' in data) || data.lp == null || (data.lp is number && data.lp >= 20 && data.lp <= 200)) &&
              (!('sistolik' in data) || data.sistolik == null || (data.sistolik is int && data.sistolik >= 40 && data.sistolik <= 300)) &&
              (!('diastolik' in data) || data.diastolik == null || (data.diastolik is int && data.diastolik >= 20 && data.diastolik <= 200)) &&
+             (!('sistolik' in data) || !('diastolik' in data) || data.sistolik == null || data.diastolik == null || data.sistolik > data.diastolik) &&
              (!('nadi' in data) || data.nadi == null || (data.nadi is int && data.nadi >= 20 && data.nadi <= 250)) &&
              (!('suhu' in data) || data.suhu == null || (data.suhu is number && data.suhu >= 30 && data.suhu <= 45)) &&
              (!('imt' in data) || data.imt == null || (data.imt is number && data.imt >= 5 && data.imt <= 80)) &&
              data.imtCategory is string && data.imtCategory.size() >= 1 && data.imtCategory.size() <= 60 &&
-             data.standardUsed in ['IMT/U (5-18 thn)', 'IMT Dewasa'] &&
+             data.standardUsed in ['IMT/U (5-18 thn)', 'IMT/U (0-4 thn)', 'IMT Dewasa', 'Menunggu Usia'] &&
              data.flags is list && data.flags.size() <= 15 &&
              (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
              (!('waliHp' in data) || (data.waliHp is string && data.waliHp.size() <= 30)) &&
@@ -660,6 +667,34 @@ service cloud.firestore {
              data.lastSeenMs is int && data.lastSeenMs > 0 &&
              (data.updatedAt is timestamp ||
                (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64));
+    }
+
+    function isValidPrivateArchive(data, archiveId) {
+      return archiveId.size() >= 1 && archiveId.size() <= 60 &&
+             data.keys().hasOnly(['id', 'version', 'recordCount', 'payloadJson', 'updatedAt', 'updatedBy']) &&
+             data.keys().hasAll(['id', 'version', 'recordCount', 'payloadJson', 'updatedAt', 'updatedBy']) &&
+             data.id == archiveId &&
+             data.version is string && data.version.size() >= 1 && data.version.size() <= 40 &&
+             data.recordCount is int && data.recordCount >= 0 && data.recordCount <= 100000 &&
+             data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 950000 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return logId.size() >= 1 && logId.size() <= 80 &&
+             data.keys().hasOnly(['id', 'entity', 'docId', 'action', 'summary', 'actorEmail', 'actorName', 'before', 'after', 'createdAt']) &&
+             data.keys().hasAll(['id', 'entity', 'docId', 'action', 'summary', 'actorEmail', 'actorName', 'createdAt']) &&
+             data.id == logId &&
+             data.entity in ['patient', 'checkin', 'biodata', 'medicalProfile', 'imt', 'financeSale', 'financeExpense', 'p3ai', 'archive'] &&
+             data.docId is string && data.docId.size() >= 1 && data.docId.size() <= 100 &&
+             data.action in ['create', 'update', 'delete', 'migrate', 'discharge'] &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+             data.actorEmail is string && data.actorEmail == userEmail() &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             (!('before' in data) || (data.before is string && data.before.size() <= 2000)) &&
+             (!('after' in data) || (data.after is string && data.after.size() <= 2000)) &&
+             data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64;
     }
 
     // ===============================================================
@@ -843,9 +878,9 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 13. P3AI Kalimantan Barat — Cashflow Monitor Organisasi (admin write, authorized staff read)
+    // 13. P3AI Kalimantan Barat — Cashflow Monitor Organisasi (restricted to Admin & Pengawas/Pimpinan)
     match /p3aiCashflow/{txId} {
-      allow read: if isAuthorizedReader();
+      allow read: if isFinanceViewer();
 
       allow create: if isAdmin() &&
                        isValidP3aiCashflow(request.resource.data, txId);
@@ -880,6 +915,26 @@ service cloud.firestore {
                                isValidPresence(request.resource.data, presenceEmail);
 
       allow delete: if isAdmin() || (isAuthorizedReader() && presenceEmail == userEmail());
+    }
+
+    // 16. Private Authenticated Archives (replaces public static JS bundles containing NIK & RM PII)
+    match /privateArchives/{archiveId} {
+      allow read: if isAuthorizedReader();
+
+      allow create, update: if isAdmin() &&
+                               isValidPrivateArchive(request.resource.data, archiveId);
+
+      allow delete: if isAdmin();
+    }
+
+    // 17. Immutable Audit Trail (append-only clinical, IMT & finance change history)
+    match /auditLogs/{logId} {
+      allow read: if isFinanceViewer();
+
+      allow create: if isClinicalWriter() &&
+                       isValidAuditLog(request.resource.data, logId);
+
+      allow update, delete: if false;
     }
 
     // Default Deny — block all other paths
