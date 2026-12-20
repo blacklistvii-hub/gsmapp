@@ -39,7 +39,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=41";
+} from "./raker.js?v=63";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -3315,17 +3315,19 @@ function renderRekap() {
 
   document.getElementById("monthlyStatsGrid").innerHTML = `
     <div class="stat-box">
-      <div class="stat-box-label">Pasien Unik (${a.monthLabel.split(" ")[0]})</div>
-      <div class="stat-box-val">${a.totalPatients}</div>
-      ${!a.isFullYear && a.carryoverCount > 0
-        ? `<div class="muted-sm">🆕 ${a.newInMonthCount} baru • <strong style="color:#9A3412;">↩️ ${a.carryoverCount} lanjutan bln lalu</strong></div>`
-        : `<div class="muted-sm">${a.totalDailyCheckInstances} sesi cek harian</div>`}
+      <div class="stat-box-label">${a.isFullYear ? "Total Kali Sakit (Setahun)" : `Pasien Unik (${a.monthLabel.split(" ")[0]})`}</div>
+      <div class="stat-box-val">${a.isFullYear ? `${a.frequencyStats.totalEpisodes}×` : a.totalPatients}</div>
+      ${a.isFullYear
+        ? `<div class="muted-sm"><strong>${a.totalPatients} org unik</strong> (akumulasi ${a.cumulativeMonthlyPatients} org-bln • ${a.totalDailyCheckInstances} cek)</div>`
+        : (!a.isFullYear && a.carryoverCount > 0
+            ? `<div class="muted-sm">🆕 ${a.newInMonthCount} baru • <strong style="color:#9A3412;">↩️ ${a.carryoverCount} lanjutan bln lalu</strong></div>`
+            : `<div class="muted-sm">${a.frequencyStats.totalEpisodes}× kejadian • ${a.totalDailyCheckInstances} sesi cek harian</div>`)}
       ${mPrev1.totalPatients != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.totalPatients}): ${patDelta}</div>` : ""}
     </div>
     <div class="stat-box">
       <div class="stat-box-label">Tingkat Kesembuhan</div>
       <div class="stat-box-val" style="color:#059669">${a.recoveryRate}%</div>
-      <div class="muted-sm">${a.sembuhCount} sembuh • ${a.aktifCount} aktif</div>
+      <div class="muted-sm">${a.sembuhCount} sembuh • ${a.aktifCount} aktif${a.isFullYear ? " saat ini" : ""}</div>
       ${mPrev1.recoveryRate != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.recoveryRate}%): ${recDelta}</div>` : ""}
     </div>
     <div class="stat-box">

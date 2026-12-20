@@ -530,8 +530,28 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     return rec?.lastPenanganan || p.latestCheckin?.penanganan || "-";
   };
 
-  const sembuhInMonth = monthPatients.filter(p => p.status === "sembuh" || (!isFullYear && (p.lastSeen || "") < `${prefix}-28` && p.status === "sembuh"));
-  const aktifInMonth = monthPatients.filter(p => !sembuhInMonth.includes(p));
+  // Accurate period recovery status:
+  // - In Full-Year mode ("2026-ALL"): ONLY patients currently active in Live Cloud (!p._fromArchive2026 && status==="aktif") are still active;
+  //   historical archive-only patients from earlier months (Jan-Nov) have long since recovered!
+  // - In a past month (e.g. 2026-08): archive-only patients from earlier months are treated as recovered in that month.
+  const latestDataDateInPeriod = monthDays.length ? monthDays[monthDays.length - 1].date : "";
+  const isPatientActiveInPeriod = (p) => {
+    if (p.status === "sembuh") return false;
+    if (isFullYear) {
+      return !p._fromArchive2026 && p.status === "aktif";
+    }
+    if (p._fromArchive2026) {
+      const rec = patientDayMap.get(p.id);
+      const lastD = rec?.lastDate || p.lastSeen || "";
+      if (!latestDataDateInPeriod || !lastD) return false;
+      const globalLatest = dailyReports.length ? dailyReports[dailyReports.length - 1].date : "";
+      return latestDataDateInPeriod === globalLatest && daysBetweenIso(lastD, latestDataDateInPeriod) <= 2;
+    }
+    return p.status === "aktif";
+  };
+
+  const aktifInMonth = monthPatients.filter(isPatientActiveInPeriod);
+  const sembuhInMonth = monthPatients.filter(p => !isPatientActiveInPeriod(p));
   const recoveryRate = monthPatients.length ? Math.round((sembuhInMonth.length / monthPatients.length) * 100) : 0;
 
   const ttvCompletePatients = monthPatients.filter(p => {
@@ -727,7 +747,8 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     if (epCount >= 2) unitCounts[unit].repeatCount += 1;
     if (co) unitCounts[unit].carryover += 1;
     else unitCounts[unit].newInMonth += 1;
-    if (p.status === "aktif") unitCounts[unit].aktif += 1;
+    const effStatus = isPatientActiveInPeriod(p) ? "aktif" : "sembuh";
+    if (effStatus === "aktif") unitCounts[unit].aktif += 1;
     else unitCounts[unit].sembuh += 1;
 
     if (gender === "L") { unitCounts[unit].laki += 1; totalLaki += 1; }
@@ -751,8 +772,8 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       gender,
       roleType,
       pondokRole,
-      status: p.status || "aktif",
-      triage: p.triage || "hijau",
+      status: effStatus,
+      triage: effStatus === "sembuh" ? "sembuh" : (p.triage || "hijau"),
       hariKe: pHari,
       episodeCount: epCount,
       episodes,
@@ -777,7 +798,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
       divisi: p.divisi || p.group || "-",
       gender,
       roleType,
-      status: p.status || "aktif",
+      status: effStatus,
       episodeCount: epCount,
       totalDaysReported: recDay?.daysCount || 1,
       maxHariKe: pHari,
@@ -923,6 +944,10 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     }
   }
 
+  const cumulativeMonthlyPatients = Array.isArray(yearlyMonths)
+    ? yearlyMonths.reduce((s, m) => s + (m.totalPatients || 0), 0)
+    : monthPatients.length;
+
   return {
     monthId,
     isFullYear,
@@ -931,6 +956,7 @@ export function computeMonthlyRakerAnalytics(patients, dailyReports, monthId) {
     monthDays,
     monthPatients,
     totalPatients: monthPatients.length,
+    cumulativeMonthlyPatients,
     carryoverCount,
     newInMonthCount,
     carryoverMap: Object.fromEntries(carryoverById),
