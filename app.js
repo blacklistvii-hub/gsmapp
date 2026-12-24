@@ -70,7 +70,7 @@ import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=72";
-import { createRehabController } from "./rehab-ui.js?v=73";
+import { createRehabController } from "./rehab-ui.js?v=74";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -972,6 +972,12 @@ async function handleSignedInUser(user) {
 
     showAuthScreen("app");
     startRealtimeListeners();
+
+    // Deep-link support from Telegram inline buttons (?tab=rehab | ?tab=antropometri | ?tab=cppt)
+    const deepTab = new URLSearchParams(window.location.search).get("tab");
+    if (deepTab === "rehab") openRehabQuick();
+    else if (deepTab === "antropometri" || deepTab === "imt") openImtQuick();
+    else if (deepTab === "cppt") switchTab("cppt");
   } catch (err) {
     console.error("Auth profile error:", err);
     document.getElementById("authErrorMsg").textContent = `Gagal memverifikasi akses: ${err.message}`;

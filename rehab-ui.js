@@ -539,18 +539,31 @@ export function createRehabController(deps) {
     }
   }
 
-  async function sendTelegramMessage(text, overrideCfg = null) {
-    const cfg = overrideCfg || rState.notifySettings || {};
+  function escTgHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  async function sendTelegramMessage(text, opts = {}) {
+    const cfg = opts.overrideCfg || rState.notifySettings || {};
     const token = String(cfg.telegramBotToken || "").trim();
     const chatId = String(cfg.telegramChatId || "").trim();
     if (!token || !chatId) return { ok: false, reason: "Bot Token atau Chat ID Telegram belum diisi." };
     try {
+      const params = new URLSearchParams({
+        chat_id: chatId,
+        text,
+        disable_web_page_preview: "true"
+      });
+      if (opts.parseMode) params.set("parse_mode", opts.parseMode);
+      if (Array.isArray(opts.inlineKeyboard) && opts.inlineKeyboard.length > 0) {
+        params.set("reply_markup", JSON.stringify({ inline_keyboard: opts.inlineKeyboard }));
+      }
       const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
         method: "POST",
-        body: new URLSearchParams({
-          chat_id: chatId,
-          text
-        })
+        body: params
       });
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok || !json.ok) {
@@ -1424,9 +1437,38 @@ export function createRehabController(deps) {
           `https://gsmapp-f1c14.web.app`
         ].join("\n");
 
+        const tgHtmlText = [
+          `🔔 <b>PENGINGAT CEK GCU — TARGET FISIO TERCAPAI!</b>`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          `👤 <b>Pasien:</b> ${escTgHtml(prog.patientName)}${prog.patientId ? ` (<code>${escTgHtml(prog.patientId)}</code>)` : ""}`,
+          `🩺 <b>Diagnosis:</b> ${escTgHtml(prog.diagnosis)}${prog.comorbid ? ` • <i>${escTgHtml(prog.comorbid)}</i>` : ""}`,
+          `🦴 <b>Progres Fisio:</b> <b>${newFisioTotal} sesi</b> (Target tiap ${targetFisio}× tercapai ✅)`,
+          `🩸 <b>Jadwal GCU:</b> <b>Wajib Cek GCU ke-${gcuIndex}</b> <i>(sudah GCU: ${gcuTotal}×)</i>`,
+          `📅 <b>Sesi Terakhir:</b> ${escTgHtml(fmtDateIdRehab(date))} • Petugas: ${escTgHtml(payload.petugas)}`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          `<i>Ketuk tombol di bawah untuk langsung input GCU atau teruskan ke WA Tim:</i>`
+        ].join("\n");
+
+        const appBase = "https://gsmapp-f1c14.web.app";
+        const patientWa = normalizeWaPhoneRehab(prog.waliHp || "");
+        const row2Btns = [];
+        if (patientWa) {
+          const patientGreeting = `Assalamu'alaikum Wr. Wb. Menginfokan untuk ${prog.patientName}, sesi fisioterapi sudah mencapai target ${newFisioTotal}× sesi sehingga saatnya penjadwalan Cek GCU ke-${gcuIndex} bersama Tim Griya Sehat Maryam 🌿`;
+          row2Btns.push({ text: "💬 WA Pasien / Wali", url: `https://wa.me/${patientWa}?text=${encodeURIComponent(patientGreeting)}` });
+        }
+        row2Btns.push({ text: "📤 Teruskan ke WA Tim", url: `https://wa.me/?text=${encodeURIComponent(alertMsg)}` });
+        if (!patientWa) {
+          row2Btns.push({ text: "📁 Rekam Medis", url: `${appBase}/?tab=cppt` });
+        }
+
+        const inlineKeyboard = [
+          [{ text: "🩸 Buka GSM & Input Cek GCU", url: `${appBase}/?tab=rehab` }],
+          row2Btns
+        ];
+
         let tgRes = { ok: false, skipped: true, reason: "Telegram belum diaktifkan" };
         if (rState.notifySettings?.telegramEnabled && rState.notifySettings?.telegramBotToken && rState.notifySettings?.telegramChatId) {
-          tgRes = await sendTelegramMessage(alertMsg);
+          tgRes = await sendTelegramMessage(tgHtmlText, { parseMode: "HTML", inlineKeyboard });
         }
 
         const alertId = slugId("ralert");
@@ -1870,13 +1912,26 @@ export function createRehabController(deps) {
       return;
     }
     if (box) box.innerHTML = `<div class="muted-sm">⏳ Mengirim pesan tes ke Telegram HP Admin...</div>`;
-    const testText = [
-      `✅ TES NOTIFIKASI GSM WORKSPACE BERHASIL!`,
-      ``,
-      `Bot pengingat otomatis Fisioterapi & Cek GCU sudah terhubung ke HP Admin.`,
-      `Setiap kali pasien mencapai target sesi fisioterapi (mis. sesi ke-5, ke-10, dst.), pengingat Cek GCU akan langsung masuk otomatis ke Telegram ini.`
+    const testHtml = [
+      `✅ <b>TES NOTIFIKASI GSM WORKSPACE BERHASIL!</b>`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `📲 Bot pengingat otomatis <b>Fisioterapi &amp; Cek GCU</b> sudah terhubung ke HP Admin.`,
+      `🦴 Setiap pasien mencapai target sesi fisioterapi (mis. sesi ke-5, ke-10), pengingat Cek GCU + tombol cepat langsung masuk otomatis ke Telegram ini.`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `<i>Coba ketuk salah satu tombol cepat di bawah:</i>`
     ].join("\n");
-    const res = await sendTelegramMessage(testText, { telegramBotToken: token, telegramChatId: chatId });
+    const testButtons = [
+      [{ text: "🦴 Buka Menu Fisioterapi & GCU", url: "https://gsmapp-f1c14.web.app/?tab=rehab" }],
+      [
+        { text: "📏 Antropometri", url: "https://gsmapp-f1c14.web.app/?tab=antropometri" },
+        { text: "📁 Rekam Medis", url: "https://gsmapp-f1c14.web.app/?tab=cppt" }
+      ]
+    ];
+    const res = await sendTelegramMessage(testHtml, {
+      overrideCfg: { telegramBotToken: token, telegramChatId: chatId },
+      parseMode: "HTML",
+      inlineKeyboard: testButtons
+    });
     if (res.ok) {
       if (box) box.innerHTML = `<div class="wa-cc-block is-ok">✅ <strong>Pesan tes terkirim ke Telegram HP Admin!</strong> Cek Telegram di HP Anda sekarang, lalu klik <strong>Simpan Pengaturan</strong>.</div>`;
     } else {
