@@ -960,12 +960,20 @@ async function handleSignedInUser(user) {
       return;
     }
 
-    // Update topbar UI with authenticated role & name
+    // Update topbar & sidebar UI with authenticated role & name
     const roleEmoji = { admin: "🛡️", petugas: "🩺", pimpinan: "👔" }[state.profile.role] || "🩺";
+    const roleLabelMap = { admin: "Administrator", petugas: "Petugas GSM", pimpinan: "Pengawas / Pimpinan" };
     document.getElementById("currentRoleEmoji").textContent = roleEmoji;
     document.getElementById("currentStaffLabel").textContent = state.profile.name.split(" ")[0];
+    const sideAv = document.getElementById("sideProfileAvatar");
+    const sideNm = document.getElementById("sideProfileName");
+    const sideMt = document.getElementById("sideProfileMeta");
+    if (sideAv) sideAv.textContent = (state.profile.name || "G").trim().charAt(0).toUpperCase();
+    if (sideNm) sideNm.textContent = state.profile.name || "Tim GSM";
+    if (sideMt) sideMt.textContent = `${roleLabelMap[state.profile.role] || "Tim GSM"} • ${state.profile.email}`;
     document.getElementById("btnShiftPagi").classList.toggle("active", state.currentShift === "Pagi");
     document.getElementById("btnShiftMalam").classList.toggle("active", state.currentShift === "Malam");
+    updateTopbarHeaderMeta();
 
     // Hydrate private authenticated archives from Firestore BEFORE rendering any tab!
     await loadPrivateArchivesFromCloud();
@@ -1461,14 +1469,21 @@ function getUnifiedLivePatients(todayRep = null) {
 
 // ==================== RENDER DASHBOARD ====================
 function updateDashSubTabBadges() {
+  const activeList = getUnifiedLivePatients().patients.filter(p => p.status === "aktif");
+  const activeSick = activeList.length;
+  const merahCount = activeList.filter(p => p.triage === "merah").length;
   const bSakit = document.getElementById("dashBadgeSakit");
-  if (bSakit) {
-    const activeSick = getUnifiedLivePatients().patients.filter(p => p.status === "aktif").length;
-    bSakit.textContent = String(activeSick);
+  if (bSakit) bSakit.textContent = String(activeSick);
+  const sideSakit = document.getElementById("sideBadgeSakit");
+  if (sideSakit) {
+    sideSakit.textContent = String(activeSick);
+    sideSakit.classList.toggle("hidden", activeSick === 0);
   }
+  let rehabUrgent = 0;
   const bRehab = document.getElementById("dashBadgeRehab");
   if (bRehab && typeof rehabCtrl.getBadgeInfo === "function") {
     const info = rehabCtrl.getBadgeInfo();
+    rehabUrgent = info.urgentCount || 0;
     if (info.urgentCount > 0) {
       bRehab.textContent = `${info.activeCount} • ${info.urgentCount} 🔔`;
       bRehab.style.background = "#FEE2E2";
@@ -1483,6 +1498,12 @@ function updateDashSubTabBadges() {
   if (bImt && typeof imtCtrl.getPeriodSummary === "function") {
     const sum = imtCtrl.getPeriodSummary(state.todayIso.slice(0, 7));
     bImt.textContent = String(sum.total);
+  }
+  const totalNotif = rehabUrgent + merahCount;
+  const bellBadge = document.getElementById("topNotifBadge");
+  if (bellBadge) {
+    bellBadge.textContent = String(totalNotif);
+    bellBadge.classList.toggle("hidden", totalNotif === 0);
   }
 }
 
@@ -7993,14 +8014,100 @@ async function removeAllowedUser(email) {
   }
 }
 
+// ==================== ENTERPRISE SHELL UI HELPERS (SIDEBAR, TOPBAR, FONT SCALE) ====================
+const TAB_HEADER_META = {
+  dashboard: { title: "Pantauan Hari Ini", sub: "Daily Input Hub — Data Sakit, Fisioterapi & Antropometri" },
+  cppt: { title: "Rekam Medis Pasien", sub: "Profil Klinis 360° • Biodata, Riwayat Sakit, Antropometri & Fisioterapi" },
+  rekap: { title: "Laporan Raker", sub: "Analitik Bulanan & Tahunan — Siap Presentasi Pimpinan Pondok" },
+  finance: { title: "Finance GSM", sub: "Penjualan Harian, Modal BHP, Operasional & Bagi Hasil 3 Pihak" },
+  p3ai: { title: "P3AI Kalimantan Barat", sub: "Cashflow Monitor & Administrasi Organisasi P3AI Kalbar" },
+  wa: { title: "Lapor WhatsApp", sub: "Penerjemah Data Pengecekan → Format Dokter SBAR & Grup Pengasuh" }
+};
+
+function updateTopbarHeaderMeta() {
+  const tab = state.currentTab || "dashboard";
+  const meta = TAB_HEADER_META[tab] || TAB_HEADER_META.dashboard;
+  const roleLabel = { admin: "Mode Admin", petugas: "Mode Petugas", pimpinan: "Mode Pengawas" }[state.profile?.role] || "GSM Workspace";
+  const titleEl = document.getElementById("topbarPageTitle");
+  const subEl = document.getElementById("topbarPageSub");
+  if (titleEl) {
+    if (tab === "dashboard") {
+      titleEl.textContent = state.dashSubTab === "rehab"
+        ? "Fisioterapi & Kontrol Kronis"
+        : (state.dashSubTab === "imt" ? "Pemeriksaan Antropometri" : "Pantauan Hari Ini");
+    } else {
+      titleEl.textContent = meta.title;
+    }
+  }
+  if (subEl) subEl.textContent = `${meta.sub} • ${roleLabel}`;
+}
+
+function toggleMobileSidebar() {
+  const sb = document.getElementById("appSidebar");
+  const bd = document.getElementById("sidebarBackdrop");
+  if (!sb || !bd) return;
+  const open = !sb.classList.contains("is-open");
+  sb.classList.toggle("is-open", open);
+  bd.classList.toggle("hidden", !open);
+}
+
+function closeMobileSidebar() {
+  document.getElementById("appSidebar")?.classList.remove("is-open");
+  document.getElementById("sidebarBackdrop")?.classList.add("hidden");
+}
+
+function applyUiFontSize(px) {
+  const clamped = Math.max(12, Math.min(18, Math.round(Number(px) || 14)));
+  document.documentElement.style.setProperty("--ui-font-size", `${clamped}px`);
+  const s1 = document.getElementById("sideFontSizeVal");
+  const s2 = document.getElementById("topFontSizeVal");
+  if (s1) s1.textContent = String(clamped);
+  if (s2) s2.textContent = String(clamped);
+  try { localStorage.setItem("gsm_ui_font_size", String(clamped)); } catch { /* ignore */ }
+}
+
+function adjustUiFontSize(delta) {
+  let cur = 14;
+  try { cur = parseInt(localStorage.getItem("gsm_ui_font_size") || "14", 10) || 14; } catch { /* ignore */ }
+  applyUiFontSize(cur + delta);
+}
+
+function openTopNotifications() {
+  const info = typeof rehabCtrl.getBadgeInfo === "function" ? rehabCtrl.getBadgeInfo() : { urgentCount: 0 };
+  if (info.urgentCount > 0) {
+    openRehabQuick();
+    showToast(`🔔 Menampilkan ${info.urgentCount} pengingat jatuh tempo Fisioterapi / GCU / Lab`);
+    return;
+  }
+  const merahCount = getUnifiedLivePatients().patients.filter(p => p.status === "aktif" && p.triage === "merah").length;
+  if (merahCount > 0) {
+    state.dashSubTab = "sakit";
+    switchTab("dashboard");
+    setFilter("merah");
+    showToast(`🔴 Menampilkan ${merahCount} pasien Prioritas Merah`);
+    return;
+  }
+  showToast("✅ Tidak ada pengingat jatuh tempo atau kasus Prioritas Merah saat ini.");
+}
+
+function refreshWorkspaceManual() {
+  syncClockDateIfRolledOver();
+  refreshAll();
+  if (state.currentTab === "finance") financeCtrl.render();
+  if (state.currentTab === "p3ai") p3aiCtrl.render();
+  showToast("🔄 Tampilan GSM Workspace berhasil diperbarui!");
+}
+
 // ==================== NAVIGATION & UTILITIES ====================
 function switchTab(tab) {
   state.currentTab = tab;
+  closeMobileSidebar();
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(`view-${tab}`).classList.add("active");
-  document.querySelectorAll(".bottom-nav .nav-item").forEach(btn => {
+  document.querySelectorAll(".bottom-nav .nav-item, .app-sidebar .side-nav-item[data-tab]").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.tab === tab);
   });
+  updateTopbarHeaderMeta();
   if (tab === "dashboard") renderDashboard();
   if (tab === "cppt") renderCppt();
   if (tab === "rekap") renderRekap();
@@ -8024,6 +8131,7 @@ function syncDashSubTabDom() {
 function setDashSubTab(sub) {
   state.dashSubTab = (sub === "rehab" || sub === "imt") ? sub : "sakit";
   syncDashSubTabDom();
+  updateTopbarHeaderMeta();
   renderDashboard();
 }
 
@@ -8143,6 +8251,7 @@ function refreshAll() {
 // Expose global API for HTML event handlers
 window.app = {
   loginWithGoogle, logout, copyPendingEmail, togglePresencePopover,
+  toggleMobileSidebar, closeMobileSidebar, adjustUiFontSize, openTopNotifications, refreshWorkspaceManual,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, searchRekamMedis, clearRmSearch, pickRekamMedis, selectRekapDate,
   selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
@@ -8330,6 +8439,12 @@ window.addEventListener("pagehide", () => {
   if (state.profile?.email) writePresenceHeartbeat(false);
 });
 setInterval(syncClockDateIfRolledOver, 60000);
+
+// Restore persisted UI font size preference
+try {
+  const savedFs = parseInt(localStorage.getItem("gsm_ui_font_size") || "14", 10);
+  if (savedFs >= 12 && savedFs <= 18) applyUiFontSize(savedFs);
+} catch { /* ignore */ }
 
 getRedirectResult(auth).catch(err => console.warn("Redirect result:", err));
 if ("serviceWorker" in navigator && location.protocol === "https:") {
