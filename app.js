@@ -70,7 +70,7 @@ import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=67";
-import { createRehabController } from "./rehab-ui.js?v=67";
+import { createRehabController } from "./rehab-ui.js?v=70";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -500,7 +500,6 @@ const rehabCtrl = createRehabController({
   closeModal,
   writeAuditLog,
   onRehabChanged: () => {
-    rehabCtrl.renderDashboardReminderStrip();
     updateDashSubTabBadges();
     if (state.currentTab === "cppt") renderCppt();
     if (state.currentTab === "rekap") renderRekap();
@@ -1484,7 +1483,6 @@ function updateDashSubTabBadges() {
 function renderDashboard() {
   syncDashSubTabDom();
   updateDashSubTabBadges();
-  rehabCtrl.renderDashboardReminderStrip();
   if (state.dashSubTab === "rehab") {
     rehabCtrl.render();
     return;

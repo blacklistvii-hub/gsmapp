@@ -665,16 +665,17 @@ export function createRehabController(deps) {
       if (prog.status === "selesai") return;
       if (st.gcuStatus === "due" || st.gcuStatus === "soon") urgentAlerts.push({ prog, kind: "gcu", urgent: st.gcuStatus === "due", msg: `🩸 ${prog.patientName}: ${st.gcuMessage}` });
       if (st.labStatus === "due" || st.labStatus === "soon") urgentAlerts.push({ prog, kind: "lab", urgent: st.labStatus === "due", msg: `🧪 ${prog.patientName}: ${st.labMessage}` });
+      if (st.fisioWeekStatus === "behind") urgentAlerts.push({ prog, kind: "fisio", urgent: false, msg: `🦴 ${prog.patientName}: ${st.fisioMessage}` });
     });
 
     const alertsHtml = urgentAlerts.length ? `
       <div class="card-block" style="margin-bottom:12px;border-left:4px solid #DC2626;background:#FEF2F2;">
-        <div style="font-weight:800;font-size:13px;color:#991B1B;margin-bottom:6px;">🔔 Pengingat Jatuh Tempo &amp; Mendekati Jadwal (${urgentAlerts.length})</div>
+        <div style="font-weight:800;font-size:13px;color:#991B1B;margin-bottom:6px;">🔔 Pengingat Fisioterapi &amp; Kontrol Kronis (${urgentAlerts.length} jadwal)</div>
         <div style="display:flex;flex-direction:column;gap:6px;">
           ${urgentAlerts.map(a => `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;padding:8px 10px;border-radius:8px;border:1px solid ${a.urgent ? "#FECACA" : "#FDE68A"};font-size:12.5px;">
               <span>${esc(a.msg)}</span>
-              ${writable ? `<button type="button" class="btn-sm btn-sm-primary" onclick="app.openRehabGcuLabModal('${esc(a.prog.id)}', '${a.kind}')">${a.kind === "gcu" ? "+ Input Cek GCU" : "+ Input Uji Lab"}</button>` : ""}
+              ${writable ? `<button type="button" class="btn-sm ${a.urgent ? "btn-sm-primary" : ""}" onclick="${a.kind === "fisio" ? `app.openRehabFisioModal('${esc(a.prog.id)}')` : `app.openRehabGcuLabModal('${esc(a.prog.id)}', '${a.kind}')`}">${a.kind === "fisio" ? "+ Catat Fisio" : (a.kind === "gcu" ? "+ Input Cek GCU" : "+ Input Uji Lab")}</button>` : ""}
             </div>
           `).join("")}
         </div>
