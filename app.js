@@ -69,7 +69,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=67";
+import { createImtController } from "./imt-ui.js?v=72";
 import { createRehabController } from "./rehab-ui.js?v=71";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
@@ -2854,12 +2854,12 @@ function renderCppt() {
     <div class="card-block">
       <div class="card-block-head">
         <div>
-          <h3>📏 Riwayat Pemeriksaan IMT &amp; TTV Berkala</h3>
-          <p class="muted-sm">Terhubung otomatis dari input <strong>Tab Hari Ini → Cek IMT</strong> (BB, TB, IMT/U Kemenkes, Lingkar Perut &amp; Tensi)</p>
+          <h3>📏 Riwayat Pemeriksaan Antropometri (IMT &amp; TTV)</h3>
+          <p class="muted-sm">Terhubung otomatis dari input <strong>Tab Hari Ini → Antropometri</strong> (Tensi, Detak Jantung, TB, BB, Suhu, Lingkar Perut &amp; IMT)</p>
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <span class="badge-soft">${patientImtList.length}× Pemeriksaan</span>
-          ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openImtModalForPatient('${esc(p.id)}')">+ Input Cek IMT</button>` : ""}
+          ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openImtModalForPatient('${esc(p.id)}')">+ Input Antropometri</button>` : ""}
         </div>
       </div>
       ${patientImtList.length ? `
@@ -2886,7 +2886,7 @@ function renderCppt() {
             </tbody>
           </table>
         </div>
-      ` : `<div class="muted-sm" style="padding:4px 0;">Belum ada riwayat pemeriksaan IMT untuk pasien ini. Klik <strong>+ Input Cek IMT</strong> untuk mencatat pengukuran pertama.</div>`}
+      ` : `<div class="muted-sm" style="padding:4px 0;">Belum ada riwayat pemeriksaan Antropometri untuk pasien ini. Klik <strong>+ Input Antropometri</strong> untuk mencatat pengukuran pertama.</div>`}
     </div>
   `;
 
@@ -2953,7 +2953,7 @@ function renderCppt() {
       </div>
       <div class="txref-kpi-grid" style="margin-bottom:12px;">
         <div class="txref-kpi"><div class="txref-kpi-val">${emrHistory.episodes.length}×</div><div class="txref-kpi-lbl">🔁 Frekuensi Sakit</div></div>
-        <div class="txref-kpi"><div class="txref-kpi-val">${patientImtList.length}×</div><div class="txref-kpi-lbl">📏 Cek IMT</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${patientImtList.length}×</div><div class="txref-kpi-lbl">📏 Antropometri</div></div>
         <div class="txref-kpi"><div class="txref-kpi-val">${rehabFisioCount}×</div><div class="txref-kpi-lbl">🦴 Sesi Fisioterapi</div></div>
         <div class="txref-kpi"><div class="txref-kpi-val">${rehabGcuCount}/${rehabLabCount}</div><div class="txref-kpi-lbl">🩸 GCU / 🧪 Lab</div></div>
         <div class="txref-kpi is-pusk"><div class="txref-kpi-val">${pTxStats.puskesmasVisitsCount}×</div><div class="txref-kpi-lbl">🏥 Ke Puskesmas</div></div>
@@ -3862,7 +3862,7 @@ function renderRekap() {
             <div class="muted-sm">GCU Pekanan / Lab Bulanan</div>
           </div>
           <div style="background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
-            <div class="muted-sm">📏 Pemeriksaan IMT</div>
+            <div class="muted-sm">📏 Pemeriksaan Antropometri (IMT)</div>
             <div style="font-size:17px;font-weight:800;color:#7C3AED;">${iSum.total}×</div>
             <div class="muted-sm">${iSum.uniqueCount} santri (✅ ${iSum.normalCount} • 📉 ${iSum.underCount} • 📈 ${iSum.overCount})</div>
           </div>
@@ -8264,6 +8264,9 @@ window.app = {
   printImtBulkPdf: () => imtCtrl.printBulkPdf(),
   exportImtCsv: () => imtCtrl.exportCsv(),
   openImtImportModal: () => imtCtrl.openImportModal(),
+  handleImtImportFile: (e) => imtCtrl.handleImportFile(e),
+  assignImtImportRm: (idx, pid) => imtCtrl.assignImportRm(idx, pid),
+  toggleSkipImtImportRow: (idx) => imtCtrl.toggleSkipImportRow(idx),
   previewImtImport: () => imtCtrl.previewImport(),
   commitImtImport: () => imtCtrl.commitImport(),
   // Program Fisioterapi & Monitoring Kronis (GCU Pekanan + Uji Lab Bulanan) API

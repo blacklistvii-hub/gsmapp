@@ -1,7 +1,7 @@
 // ===============================================================
-// GSM Workspace — Modul Pemeriksaan IMT & Rapor Kesehatan Wali
-// Standar Kemenkes RI (Permenkes No. 2/2020 IMT/U 5-18 thn + IMT Dewasa)
-// Fitur: Input Cepat, Impor Excel/Tabel, Antrean WA Massal, PDF 1 Hal/Santri
+// GSM Workspace — Modul Pemeriksaan Antropometri (IMT & TTV)
+// Standar Kemenkes RI (Permenkes No. 2/2020 IMT/U 0-18 thn + IMT Dewasa)
+// Fitur: Input Manual + Impor Spreadsheet Ketat (Sinkron Rekam Medis)
 // ===============================================================
 
 import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=67";
@@ -447,15 +447,16 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
 }
 
 /**
- * Parser baris tabel paste langsung dari Excel / Google Sheets:
- * Mendukung urutan:
- * - [Nama, TD, DJ, BB, TB, LP, SB] (7 kolom — format file Data Pemeriksaan IMT.xlsx)
- * - [No, Nama, TD, DJ, BB, TB, LP, SB] (8 kolom)
- * - [No, Kelompok, Nama, TD, DJ, BB, TB, LP, SB] (9 kolom — Rekap Gabungan)
- * - [Nama, BB, TB] atau [Nama, BB, TB, LP] (minimal 3 kolom)
+ * Parser baris tabel dari Google Sheets / Excel (Copy-Paste TSV/CSV atau Upload File .csv/.tsv):
+ * - Auto-detect header kolom (Nama, TD/Tensi, DJ/Nadi, BB, TB, LP, SB/Suhu) bila baris pertama adalah header
+ * - Mendukung CSV ber-tanda-kutip RFC-4180 (mis. "51,5") maupun angka desimal koma Indonesia
+ * - Fallback urutan standar:
+ *   [Nama, TD, DJ, BB, TB, LP, SB] | [No, Nama, TD, DJ, BB, TB, LP, SB] |
+ *   [No, Kelompok, Nama, TD, DJ, BB, TB, LP, SB] | [Nama, BB, TB, ...]
  */
 export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGender = "L") {
   const lines = String(rawText || "")
+    .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
     .map(l => l.trim())
     .filter(Boolean);
@@ -469,25 +470,72 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
     return Number.isFinite(n) ? n : null;
   };
   const parseTd = (v) => {
-    const m = String(v || "").match(/(\d{2,3})\s*[/\\-]\s*(\d{2,3})/);
-    if (!m) return { sistolik: null, diastolik: null };
+    const raw = String(v || "").trim();
+    if (!raw || raw === "-") return { sistolik: null, diastolik: null, warning: "" };
+    const m = raw.match(/(\d{2,3})\s*[/\\-]\s*(\d{2,3})/);
+    if (!m) return { sistolik: null, diastolik: null, warning: "" };
     const sVal = parseInt(m[1], 10);
     const dVal = parseInt(m[2], 10);
-    if (!(sVal > dVal)) return { sistolik: null, diastolik: null };
-    return { sistolik: sVal, diastolik: dVal };
+    if (!(sVal > dVal)) {
+      return { sistolik: null, diastolik: null, warning: `TD terbalik (${sVal}/${dVal})` };
+    }
+    return { sistolik: sVal, diastolik: dVal, warning: "" };
+  };
+  const parseCsvLine = (line, delim) => {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+        else inQuotes = !inQuotes;
+      } else if (ch === delim && !inQuotes) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
   };
   const splitRowCols = (line) => {
-    if (line.includes("\t")) return line.split("\t").map(c => c.trim());
-    if (line.includes(";")) return line.split(";").map(c => c.trim());
-    // Smart comma split: protect Indonesian decimal commas (digit,digit) like "51,5"
-    const protectedLine = line.replace(/(\d),(\d)/g, "$1__DEC__$2");
-    return protectedLine.split(",").map(c => c.replace(/__DEC__/g, ",").trim());
+    if (line.includes("\t")) return line.split("\t").map(c => c.replace(/^"|"$/g, "").trim());
+    if (line.includes(";")) return parseCsvLine(line, ";");
+    return parseCsvLine(line, ",");
+  };
+
+  // Detect optional header row to map arbitrary column order from Google Sheets / Excel
+  let colMap = null;
+  const detectHeaderMap = (cols) => {
+    const map = {};
+    cols.forEach((c, idx) => {
+      const h = String(c || "").toLowerCase().replace(/[^a-z0-9\s/]/g, " ").replace(/\s+/g, " ").trim();
+      if (!h) return;
+      if (map.nama == null && /\bnama\b|santri|pasien/.test(h)) map.nama = idx;
+      else if (map.kelompok == null && /kelompok|unit|divisi|kelas/.test(h)) map.kelompok = idx;
+      else if (map.td == null && /\btd\b|tensi|tekanan\s*darah/.test(h)) map.td = idx;
+      else if (map.sistolik == null && /sistol/.test(h)) map.sistolik = idx;
+      else if (map.diastolik == null && /diastol/.test(h)) map.diastolik = idx;
+      else if (map.dj == null && /\bdj\b|nadi|detak|jantung|hr\b|bpm/.test(h)) map.dj = idx;
+      else if (map.bb == null && /\bbb\b|berat/.test(h)) map.bb = idx;
+      else if (map.tb == null && /\btb\b|tinggi/.test(h)) map.tb = idx;
+      else if (map.lp == null && /\blp\b|lingkar\s*perut|perut/.test(h)) map.lp = idx;
+      else if (map.sb == null && /\bsb\b|suhu|temp/.test(h)) map.sb = idx;
+    });
+    return (map.nama != null && (map.bb != null || map.tb != null || map.td != null)) ? map : null;
   };
 
   for (const line of lines) {
-    // Skip header / summary lines
-    if (/^(no\b|nama\b|rata|data pemeriksaan|rekapitulasi|catatan)/i.test(line)) continue;
     const cols = splitRowCols(line);
+    const maybeHeader = detectHeaderMap(cols);
+    if (maybeHeader) {
+      colMap = maybeHeader;
+      continue;
+    }
+    // Skip title / summary lines
+    if (/^(no\b|nama\b|rata|data pemeriksaan|rekapitulasi|catatan|antropometri)/i.test(line)) continue;
     if (cols.length < 3) {
       skippedRows.push({ line: line.slice(0, 60), reason: "Kolom kurang dari 3" });
       continue;
@@ -496,13 +544,26 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
     let kelompok = defaultKelompok;
     let nama = "";
     let tdRaw = "";
+    let sisExplicit = null;
+    let diaExplicit = null;
     let dj = null;
     let bb = null;
     let tb = null;
     let lp = null;
     let sb = null;
 
-    if (/^\d+$/.test(cols[0]) && cols.length >= 9 && /\d+\s*\/\s*\d+/.test(cols[3])) {
+    if (colMap) {
+      nama = cols[colMap.nama] || "";
+      if (colMap.kelompok != null && cols[colMap.kelompok]) kelompok = cols[colMap.kelompok];
+      if (colMap.td != null) tdRaw = cols[colMap.td] || "";
+      if (colMap.sistolik != null) sisExplicit = toNum(cols[colMap.sistolik]);
+      if (colMap.diastolik != null) diaExplicit = toNum(cols[colMap.diastolik]);
+      if (colMap.dj != null) dj = toNum(cols[colMap.dj]);
+      if (colMap.bb != null) bb = toNum(cols[colMap.bb]);
+      if (colMap.tb != null) tb = toNum(cols[colMap.tb]);
+      if (colMap.lp != null) lp = toNum(cols[colMap.lp]);
+      if (colMap.sb != null) sb = toNum(cols[colMap.sb]);
+    } else if (/^\d+$/.test(cols[0]) && cols.length >= 9 && /\d+\s*\/\s*\d+/.test(cols[3])) {
       // [No, Kelompok, Nama, TD, DJ, BB, TB, LP, SB]
       kelompok = cols[1] || defaultKelompok;
       nama = cols[2];
@@ -550,9 +611,21 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
       skippedRows.push({ line: line.slice(0, 60), reason: `TB ${tb} cm di luar rentang 40–250 cm` });
       continue;
     }
-    const td = parseTd(tdRaw);
+    const td = tdRaw
+      ? parseTd(tdRaw)
+      : (sisExplicit != null && diaExplicit != null
+          ? (sisExplicit > diaExplicit ? { sistolik: Math.round(sisExplicit), diastolik: Math.round(diaExplicit), warning: "" } : { sistolik: null, diastolik: null, warning: `TD terbalik (${sisExplicit}/${diaExplicit})` })
+          : { sistolik: null, diastolik: null, warning: "" });
+
+    const rowWarnings = [];
+    if (td.warning) rowWarnings.push(td.warning);
+    if (lp != null && (lp < 20 || lp > 200)) rowWarnings.push(`LP ${lp} diabaikan (di luar 20–200 cm)`);
+    if (dj != null && (dj < 20 || dj > 250)) rowWarnings.push(`Nadi ${dj} diabaikan (di luar 20–250 bpm)`);
+    if (sb != null && (sb < 30 || sb > 45)) rowWarnings.push(`Suhu ${sb} diabaikan (di luar 30–45°C)`);
+
     parsed.push({
       kelompok,
+      rawSpreadsheetName: nama.slice(0, 120),
       patientName: nama.slice(0, 120),
       gender: defaultGender,
       bb: Math.round(bb * 10) / 10,
@@ -561,12 +634,143 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
       sistolik: td.sistolik != null && td.sistolik >= 40 && td.sistolik <= 300 ? td.sistolik : null,
       diastolik: td.diastolik != null && td.diastolik >= 20 && td.diastolik <= 200 ? td.diastolik : null,
       nadi: dj != null && dj >= 20 && dj <= 250 ? Math.round(dj) : null,
-      suhu: sb != null && sb >= 30 && sb <= 45 ? Math.round(sb * 10) / 10 : null
+      suhu: sb != null && sb >= 30 && sb <= 45 ? Math.round(sb * 10) / 10 : null,
+      rowWarnings
     });
   }
 
   parsed.skippedRows = skippedRows;
   return parsed;
+}
+
+/**
+ * Pencocokan KETAT nama spreadsheet (termasuk nama panggilan seperti "Fino", "Ikrom", "Alif. Z")
+ * terhadap Direktori Rekam Medis (RM) aplikasi.
+ * Mengembalikan { status: 'matched' | 'ambiguous' | 'unmatched', confidence: 'exact'|'unique'|'fuzzy'|'none', patient, candidates, matchReason }
+ */
+export function matchPatientStrict(nameOrId, allRmPatients = []) {
+  const all = Array.isArray(allRmPatients) ? allRmPatients : [];
+  const raw = String(nameOrId || "").trim();
+  if (!raw) return { status: "unmatched", confidence: "none", patient: null, candidates: [], matchReason: "Nama kosong" };
+
+  const byId = all.find(p => p.id === raw);
+  if (byId) return { status: "matched", confidence: "exact", patient: byId, candidates: [byId], matchReason: "Cocok No. RM" };
+
+  const STOP_TOKENS = new Set([
+    "muhammad", "muh", "moh", "mohammad", "moch", "ahmad", "abdul", "nur", "siti", "putri",
+    "kak", "bang", "bg", "ust", "ustadz", "ustadzah", "ummi", "umi", "abi", "ibu", "pak", "bapak", "bin", "binti", "m"
+  ]);
+  const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+  const normKeepParen = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const tokens = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  const extractAliases = s => {
+    const out = [];
+    const re = /\(([^)]+)\)/g;
+    let m;
+    while ((m = re.exec(String(s || ""))) !== null) {
+      const a = normKeepParen(m[1]);
+      if (a) out.push(a);
+    }
+    return out;
+  };
+  const levenshtein1 = (a, b) => {
+    if (a === b) return 0;
+    const la = a.length;
+    const lb = b.length;
+    if (Math.abs(la - lb) > 1) return 2;
+    let i = 0, j = 0, diffs = 0;
+    while (i < la && j < lb) {
+      if (a[i] === b[j]) { i++; j++; }
+      else {
+        diffs++;
+        if (diffs > 1) return 2;
+        if (la > lb) i++;
+        else if (lb > la) j++;
+        else { i++; j++; }
+      }
+    }
+    if (i < la || j < lb) diffs++;
+    return diffs;
+  };
+
+  // Build normalized lookup profile per RM patient
+  const profiles = all.map(p => {
+    const fullStr = `${p.name || ""} ${p.biodata?.namaLengkap || ""} ${p.biodata?.namaKtp || ""} ${(p._aliasNames || []).join(" ")}`;
+    const exactKeys = new Set([
+      norm(p.name),
+      normKeepParen(p.name),
+      norm(p.biodata?.namaLengkap),
+      norm(p.biodata?.namaKtp),
+      ...extractAliases(p.name),
+      ...(p._aliasNames || []).flatMap(a => [norm(a), normKeepParen(a), ...extractAliases(a)])
+    ].filter(Boolean));
+    const tokList = Array.from(new Set([
+      ...tokens(fullStr),
+      ...extractAliases(p.name).flatMap(a => tokens(a)),
+      ...(p._aliasNames || []).flatMap(a => tokens(a))
+    ]));
+    const tokSet = new Set(tokList);
+    return { p, exactKeys, tokList, tokSet };
+  });
+
+  const nq = norm(raw);
+  const nqFull = normKeepParen(raw);
+  const qAliases = extractAliases(raw);
+  const qNoHonorific = tokens(raw).filter(t => !["kak", "bang", "bg", "ust", "ustadz", "ustadzah", "pak", "bu", "ibu", "umi", "ummi", "abi"].includes(t)).join("");
+
+  // Stage 1: Exact full name or exact RM nickname in parentheses e.g. "Fino" -> "Alfino Fahriza (Fino)", "Alif. Z" -> "Muh. Alif Zamzami (Alif. Z)"
+  const exactHits = profiles.filter(pr =>
+    (nq && pr.exactKeys.has(nq)) ||
+    (nqFull && pr.exactKeys.has(nqFull)) ||
+    (qNoHonorific && qNoHonorific.length >= 3 && pr.exactKeys.has(qNoHonorific)) ||
+    qAliases.some(a => pr.exactKeys.has(a))
+  ).map(pr => pr.p);
+  if (exactHits.length === 1) {
+    return { status: "matched", confidence: "exact", patient: exactHits[0], candidates: exactHits, matchReason: "Cocok Persis / Panggilan RM" };
+  }
+  if (exactHits.length > 1) {
+    return { status: "ambiguous", confidence: "none", patient: null, candidates: exactHits, matchReason: `Ada ${exactHits.length} pasien RM dengan nama/panggilan sama` };
+  }
+
+  // Stage 2: Significant token exact match (all non-stopword tokens match RM tokens)
+  const tqAll = tokens(raw);
+  const tqSig = tqAll.filter(t => t.length >= 2 && !STOP_TOKENS.has(t));
+  if (tqSig.length > 0) {
+    const tokenHits = profiles.filter(pr => tqSig.every(t => pr.tokSet.has(t))).map(pr => pr.p);
+    if (tokenHits.length === 1) {
+      return { status: "matched", confidence: "unique", patient: tokenHits[0], candidates: tokenHits, matchReason: "Panggilan → Nama RM" };
+    }
+    if (tokenHits.length > 1) {
+      return { status: "ambiguous", confidence: "none", patient: null, candidates: tokenHits, matchReason: `Mirip ${tokenHits.length} pasien RM — wajib pilih 1` };
+    }
+
+    // Stage 3: Single-word nickname substring inside an RM token (e.g. "Fino" in "Alfino", "Tama" in "Pratama", "Yunus" in "Yunus")
+    const mainSig = tqSig.filter(t => t.length >= 4);
+    if (mainSig.length > 0) {
+      const subHits = profiles.filter(pr =>
+        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && (pt.startsWith(t) || pt.endsWith(t) || pt.includes(t))))
+      ).map(pr => pr.p);
+      if (subHits.length === 1) {
+        return { status: "matched", confidence: "unique", patient: subHits[0], candidates: subHits, matchReason: "Panggilan (penggalan nama RM)" };
+      }
+      if (subHits.length > 1) {
+        return { status: "ambiguous", confidence: "none", patient: null, candidates: subHits, matchReason: `Penggalan nama cocok ${subHits.length} pasien RM` };
+      }
+
+      // Stage 4: Gentle typo / spelling variant (Levenshtein <= 1, e.g. "Ikrom" <-> "Ikram", "Rofik" <-> "Rofiq", "Barka" <-> "Barkah", "Royan" <-> "Royyan")
+      const fuzzyHits = profiles.filter(pr =>
+        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && levenshtein1(t, pt) <= 1))
+      ).map(pr => pr.p);
+      if (fuzzyHits.length === 1) {
+        return { status: "matched", confidence: "fuzzy", patient: fuzzyHits[0], candidates: fuzzyHits, matchReason: "Ejaan panggilan mirip (cek ulang)" };
+      }
+      if (fuzzyHits.length > 1) {
+        return { status: "ambiguous", confidence: "none", patient: null, candidates: fuzzyHits, matchReason: `Ejaan mirip ${fuzzyHits.length} pasien RM` };
+      }
+    }
+  }
+
+  return { status: "unmatched", confidence: "none", patient: null, candidates: [], matchReason: "Tidak ditemukan di Rekam Medis" };
 }
 
 // ==================== CONTROLLER ====================
@@ -806,47 +1010,8 @@ export function createImtController(deps) {
   }
 
   function matchPatientFromDirectory(nameOrId) {
-    const all = getAllRekamMedisPatients();
-    if (!nameOrId) return null;
-    const byId = all.find(p => p.id === nameOrId);
-    if (byId) return byId;
-
-    const STOP_TOKENS = new Set([
-      "muhammad", "muh", "moh", "mohammad", "moch", "ahmad", "abdul", "nur", "siti", "putri",
-      "kak", "bang", "bg", "ust", "ustadz", "ustadzah", "ummi", "abi", "ibu", "pak", "bapak", "bin", "binti"
-    ]);
-    const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
-    const tokens = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
-    const extractAlias = s => {
-      const m = String(s || "").match(/\(([^)]+)\)/);
-      return m ? norm(m[1]) : "";
-    };
-
-    const nq = norm(nameOrId);
-    const aq = extractAlias(nameOrId);
-    if (!nq) return null;
-
-    // 1. Exact full name / KTP / alias match
-    const exactHits = all.filter(p => {
-      const pn = norm(p.name);
-      const pk = norm(p.biodata?.namaLengkap || p.biodata?.namaKtp);
-      const aliases = (p._aliasNames || []).map(norm).filter(Boolean);
-      return pn === nq || (pk && pk === nq) || aliases.includes(nq) || (aq && (pn === aq || aliases.includes(aq)));
-    });
-    if (exactHits.length === 1) return exactHits[0];
-    if (exactHits.length > 1) return null; // Ambiguous — let staff select manually
-
-    // 2. Multi-token subset match (must match ALL non-stop tokens AND be uniquely 1 person!)
-    const tqAll = tokens(nameOrId);
-    const tqSig = tqAll.filter(t => t.length >= 3 && !STOP_TOKENS.has(t));
-    if (tqSig.length === 0) return null;
-
-    const tokenHits = all.filter(p => {
-      const pToks = new Set(tokens(`${p.name} ${p.biodata?.namaLengkap || ""} ${p.biodata?.namaKtp || ""} ${(p._aliasNames || []).join(" ")}`));
-      return tqSig.every(t => pToks.has(t));
-    });
-    // Only auto-link if UNIQUE match (1 person); if 2+ people share the name, NEVER guess!
-    return tokenHits.length === 1 ? tokenHits[0] : null;
+    const res = matchPatientStrict(nameOrId, getAllRekamMedisPatients());
+    return res.status === "matched" ? res.patient : null;
   }
 
   function getPersonHistory(rec) {
@@ -1040,8 +1205,8 @@ export function createImtController(deps) {
     // Always refresh RM role/divisi mapping so edits in Tab Rekam Medis reflect immediately
     rebuildMergedRecords();
 
+    imtState.filterKelompok = "semua";
     const months = getAvailableMonths();
-    const kelompokOpts = getKelompokOptions();
     const rows = getFilteredRecords();
     const allInMonth = imtState.selectedMonth === "ALL"
       ? imtState.records
@@ -1057,16 +1222,14 @@ export function createImtController(deps) {
       ? (withImtList.reduce((s, r) => s + Number(r.imt), 0) / withImtList.length).toFixed(1).replace(".", ",")
       : "-";
 
-    const sentSet = getSentSet();
-    const sentCount = rows.filter(r => sentSet.has(r.id)).length;
     const writable = canWriteClinical();
     const unsyncedArchCount = imtState.records.filter(r => r._fromArchive).length;
 
     const seedBannerHtml = (unsyncedArchCount > 0 && writable) ? `
       <div class="info-strip-soap" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
         <div>
-          <strong>📂 Arsip Excel IMT 2026 (Jan–Nov) Otomatis Termuat!</strong>
-          <div class="muted-sm">Tersedia <strong>${imtState.records.length} data IMT</strong> lintas 7 bulan (Jan, Feb, Apr, Mei, Jun, Jul, Nov 2026). ${unsyncedArchCount} data masih di arsip lokal — klik tombol untuk sinkron ke Cloud (atau langsung edit baris mana saja).</div>
+          <strong>📂 Arsip Antropometri 2026 (Jan–Nov) Otomatis Termuat!</strong>
+          <div class="muted-sm">Tersedia <strong>${imtState.records.length} data Antropometri</strong> lintas 7 bulan (Jan, Feb, Apr, Mei, Jun, Jul, Nov 2026). ${unsyncedArchCount} data masih di arsip lokal — klik tombol untuk sinkron ke Cloud.</div>
         </div>
         <button type="button" class="btn-primary" style="white-space:nowrap;" onclick="app.seedImtNovember()">☁️ Sinkron ${unsyncedArchCount} Data ke Cloud</button>
       </div>
@@ -1086,31 +1249,7 @@ export function createImtController(deps) {
       </div>
     ` : "";
 
-    const bulkActionsHtml = `
-      <div class="imt-bulk-bar">
-        <div class="imt-bulk-head">
-          <div>
-            <strong>📦 Ekspor Massal Rapor Orang Tua (${rows.length} santri terfilter)</strong>
-            <div class="muted-sm">Format tetap otomatis per santri • Menggabungkan IMT/U + TTV + Riwayat Sakit Bulan Ini + Kesimpulan GSM</div>
-          </div>
-          <div class="imt-fmt-toggle" role="group">
-            <button type="button" class="imt-fmt-btn ${imtState.reportFormat === "bulanan" ? "active" : ""}" onclick="app.setImtReportFormat('bulanan')">📅 Rapor Bulanan Lengkap</button>
-            <button type="button" class="imt-fmt-btn ${imtState.reportFormat === "pekanan" ? "active" : ""}" onclick="app.setImtReportFormat('pekanan')">📆 Update Pekanan Ringkas</button>
-          </div>
-        </div>
-        <div class="imt-bulk-btns">
-          <button type="button" class="btn-whatsapp imt-act-btn" onclick="app.setImtViewMode('queue')">📤 Antrean Kirim WA 1-per-1 (${sentCount}/${rows.length})</button>
-          <button type="button" class="btn-primary imt-act-btn" onclick="app.printImtBulkPdf()">🖨️ Cetak PDF Semua (1 Hal = 1 Santri)</button>
-          <button type="button" class="btn-secondary imt-act-btn" onclick="app.downloadImtAllWaTxt()">📥 Unduh Semua Rapor WA (.txt)</button>
-          <button type="button" class="btn-secondary imt-act-btn" onclick="app.copyImtAllWaText()">📋 Salin Semua Teks WA</button>
-          <button type="button" class="btn-secondary imt-act-btn" onclick="app.exportImtCsv()">📊 Ekspor Excel (CSV)</button>
-        </div>
-      </div>
-    `;
-
-    const bodyHtml = imtState.viewMode === "queue"
-      ? renderWaQueueList(rows, sentSet)
-      : renderImtDataCards(rows, writable);
+    const bodyHtml = renderImtDataCards(rows, writable);
 
     container.innerHTML = `
       ${seedBannerHtml}
@@ -1118,12 +1257,12 @@ export function createImtController(deps) {
       <div class="card-block" style="margin-bottom:12px;">
         <div class="imt-top-bar">
           <div>
-            <h2 style="font-size:17px;margin:0;">📏 Pemeriksaan IMT &amp; Rapor Orang Tua</h2>
-            <p class="muted-sm" style="margin:2px 0 0;">Otomatis hitung <strong>IMT/U Kemenkes RI (Permenkes No. 2/2020)</strong> dari usia NIK/TTL + deteksi dini TTV &amp; Lingkar Perut</p>
+            <h2 style="font-size:17px;margin:0;">📏 Pemeriksaan Antropometri</h2>
+            <p class="muted-sm" style="margin:2px 0 0;">Tensi, Detak Jantung, Tinggi Badan, Berat Badan, Suhu Badan, Lingkar Perut &amp; Nilai <strong>IMT/U Kemenkes RI (Permenkes No. 2/2020)</strong></p>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${writable ? `<button type="button" class="btn-primary" onclick="app.openImtModal()">+ Input Cek IMT</button>` : ""}
-            ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtImportModal()">📥 Paste Tabel Excel</button>` : ""}
+            ${writable ? `<button type="button" class="btn-primary" onclick="app.openImtModal()">+ Input Antropometri</button>` : ""}
+            ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtImportModal()">📥 Impor Spreadsheet</button>` : ""}
           </div>
         </div>
 
@@ -1153,16 +1292,10 @@ export function createImtController(deps) {
         ${distBarHtml}
       </div>
 
-      ${bulkActionsHtml}
-
       <div class="card-block">
         <div class="imt-filter-row">
           <select class="select-input imt-sel" onchange="app.selectImtMonth(this.value)">
             ${months.map(m => `<option value="${esc(m)}" ${m === imtState.selectedMonth ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`).join("")}
-          </select>
-          <select class="select-input imt-sel" onchange="app.setImtKelompokFilter(this.value)">
-            <option value="semua" ${imtState.filterKelompok === "semua" ? "selected" : ""}>Semua Kelompok</option>
-            ${kelompokOpts.map(k => `<option value="${esc(k)}" ${k === imtState.filterKelompok ? "selected" : ""}>${esc(k)}</option>`).join("")}
           </select>
           <div class="search-box" style="flex:1;min-width:190px;margin:0;">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -1178,10 +1311,6 @@ export function createImtController(deps) {
             <button type="button" class="chip ${imtState.filterCategory === "over" ? "active" : ""}" onclick="app.setImtCategoryFilter('over')">📈 Lebih/Obesitas (${overCount})</button>
             <button type="button" class="chip ${imtState.filterCategory === "flag" ? "active" : ""}" onclick="app.setImtCategoryFilter('flag')">🩺 Ada Flag (${flagCount})</button>
           </div>
-          <div class="imt-mode-pills">
-            <button type="button" class="btn-sm ${imtState.viewMode === "data" ? "btn-sm-primary" : ""}" onclick="app.setImtViewMode('data')">📋 Daftar Data</button>
-            <button type="button" class="btn-sm ${imtState.viewMode === "queue" ? "btn-sm-primary" : ""}" onclick="app.setImtViewMode('queue')">📤 Antrean WA (${sentCount}/${rows.length})</button>
-          </div>
         </div>
 
         ${bodyHtml}
@@ -1191,7 +1320,7 @@ export function createImtController(deps) {
 
   function renderImtDataCards(rows, writable) {
     if (rows.length === 0) {
-      return `<div class="empty-state" style="padding:28px 12px;">Belum ada data pemeriksaan IMT pada filter ini. Klik <strong>+ Input Cek IMT</strong> atau <strong>📥 Paste Tabel Excel</strong>.</div>`;
+      return `<div class="empty-state" style="padding:28px 12px;">Belum ada data pemeriksaan Antropometri pada filter ini. Klik <strong>+ Input Antropometri</strong> atau <strong>📥 Impor Spreadsheet</strong>.</div>`;
     }
     return `
       <div class="imt-list">
@@ -1200,7 +1329,6 @@ export function createImtController(deps) {
           const tdStr = (r.sistolik && r.diastolik) ? `${r.sistolik}/${r.diastolik}` : "-";
           const realFlags = (r.flags || []).filter(f => !/Efek AC/i.test(f));
           const acFlag = (r.flags || []).find(f => /Efek AC/i.test(f));
-          const waliHp = resolveWaliHp(r);
           const hist = getPersonHistory(r);
           const shortM = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
           const histStr = hist.length >= 2
@@ -1216,7 +1344,7 @@ export function createImtController(deps) {
                   <div class="imt-row-name">
                     <span class="imt-row-num">${idx + 1}.</span>
                     <strong>${esc(r.patientName)}</strong>
-                    ${r.patientId ? `<span class="rm-id-tag">${esc(r.patientId)}</span>` : ""}
+                    ${r.patientId ? `<span class="rm-id-tag">${esc(r.patientId)}</span>` : `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">⚠️ Belum tertaut RM</span>`}
                   </div>
                   <div class="imt-row-meta">
                     <span>🏛️ ${esc(r.kelompok || "Ashqaf")}${r.rmDivisi && r.rmDivisi !== r.kelompok ? ` • ${esc(r.rmDivisi)}` : ""}</span> •
@@ -1232,12 +1360,12 @@ export function createImtController(deps) {
               </div>
 
               <div class="imt-metrics-strip">
-                <span><strong>BB:</strong> ${fmtNumId(r.bb)} kg</span>
-                <span><strong>TB:</strong> ${r.tb != null ? `${fmtNumId(r.tb)} cm` : "<em>Belum diisi</em>"}</span>
-                <span><strong>LP:</strong> ${r.lp != null ? `${fmtNumId(r.lp)} cm` : "-"}</span>
                 <span><strong>TD:</strong> ${tdStr}</span>
-                <span><strong>Nadi:</strong> ${r.nadi != null ? `${r.nadi} bpm` : "-"}</span>
+                <span><strong>DJ:</strong> ${r.nadi != null ? `${r.nadi} bpm` : "-"}</span>
+                <span><strong>TB:</strong> ${r.tb != null ? `${fmtNumId(r.tb)} cm` : "<em>Belum diisi</em>"}</span>
+                <span><strong>BB:</strong> ${fmtNumId(r.bb)} kg</span>
                 <span><strong>Suhu:</strong> ${r.suhu != null ? `${fmtNumId(r.suhu)}°C` : "-"}</span>
+                <span><strong>LP:</strong> ${r.lp != null ? `${fmtNumId(r.lp)} cm` : "-"}</span>
               </div>
 
               ${histStr ? `<div class="muted-sm" style="margin-top:5px;color:#065F46;font-weight:600;">📈 Tren BB (${hist.length}× cek): ${esc(histStr)}</div>` : ""}
@@ -1250,13 +1378,12 @@ export function createImtController(deps) {
               ` : ""}
               ${acFlag ? `<div class="muted-sm" style="margin-top:4px;">❄️ ${esc(acFlag)}</div>` : ""}
 
-              <div class="imt-row-actions">
-                <button type="button" class="btn-sm btn-sm-wa" onclick="app.sendImtSingleWa('${esc(r.id)}')">📤 Kirim WA Wali${waliHp ? " ✓" : ""}</button>
-                <button type="button" class="btn-sm" onclick="app.openImtWaPreview('${esc(r.id)}')">👁️ Lihat Rapor</button>
-                <button type="button" class="btn-sm" onclick="app.copyImtSingleWa('${esc(r.id)}')">📋 Salin WA</button>
-                ${writable ? `<button type="button" class="btn-sm" onclick="app.openImtModal('${esc(r.id)}')">✏️ Edit</button>` : ""}
-                ${isAdmin() ? `<button type="button" class="btn-sm btn-sm-danger" onclick="app.deleteImtRecord('${esc(r.id)}')">🗑️</button>` : ""}
-              </div>
+              ${(writable || isAdmin()) ? `
+                <div class="imt-row-actions">
+                  ${writable ? `<button type="button" class="btn-sm" onclick="app.openImtModal('${esc(r.id)}')">✏️ Edit</button>` : ""}
+                  ${isAdmin() ? `<button type="button" class="btn-sm btn-sm-danger" onclick="app.deleteImtRecord('${esc(r.id)}')">🗑️ Hapus</button>` : ""}
+                </div>
+              ` : ""}
             </div>
           `;
         }).join("")}
@@ -1600,7 +1727,7 @@ export function createImtController(deps) {
     const rec = recordId ? imtState.records.find(r => r.id === recordId) : null;
     imtState.editingId = rec ? rec.id : null;
 
-    document.getElementById("imtModalTitle").textContent = rec ? "✏️ Edit Data Pemeriksaan IMT" : "📏 Input Pemeriksaan IMT Santri";
+    document.getElementById("imtModalTitle").textContent = rec ? "✏️ Edit Data Pemeriksaan Antropometri" : "📏 Input Pemeriksaan Antropometri";
     document.getElementById("imtRecordId").value = rec ? rec.id : "";
     document.getElementById("imtDate").value = rec ? rec.date : getState().todayIso;
     document.getElementById("imtPeriodType").value = rec ? rec.periodType : "bulanan";
@@ -1911,118 +2038,285 @@ export function createImtController(deps) {
     }
   }
 
-  // ==================== MODAL: BULK PASTE IMPORT FROM EXCEL ====================
+  // ==================== MODAL: STRICT SPREADSHEET IMPORT (SYNCED TO RM) ====================
 
   function openImportModal() {
     if (!canWriteClinical()) return;
     imtState.importDraftRows = [];
+    imtState.importSkippedRows = [];
     document.getElementById("imtImportDate").value = getState().todayIso;
     document.getElementById("imtImportPeriod").value = "bulanan";
-    document.getElementById("imtImportKelompok").value = IMT_KELOMPOK_PRESETS[0];
-    document.getElementById("imtImportGender").value = "L";
+    const fileEl = document.getElementById("imtImportFile");
+    if (fileEl) fileEl.value = "";
     document.getElementById("imtImportText").value = "";
     document.getElementById("imtImportPreview").innerHTML = "";
     document.getElementById("btnCommitImtImport").classList.add("hidden");
     document.getElementById("modalImtImport").classList.remove("hidden");
   }
 
+  function handleImportFile(ev) {
+    const file = ev?.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const txt = String(reader.result || "");
+      const ta = document.getElementById("imtImportText");
+      if (ta) ta.value = txt;
+      showToast(`📄 File "${file.name}" terbaca — memverifikasi ke Rekam Medis...`);
+      previewImport();
+    };
+    reader.onerror = () => showToast("❌ Gagal membaca file spreadsheet.");
+    reader.readAsText(file, "UTF-8");
+  }
+
+  function buildImportDraftItem(rawRow, date, rmPatient, matchMeta) {
+    const m = rmPatient || null;
+    const g = m?.gender === "P" || m?.gender === "L" ? m.gender : (rawRow.gender || "L");
+    const age = m ? resolvePatientAgeYears(m, date) : null;
+    const rmRole = m ? inferPondokRole(m) : normalizeLegacyKelompok(rawRow.kelompok);
+    const cls = rawRow.tb != null
+      ? classifyImt({ bb: rawRow.bb, tb: rawRow.tb, gender: g, ageYears: age, kelompok: rmRole })
+      : {
+          imt: null,
+          category: "Menunggu TB",
+          standardUsed: (age != null && age <= 4)
+            ? "IMT/U (0-4 thn)"
+            : ((age != null && age <= 18) ? "IMT/U (5-18 thn)" : (isPediatricKelompok(rmRole) ? "Menunggu Usia" : "IMT Dewasa"))
+        };
+    const flags = evaluateImtFlags({ ...rawRow, gender: g, ageYears: age });
+    const detId = m ? buildDeterministicImtId(date, m.id, m.name) : "";
+    const existsSameDate = Boolean(detId && imtState.cloudRecords.some(c => c.id === detId));
+    return {
+      ...rawRow,
+      kelompok: rmRole,
+      patientId: m?.id || "",
+      patientName: m ? m.name : rawRow.rawSpreadsheetName,
+      gender: g,
+      ageYears: age,
+      waliHp: m?.biodata?.waliHp || "",
+      imt: cls.imt,
+      imtCategory: cls.category,
+      standardUsed: cls.standardUsed,
+      flags,
+      existsSameDate,
+      matchStatus: matchMeta.status,         // 'matched' | 'ambiguous' | 'unmatched'
+      matchConfidence: matchMeta.confidence, // 'exact' | 'unique' | 'fuzzy' | 'manual' | 'none'
+      matchReason: matchMeta.matchReason || "",
+      candidates: matchMeta.candidates || [],
+      skipRow: Boolean(matchMeta.skipRow)
+    };
+  }
+
   function previewImport() {
     const raw = document.getElementById("imtImportText").value;
     const date = document.getElementById("imtImportDate").value || getState().todayIso;
-    const kelompok = document.getElementById("imtImportKelompok").value || IMT_KELOMPOK_PRESETS[0];
-    const gender = document.getElementById("imtImportGender").value || "L";
-    const rows = parseImtBulkPaste(raw, kelompok, gender);
+    const rows = parseImtBulkPaste(raw, "Ashqaf", "L");
+    const allRm = getAllRekamMedisPatients();
 
-    const enriched = rows.map(r => {
-      const m = matchPatientFromDirectory(r.patientName);
-      const g = m?.gender === "P" || m?.gender === "L" ? m.gender : r.gender;
-      const age = m ? resolvePatientAgeYears(m, date) : null;
-      const rmRole = m ? inferPondokRole(m) : normalizeLegacyKelompok(r.kelompok);
-      const cls = r.tb != null
-        ? classifyImt({ bb: r.bb, tb: r.tb, gender: g, ageYears: age, kelompok: rmRole })
-        : { imt: null, category: "Menunggu TB", standardUsed: (age != null && age <= 4) ? "IMT/U (0-4 thn)" : ((age != null && age <= 18) ? "IMT/U (5-18 thn)" : (isPediatricKelompok(rmRole) ? "Menunggu Usia" : "IMT Dewasa")) };
-      const flags = evaluateImtFlags({ ...r, gender: g, ageYears: age });
-      return {
-        ...r,
-        kelompok: rmRole,
-        patientId: m?.id || "",
-        patientName: m ? `${m.name}${m.name.toLowerCase().includes(r.patientName.toLowerCase()) ? "" : ` (${r.patientName})`}` : r.patientName,
-        gender: g,
-        ageYears: age,
-        waliHp: m?.biodata?.waliHp || "",
-        imt: cls.imt,
-        imtCategory: cls.category,
-        standardUsed: cls.standardUsed,
-        flags
-      };
+    imtState.importSkippedRows = rows.skippedRows || [];
+    imtState.importDraftRows = rows.map(r => {
+      const m = matchPatientStrict(r.rawSpreadsheetName || r.patientName, allRm);
+      return buildImportDraftItem(r, date, m.patient, {
+        status: m.status,
+        confidence: m.confidence,
+        matchReason: m.matchReason,
+        candidates: m.candidates,
+        skipRow: false
+      });
     });
 
-    imtState.importDraftRows = enriched;
+    renderImportPreviewTable();
+  }
+
+  function assignImportRm(idx, patientId) {
+    const row = imtState.importDraftRows[idx];
+    if (!row) return;
+    const date = document.getElementById("imtImportDate").value || getState().todayIso;
+    if (patientId === "__SKIP__") {
+      imtState.importDraftRows[idx] = { ...row, skipRow: true };
+      renderImportPreviewTable();
+      return;
+    }
+    if (!patientId) {
+      imtState.importDraftRows[idx] = buildImportDraftItem(row, date, null, {
+        status: "unmatched",
+        confidence: "none",
+        matchReason: "Belum dipilih dari RM",
+        candidates: row.candidates || [],
+        skipRow: false
+      });
+      renderImportPreviewTable();
+      return;
+    }
+    const rm = getAllRekamMedisPatients().find(p => p.id === patientId);
+    if (!rm) return;
+    imtState.importDraftRows[idx] = buildImportDraftItem(row, date, rm, {
+      status: "matched",
+      confidence: "manual",
+      matchReason: "Dipilih manual dari RM",
+      candidates: row.candidates || [],
+      skipRow: false
+    });
+    renderImportPreviewTable();
+  }
+
+  function toggleSkipImportRow(idx) {
+    const row = imtState.importDraftRows[idx];
+    if (!row) return;
+    imtState.importDraftRows[idx] = { ...row, skipRow: !row.skipRow };
+    renderImportPreviewTable();
+  }
+
+  function renderImportPreviewTable() {
     const box = document.getElementById("imtImportPreview");
     const btn = document.getElementById("btnCommitImtImport");
-    const skipped = rows.skippedRows || [];
+    const rows = imtState.importDraftRows || [];
+    const skipped = imtState.importSkippedRows || [];
 
-    if (enriched.length === 0) {
-      box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada baris valid yang terbaca.${skipped.length ? ` (${skipped.length} baris dilewati karena format/rentang tidak valid)` : ""} Pastikan menyalin kolom minimal <strong>Nama, BB, TB</strong> atau format Excel <strong>Nama | TD | DJ | BB | TB | LP | SB</strong>.</div>`;
+    if (rows.length === 0) {
+      box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada baris valid yang terbaca.${skipped.length ? ` (${skipped.length} baris dilewati karena format/rentang tidak valid)` : ""} Pastikan data minimal memiliki kolom <strong>Nama, BB, TB</strong> atau format <strong>Nama | TD | DJ | BB | TB | LP | SB</strong>.</div>`;
       btn.classList.add("hidden");
       return;
     }
 
-    const unmatchedCount = enriched.filter(x => !x.patientId).length;
+    const allRmSorted = [...getAllRekamMedisPatients()].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    // Detect duplicate RM IDs within the same spreadsheet batch (strict accuracy guard!)
+    const idCountMap = new Map();
+    rows.forEach(r => {
+      if (!r.skipRow && r.patientId) {
+        idCountMap.set(r.patientId, (idCountMap.get(r.patientId) || 0) + 1);
+      }
+    });
+
+    const activeRows = rows.filter(r => !r.skipRow);
+    const readyRows = activeRows.filter(r => r.patientId && (idCountMap.get(r.patientId) || 0) === 1);
+    const unresolvedRows = activeRows.filter(r => !r.patientId);
+    const dupRmRows = activeRows.filter(r => r.patientId && (idCountMap.get(r.patientId) || 0) > 1);
+    const fuzzyRows = activeRows.filter(r => r.matchConfidence === "fuzzy");
+    const skippedByUser = rows.filter(r => r.skipRow).length;
+
+    const blockedCount = unresolvedRows.length + dupRmRows.length;
+    const canCommit = readyRows.length > 0 && blockedCount === 0;
+
     box.innerHTML = `
-      <div class="wa-cc-block is-ok" style="margin-bottom:8px;">
-        ✅ Terbaca <strong>${enriched.length} santri</strong> (${enriched.filter(x => x.patientId).length} cocok unik dengan Direktori RM &amp; usia NIK${unmatchedCount ? `; <strong>${unmatchedCount} belum tertaut RM</strong> — bisa ditautkan manual setelah simpan` : ""}).
+      <div class="wa-cc-block ${canCommit ? "is-ok" : "is-warn"}" style="margin-bottom:8px;">
+        ${canCommit
+          ? `✅ <strong>${readyRows.length} baris 100% terverifikasi ke Rekam Medis!</strong>${skippedByUser ? ` (${skippedByUser} baris dilewati)` : ""}${fuzzyRows.length ? ` • <em>${fuzzyRows.length} cocok ejaan mirip — silakan sekilas pastikan sudah tepat.</em>` : ""}`
+          : `🛑 <strong>Validasi Ketat RM:</strong> ${readyRows.length} siap simpan • ${unresolvedRows.length ? `<strong>${unresolvedRows.length} belum cocok/ambigu</strong>` : ""}${dupRmRows.length ? ` • <strong>${dupRmRows.length} duplikat RM di file ini</strong>` : ""}. Pilih pasien RM yang tepat atau tandai <strong>Lewati</strong> sebelum menyimpan.`
+        }
       </div>
-      ${skipped.length ? `<div class="wa-cc-block is-warn" style="margin-bottom:8px;">⚠️ <strong>${skipped.length} baris dilewati</strong> karena angka/format di luar batas: ${skipped.slice(0, 3).map(s => `<code>${esc(s.line)}</code> (${esc(s.reason)})`).join("; ")}${skipped.length > 3 ? " ..." : ""}</div>` : ""}
-      <div style="max-height:220px;overflow:auto;border:1px solid #E2E8F0;border-radius:8px;">
-        <table class="fin-table" style="font-size:11.5px;">
-          <thead><tr><th>#</th><th>Nama (RM)</th><th>Usia</th><th>BB/TB</th><th>IMT</th><th>Kategori</th></tr></thead>
+      ${skipped.length ? `<div class="wa-cc-block is-warn" style="margin-bottom:8px;">⚠️ <strong>${skipped.length} baris dilewati otomatis</strong> karena angka/format di luar batas: ${skipped.slice(0, 3).map(s => `<code>${esc(s.line)}</code> (${esc(s.reason)})`).join("; ")}${skipped.length > 3 ? " ..." : ""}</div>` : ""}
+      <div style="max-height:310px;overflow:auto;border:1px solid #E2E8F0;border-radius:10px;">
+        <table class="fin-table" style="font-size:11.5px;min-width:620px;">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Nama di Spreadsheet</th>
+              <th style="min-width:230px;">Verifikasi Data RM (Wajib Cocok)</th>
+              <th>TD / DJ / Suhu</th>
+              <th>BB / TB / LP</th>
+              <th>IMT</th>
+            </tr>
+          </thead>
           <tbody>
-            ${enriched.map((x, i) => `
-              <tr>
-                <td>${i + 1}</td>
-                <td><strong>${esc(x.patientName)}</strong> ${x.patientId ? `<span class="rm-id-tag">${esc(x.patientId)}</span>` : `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">⚠️ Belum tertaut RM</span>`}</td>
-                <td>${x.ageYears != null ? `${x.ageYears} th` : "-"}</td>
-                <td>${x.bb}/${x.tb ?? "-"}</td>
-                <td><strong>${x.imt != null ? fmtNumId(x.imt) : "-"}</strong></td>
-                <td>${esc(x.imtCategory)}</td>
-              </tr>
-            `).join("")}
+            ${rows.map((x, i) => {
+              const isDup = !x.skipRow && x.patientId && (idCountMap.get(x.patientId) || 0) > 1;
+              const candIds = new Set((x.candidates || []).map(c => c.id));
+              const badgeHtml = x.skipRow
+                ? `<span class="badge-soft" style="background:#E2E8F0;color:#475569;font-size:10px;">⛔ Dilewati</span>`
+                : isDup
+                  ? `<span class="badge-soft" style="background:#FEE2E2;color:#B91C1C;font-size:10px;">⚠️ Duplikat RM di tabel</span>`
+                  : x.patientId
+                    ? (x.matchConfidence === "fuzzy"
+                        ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">🟡 ${esc(x.matchReason)}</span>`
+                        : `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:10px;">✅ ${esc(x.matchReason)}</span>`)
+                    : (x.matchStatus === "ambiguous"
+                        ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">⚠️ ${esc(x.matchReason)}</span>`
+                        : `<span class="badge-soft" style="background:#FEE2E2;color:#B91C1C;font-size:10px;">❌ ${esc(x.matchReason)}</span>`);
+
+              const selectVal = x.skipRow ? "__SKIP__" : (x.patientId || "");
+              const tdStr = (x.sistolik && x.diastolik) ? `${x.sistolik}/${x.diastolik}` : "-";
+
+              return `
+                <tr style="${x.skipRow ? "opacity:0.5;background:#F8FAFC;" : (!x.patientId || isDup ? "background:#FEF2F2;" : "")}">
+                  <td>${i + 1}</td>
+                  <td>
+                    <strong>${esc(x.rawSpreadsheetName || x.patientName)}</strong>
+                    ${x.existsSameDate && !x.skipRow ? `<div style="font-size:10px;color:#0369A1;">🔄 Update data tgl sama</div>` : ""}
+                    ${(x.rowWarnings || []).length ? `<div style="font-size:10px;color:#B45309;">⚠️ ${esc(x.rowWarnings.join("; "))}</div>` : ""}
+                  </td>
+                  <td>
+                    <div style="margin-bottom:4px;">${badgeHtml}</div>
+                    <select class="select-input" style="font-size:11.5px;padding:5px 7px;width:100%;" onchange="app.assignImtImportRm(${i}, this.value)">
+                      <option value="">-- Pilih Pasien dari Rekam Medis --</option>
+                      <option value="__SKIP__" ${selectVal === "__SKIP__" ? "selected" : ""}>⛔ Lewati baris ini (jangan impor)</option>
+                      ${(x.candidates || []).length > 0 ? `
+                        <optgroup label="⭐ Kandidat Paling Mirip">
+                          ${x.candidates.map(c => `<option value="${esc(c.id)}" ${selectVal === c.id ? "selected" : ""}>${esc(c.name)} (${esc(c.id)})</option>`).join("")}
+                        </optgroup>
+                      ` : ""}
+                      <optgroup label="📋 Semua Direktori Rekam Medis">
+                        ${allRmSorted.filter(c => !candIds.has(c.id)).map(c => `<option value="${esc(c.id)}" ${selectVal === c.id ? "selected" : ""}>${esc(c.name)} (${esc(c.id)})</option>`).join("")}
+                      </optgroup>
+                    </select>
+                    ${x.patientId && !x.skipRow ? `<div class="muted-sm" style="font-size:10.5px;margin-top:2px;">${esc(x.patientId)} • ${x.gender === "P" ? "P" : "L"}${x.ageYears != null ? ` • ${x.ageYears} thn` : " • Usia belum di RM"} • ${esc(x.kelompok)}</div>` : ""}
+                  </td>
+                  <td class="mono" style="font-size:11px;">${tdStr}<br/>DJ ${x.nadi ?? "-"} • ${x.suhu != null ? `${fmtNumId(x.suhu)}°` : "-"}</td>
+                  <td class="mono" style="font-size:11px;">BB ${fmtNumId(x.bb)}<br/>TB ${x.tb ?? "-"} • LP ${x.lp ?? "-"}</td>
+                  <td><strong>${x.imt != null ? fmtNumId(x.imt) : "-"}</strong><div style="font-size:10px;color:#475569;">${esc(x.imtCategory)}</div></td>
+                </tr>
+              `;
+            }).join("")}
           </tbody>
         </table>
       </div>
     `;
-    btn.textContent = `☁️ Simpan ${enriched.length} Data IMT ke Cloud`;
+
     btn.classList.remove("hidden");
+    btn.disabled = !canCommit;
+    btn.textContent = canCommit
+      ? `☁️ Simpan ${readyRows.length} Data Antropometri ke Cloud`
+      : `🔒 Selesaikan ${blockedCount} Baris RM Dulu`;
   }
 
   async function commitImport() {
     if (!canWriteClinical() || imtState.importDraftRows.length === 0) return;
+    const activeRows = imtState.importDraftRows.filter(r => !r.skipRow);
+    if (activeRows.length === 0) {
+      showToast("⚠️ Semua baris ditandai lewati — tidak ada data untuk disimpan.");
+      return;
+    }
+    const idCounts = new Map();
+    activeRows.forEach(r => { if (r.patientId) idCounts.set(r.patientId, (idCounts.get(r.patientId) || 0) + 1); });
+    const hasInvalid = activeRows.some(r => !r.patientId || (idCounts.get(r.patientId) || 0) > 1);
+    if (hasInvalid) {
+      showToast("🛑 Masih ada baris yang belum cocok RM atau duplikat. Verifikasi dulu sebelum simpan.");
+      renderImportPreviewTable();
+      return;
+    }
+
     const btn = document.getElementById("btnCommitImtImport");
     btn.disabled = true;
     try {
       const date = document.getElementById("imtImportDate").value || getState().todayIso;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Tanggal cek harus berformat YYYY-MM-DD.");
       const monthId = date.slice(0, 7);
       const periodType = document.getElementById("imtImportPeriod").value === "pekanan" ? "pekanan" : "bulanan";
       const email = getState().profile?.email || "petugas@gsm";
       const nowIso = new Date().toISOString();
       const cloudById = new Map(imtState.cloudRecords.map(r => [r.id, r]));
-      const rowsToCommit = imtState.importDraftRows;
 
-      // Chunk writes at 400 ops (Firestore max 500) & use deterministic date+student ID so re-importing never creates duplicates!
-      for (let i = 0; i < rowsToCommit.length; i += 400) {
-        const chunk = rowsToCommit.slice(i, i + 400);
+      // Chunk writes at 400 ops (Firestore max 500) & use deterministic date+RM ID so re-importing never creates duplicates!
+      for (let i = 0; i < activeRows.length; i += 400) {
+        const chunk = activeRows.slice(i, i + 400);
         const batch = writeBatch(db);
-        const seenBatchIds = new Set();
-        chunk.forEach((r, idx) => {
-          let id = buildDeterministicImtId(date, r.patientId, r.patientName);
-          if (seenBatchIds.has(id)) id = `${id}-${idx + 1}`.slice(0, 80);
-          seenBatchIds.add(id);
+        chunk.forEach((r) => {
+          const id = buildDeterministicImtId(date, r.patientId, r.patientName);
           const prevCloud = cloudById.get(id);
           batch.set(doc(db, "imtRecords", id), {
             id, date, monthId, periodType,
             kelompok: r.kelompok,
-            patientId: r.patientId || "",
+            patientId: r.patientId,
             patientName: r.patientName.slice(0, 120),
             gender: r.gender,
             ageYears: r.ageYears ?? null,
@@ -2046,16 +2340,27 @@ export function createImtController(deps) {
         });
         await batch.commit();
       }
-      const total = imtState.importDraftRows.length;
+      const total = activeRows.length;
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "imt",
+          docId: `import-${date}`,
+          action: "import",
+          summary: `Impor ketat Spreadsheet Antropometri (${date}): ${total} santri terverifikasi RM`,
+          before: null,
+          after: { count: total, date, periodType }
+        });
+      }
       imtState.selectedMonth = monthId;
       imtState.monthAutoPicked = true;
       imtState.importDraftRows = [];
+      imtState.importSkippedRows = [];
       closeModal("modalImtImport");
       render();
-      showToast(`✅ ${total} data pemeriksaan IMT berhasil disimpan ke Cloud!`);
+      showToast(`✅ ${total} data Antropometri terverifikasi RM berhasil disimpan ke Cloud!`);
     } catch (err) {
-      console.error("Bulk IMT commit error:", err);
-      showToast("❌ Gagal menyimpan impor IMT: " + err.message);
+      console.error("Bulk Antropometri commit error:", err);
+      showToast("❌ Gagal menyimpan impor Antropometri: " + err.message);
     } finally {
       btn.disabled = false;
     }
@@ -2095,6 +2400,9 @@ export function createImtController(deps) {
     printBulkPdf,
     exportCsv,
     openImportModal,
+    handleImportFile,
+    assignImportRm,
+    toggleSkipImportRow,
     previewImport,
     commitImport
   };

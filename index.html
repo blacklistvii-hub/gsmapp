@@ -124,7 +124,7 @@
         <div class="rm-subtabs no-print" role="tablist" style="margin-bottom:12px;">
           <button type="button" id="btnDashSubSakit" class="rm-subtab-btn active" onclick="app.setDashSubTab('sakit')">🩺 Data Sakit <span id="dashBadgeSakit" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
           <button type="button" id="btnDashSubRehab" class="rm-subtab-btn" onclick="app.setDashSubTab('rehab')">🦴 Fisioterapi &amp; Kronis <span id="dashBadgeRehab" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
-          <button type="button" id="btnDashSubImt" class="rm-subtab-btn" onclick="app.setDashSubTab('imt')">📏 Cek IMT <span id="dashBadgeImt" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
+          <button type="button" id="btnDashSubImt" class="rm-subtab-btn" onclick="app.setDashSubTab('imt')">📏 Antropometri <span id="dashBadgeImt" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
         </div>
 
         <div id="dashPanelSakit">
@@ -232,7 +232,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
               <div>
                 <h2 style="font-size:17px;margin:0;">🗂️ Rekam Medis Terpadu (RME — Acuan Data Pondok)</h2>
-                <p class="muted-sm" style="margin:2px 0 0;">Cari <strong>Nama</strong> atau <strong>No. RM</strong> untuk melihat satu profil lengkap: <strong>Biodata, Riwayat Sakit, Pemeriksaan IMT, Fisioterapi, Cek GCU, Uji Lab, &amp; Rujukan RS/Puskesmas</strong></p>
+                <p class="muted-sm" style="margin:2px 0 0;">Cari <strong>Nama</strong> atau <strong>No. RM</strong> untuk melihat satu profil lengkap: <strong>Biodata, Riwayat Sakit, Antropometri (IMT), Fisioterapi, Cek GCU, Uji Lab, &amp; Rujukan RS/Puskesmas</strong></p>
               </div>
               <span class="badge-soft" id="rmTotalDirectoryBadge">0 Rekam Medis</span>
             </div>
@@ -2011,8 +2011,8 @@
     <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
       <div class="modal-header">
         <div>
-          <h3 id="imtModalTitle">📏 Input Pemeriksaan IMT Santri</h3>
-          <div class="muted-sm">Otomatis hitung IMT/U (Permenkes No. 2/2020) &amp; siapkan rapor orang tua</div>
+          <h3 id="imtModalTitle">📏 Input Pemeriksaan Antropometri</h3>
+          <div class="muted-sm">Tensi, Detak Jantung, TB, BB, Suhu, Lingkar Perut &amp; Nilai IMT/U Kemenkes RI (Permenkes No. 2/2020)</div>
         </div>
         <button class="close-x" onclick="app.closeModal('modalImtRecord')">×</button>
       </div>
@@ -2127,7 +2127,7 @@
         <div class="modal-footer" style="flex-wrap:wrap;gap:6px;">
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalImtRecord')">Batal</button>
           <button type="button" id="btnSaveImtAndNext" class="btn-secondary" onclick="app.submitImtRecord(event, true)">⚡ Simpan &amp; Input Berikutnya</button>
-          <button type="submit" id="btnSaveImtRecord" class="btn-primary">☁️ Simpan IMT</button>
+          <button type="submit" id="btnSaveImtRecord" class="btn-primary">☁️ Simpan Antropometri</button>
         </div>
       </form>
     </div>
@@ -2157,54 +2157,46 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: PASTE IMPOR MASSAL TABEL EXCEL IMT ==================== -->
+  <!-- ==================== MODAL: IMPOR SPREADSHEET ANTROPOMETRI KETAT KE RM ==================== -->
   <div id="modalImtImport" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalImtImport')">
-    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:680px;">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:780px;">
       <div class="modal-header">
         <div>
-          <h3>📥 Impor Massal Tabel IMT (Copy-Paste dari Excel / Sheets)</h3>
-          <div class="muted-sm">Salin baris dari Excel (Nama | TD | DJ | BB | TB | LP | SB) → otomatis cocokkan RM, usia NIK, &amp; hitung IMT/U</div>
+          <h3>📥 Impor Antropometri dari Spreadsheet</h3>
+          <div class="muted-sm">Upload CSV/TSV atau copy-paste Google Sheets / Excel — verifikasi ketat nama panggilan ke Rekam Medis (RM)</div>
         </div>
         <button class="close-x" onclick="app.closeModal('modalImtImport')">×</button>
       </div>
       <div class="modal-body">
         <div class="two-col">
           <div class="form-group">
-            <label>Tanggal Cek</label>
-            <input type="date" id="imtImportDate" />
+            <label>Tanggal Cek *</label>
+            <input type="date" id="imtImportDate" onchange="if(document.getElementById('imtImportText').value.trim()) app.previewImtImport()" />
           </div>
           <div class="form-group">
-            <label>Jenis Laporan</label>
+            <label>Jenis Pemeriksaan</label>
             <select id="imtImportPeriod">
               <option value="bulanan">📅 Cek Bulanan</option>
               <option value="pekanan">📆 Cek Pekanan</option>
             </select>
           </div>
         </div>
-        <div class="two-col">
-          <div class="form-group">
-            <label>Kelompok Default</label>
-            <input type="text" id="imtImportKelompok" list="imtKelompokDatalist" placeholder="Contoh: Maryam College" />
-          </div>
-          <div class="form-group">
-            <label>Jenis Kelamin Default</label>
-            <select id="imtImportGender">
-              <option value="L">Laki-laki</option>
-              <option value="P">Perempuan</option>
-            </select>
-          </div>
+        <div class="form-group" style="background:#F8FAFC;padding:10px;border-radius:10px;border:1px dashed #CBD5E1;">
+          <label>📂 Opsi 1 — Upload File dari Google Sheets / Excel (.csv / .tsv)</label>
+          <input type="file" id="imtImportFile" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" onchange="app.handleImtImportFile(event)" />
+          <div class="muted-sm" style="margin-top:4px;">Di Google Sheets: <strong>File → Download → Comma Separated Values (.csv)</strong> atau langsung copy-paste tabel di bawah.</div>
         </div>
         <div class="form-group">
-          <label>Tempel Baris Data Excel di Sini (Tab / Koma / Titik Koma):</label>
-          <textarea id="imtImportText" class="wa-quick-textarea" rows="7" placeholder="Contoh copy-paste dari Excel:&#10;Alif. Z	119/66	96	46	158	68.9	35.9&#10;Fino	155/65	65	40	148.5	68	36.6"></textarea>
+          <label>📋 Opsi 2 — Copy-Paste Langsung dari Spreadsheet (Nama | TD | DJ | BB | TB | LP | SB):</label>
+          <textarea id="imtImportText" class="wa-quick-textarea" rows="6" placeholder="Contoh copy-paste dari Google Sheets / Excel (boleh pakai header atau langsung baris data):&#10;Nama&#9;TD&#9;DJ&#9;BB&#9;TB&#9;LP&#9;SB&#10;Fino&#9;155/65&#9;65&#9;40&#9;148,5&#9;68&#9;36,6&#10;Alif. Z&#9;119/66&#9;96&#9;46&#9;158&#9;68,9&#9;35,9"></textarea>
         </div>
         <div style="margin-bottom:10px;">
-          <button type="button" class="btn-secondary" onclick="app.previewImtImport()">🔎 Cek &amp; Preview Hasil IMT/U</button>
+          <button type="button" class="btn-secondary" onclick="app.previewImtImport()">🔎 Cek &amp; Verifikasi Ketat ke Data RM</button>
         </div>
         <div id="imtImportPreview"></div>
         <div class="modal-footer" style="margin-top:12px;">
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalImtImport')">Batal</button>
-          <button type="button" id="btnCommitImtImport" class="btn-primary hidden" onclick="app.commitImtImport()">☁️ Simpan Semua ke Cloud</button>
+          <button type="button" id="btnCommitImtImport" class="btn-primary hidden" onclick="app.commitImtImport()">☁️ Simpan Data Antropometri</button>
         </div>
       </div>
     </div>
@@ -2676,6 +2668,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=71"></script>
+  <script type="module" src="app.js?v=72"></script>
 </body>
 </html>
