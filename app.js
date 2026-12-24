@@ -70,7 +70,7 @@ import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=67";
-import { createRehabController } from "./rehab-ui.js?v=70";
+import { createRehabController } from "./rehab-ui.js?v=71";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -8271,6 +8271,8 @@ window.app = {
   openRehabProgramForPatient: (pid) => rehabCtrl.openProgramForPatient(pid),
   selectRehabMonth: (m) => rehabCtrl.selectMonth(m),
   setRehabStatusFilter: (f) => rehabCtrl.setStatusFilter(f),
+  toggleRehabReminders: () => rehabCtrl.toggleReminders(),
+  setRehabReminderFilter: (f) => rehabCtrl.setReminderFilter(f),
   toggleRehabHistory: (pid) => rehabCtrl.toggleHistory(pid),
   setRehabHistoryFilter: (f) => rehabCtrl.setHistoryFilter(f),
   openRehabProgramModal: (id, preset) => rehabCtrl.openProgramModal(id, preset),

@@ -447,6 +447,8 @@ export function createRehabController(deps) {
     logs: [],
     selectedMonth: getState().todayIso.slice(0, 7),
     filterStatus: "aktif", // 'aktif' | 'semua' | 'selesai'
+    remindersExpanded: false,
+    reminderFilter: "all", // 'all' | 'gcu' | 'lab' | 'fisio'
     expandedProgramId: null,
     historyTypeFilter: "all", // 'all' | 'fisio' | 'gcu' | 'lab'
     editingProgramId: null,
@@ -660,25 +662,106 @@ export function createRehabController(deps) {
     const totalFisioMonth = progWithStats.reduce((s, x) => s + x.st.fisioThisMonth, 0);
     const totalGcuLabMonth = progWithStats.reduce((s, x) => s + x.st.gcuThisMonth + x.st.labThisMonth, 0);
 
-    const urgentAlerts = [];
+    const groupedReminders = [];
+    let gcuAlertCount = 0;
+    let labAlertCount = 0;
+    let fisioAlertCount = 0;
+    let hasUrgentAny = false;
+
     progWithStats.forEach(({ prog, st }) => {
       if (prog.status === "selesai") return;
-      if (st.gcuStatus === "due" || st.gcuStatus === "soon") urgentAlerts.push({ prog, kind: "gcu", urgent: st.gcuStatus === "due", msg: `🩸 ${prog.patientName}: ${st.gcuMessage}` });
-      if (st.labStatus === "due" || st.labStatus === "soon") urgentAlerts.push({ prog, kind: "lab", urgent: st.labStatus === "due", msg: `🧪 ${prog.patientName}: ${st.labMessage}` });
-      if (st.fisioWeekStatus === "behind") urgentAlerts.push({ prog, kind: "fisio", urgent: false, msg: `🦴 ${prog.patientName}: ${st.fisioMessage}` });
+      const items = [];
+      if (st.gcuStatus === "due" || st.gcuStatus === "soon") {
+        const urgent = st.gcuStatus === "due";
+        if (urgent) hasUrgentAny = true;
+        gcuAlertCount += 1;
+        items.push({
+          kind: "gcu",
+          urgent,
+          shortLabel: urgent ? "🩸 GCU" : "🩸 GCU dekat",
+          fullMsg: st.gcuMessage
+        });
+      }
+      if (st.labStatus === "due" || st.labStatus === "soon") {
+        const urgent = st.labStatus === "due";
+        if (urgent) hasUrgentAny = true;
+        labAlertCount += 1;
+        items.push({
+          kind: "lab",
+          urgent,
+          shortLabel: urgent ? "🧪 Lab" : `🧪 Lab tgl ${st.labDueDay}`,
+          fullMsg: st.labMessage
+        });
+      }
+      if (st.fisioWeekStatus === "behind") {
+        fisioAlertCount += 1;
+        items.push({
+          kind: "fisio",
+          urgent: false,
+          shortLabel: `🦴 ${st.fisioThisWeek}/${st.targetWeek}`,
+          fullMsg: st.fisioMessage
+        });
+      }
+      if (items.length) {
+        groupedReminders.push({ prog, st, items, hasUrgent: items.some(i => i.urgent) });
+      }
     });
 
-    const alertsHtml = urgentAlerts.length ? `
-      <div class="card-block" style="margin-bottom:12px;border-left:4px solid #DC2626;background:#FEF2F2;">
-        <div style="font-weight:800;font-size:13px;color:#991B1B;margin-bottom:6px;">🔔 Pengingat Fisioterapi &amp; Kontrol Kronis (${urgentAlerts.length} jadwal)</div>
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${urgentAlerts.map(a => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;padding:8px 10px;border-radius:8px;border:1px solid ${a.urgent ? "#FECACA" : "#FDE68A"};font-size:12.5px;">
-              <span>${esc(a.msg)}</span>
-              ${writable ? `<button type="button" class="btn-sm ${a.urgent ? "btn-sm-primary" : ""}" onclick="${a.kind === "fisio" ? `app.openRehabFisioModal('${esc(a.prog.id)}')` : `app.openRehabGcuLabModal('${esc(a.prog.id)}', '${a.kind}')`}">${a.kind === "fisio" ? "+ Catat Fisio" : (a.kind === "gcu" ? "+ Input Cek GCU" : "+ Input Uji Lab")}</button>` : ""}
-            </div>
-          `).join("")}
+    const filteredReminders = groupedReminders.filter(g =>
+      rState.reminderFilter === "all" || g.items.some(i => i.kind === rState.reminderFilter)
+    );
+
+    const summaryPills = [
+      gcuAlertCount ? `<span class="rehab-rem-pill is-due">🩸 ${gcuAlertCount} GCU</span>` : "",
+      labAlertCount ? `<span class="rehab-rem-pill is-soon">🧪 ${labAlertCount} Lab</span>` : "",
+      fisioAlertCount ? `<span class="rehab-rem-pill is-fisio">🦴 ${fisioAlertCount} Fisio</span>` : ""
+    ].filter(Boolean).join("");
+
+    const alertsHtml = groupedReminders.length ? `
+      <div class="rehab-rem-box ${hasUrgentAny ? "is-urgent" : ""}">
+        <div class="rehab-rem-bar" onclick="app.toggleRehabReminders()" role="button" tabindex="0">
+          <div class="rehab-rem-left">
+            <strong class="rehab-rem-title">🔔 Pengingat (${groupedReminders.length} pasien)</strong>
+            <div class="rehab-rem-summary">${summaryPills}</div>
+          </div>
+          <span class="rehab-rem-toggle">${rState.remindersExpanded ? "Tutup ▴" : "Rincian ▾"}</span>
         </div>
+        ${rState.remindersExpanded ? `
+          <div class="rehab-rem-body">
+            <div class="rehab-rem-filters">
+              <button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "all" ? "active" : ""}" onclick="app.setRehabReminderFilter('all')">Semua (${groupedReminders.length})</button>
+              ${gcuAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "gcu" ? "active" : ""}" onclick="app.setRehabReminderFilter('gcu')">🩸 GCU (${gcuAlertCount})</button>` : ""}
+              ${labAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "lab" ? "active" : ""}" onclick="app.setRehabReminderFilter('lab')">🧪 Lab (${labAlertCount})</button>` : ""}
+              ${fisioAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "fisio" ? "active" : ""}" onclick="app.setRehabReminderFilter('fisio')">🦴 Fisio (${fisioAlertCount})</button>` : ""}
+            </div>
+            <div class="rehab-rem-list">
+              ${filteredReminders.map(g => {
+                const visItems = rState.reminderFilter === "all"
+                  ? g.items
+                  : g.items.filter(i => i.kind === rState.reminderFilter);
+                return `
+                  <div class="rehab-rem-row">
+                    <div class="rehab-rem-person">
+                      <strong class="rehab-rem-name">${esc(g.prog.patientName)}</strong>
+                      <div class="rehab-rem-tags">
+                        ${visItems.map(it => `<span class="rehab-rem-pill ${it.urgent ? "is-due" : (it.kind === "fisio" ? "is-fisio" : "is-soon")}" title="${esc(it.fullMsg)}">${esc(it.shortLabel)}</span>`).join("")}
+                      </div>
+                    </div>
+                    ${writable ? `
+                      <div class="rehab-rem-acts">
+                        ${visItems.map(it => `
+                          <button type="button" class="rehab-rem-act ${it.urgent ? "is-primary" : ""}" title="${esc(it.fullMsg)}" onclick="${it.kind === "fisio" ? `app.openRehabFisioModal('${esc(g.prog.id)}')` : `app.openRehabGcuLabModal('${esc(g.prog.id)}', '${it.kind}')`}">
+                            ${it.kind === "fisio" ? "+ Fisio" : (it.kind === "gcu" ? "+ GCU" : "+ Lab")}
+                          </button>
+                        `).join("")}
+                      </div>
+                    ` : ""}
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        ` : ""}
       </div>
     ` : "";
 
@@ -1494,6 +1577,8 @@ export function createRehabController(deps) {
     openProgramForPatient,
     selectMonth: (m) => { rState.selectedMonth = m; render(); },
     setStatusFilter: (f) => { rState.filterStatus = f; render(); },
+    toggleReminders: () => { rState.remindersExpanded = !rState.remindersExpanded; render(); },
+    setReminderFilter: (f) => { rState.reminderFilter = f; rState.remindersExpanded = true; render(); },
     toggleHistory: (pid) => { rState.expandedProgramId = rState.expandedProgramId === pid ? null : pid; rState.historyTypeFilter = "all"; render(); },
     setHistoryFilter: (f) => { rState.historyTypeFilter = f; render(); },
     openProgramModal,

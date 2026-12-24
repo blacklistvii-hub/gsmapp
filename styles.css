@@ -3655,6 +3655,177 @@ button, select, input, textarea {
   opacity: 0.85;
 }
 
+/* ==================== MINIMALIST REHAB REMINDER BAR ==================== */
+.rehab-rem-box {
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  border-left: 4px solid #D97706;
+  border-radius: 12px;
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+.rehab-rem-box.is-urgent {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  border-left-color: #DC2626;
+}
+.rehab-rem-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.rehab-rem-bar:hover {
+  background: rgba(255, 255, 255, 0.45);
+}
+.rehab-rem-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.rehab-rem-title {
+  font-size: 12.5px;
+  color: #92400E;
+  white-space: nowrap;
+}
+.rehab-rem-box.is-urgent .rehab-rem-title {
+  color: #991B1B;
+}
+.rehab-rem-summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.rehab-rem-toggle {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 99px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+.rehab-rem-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.rehab-rem-pill.is-due {
+  background: #FEE2E2;
+  color: #B91C1C;
+  border: 1px solid #FCA5A5;
+}
+.rehab-rem-pill.is-soon {
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FCD34D;
+}
+.rehab-rem-pill.is-fisio {
+  background: #E0F2FE;
+  color: #0369A1;
+  border: 1px solid #7DD3FC;
+}
+.rehab-rem-body {
+  border-top: 1px solid rgba(203, 213, 225, 0.6);
+  background: #FFFFFF;
+  padding: 8px 10px;
+}
+.rehab-rem-filters {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+.rehab-rem-fbtn {
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #475569;
+  border-radius: 99px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rehab-rem-fbtn.active {
+  background: #0F172A;
+  border-color: #0F172A;
+  color: #FFFFFF;
+}
+.rehab-rem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.rehab-rem-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  background: #F8FAFC;
+}
+.rehab-rem-person {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.rehab-rem-name {
+  font-size: 12.5px;
+  color: #0F172A;
+}
+.rehab-rem-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.rehab-rem-acts {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.rehab-rem-act {
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #334155;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rehab-rem-act:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.rehab-rem-act.is-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+.rehab-rem-act.is-primary:hover {
+  opacity: 0.9;
+  color: #FFFFFF;
+}
+
 .cppt-flow-grid {
   display: grid;
   grid-template-columns: 1fr;
