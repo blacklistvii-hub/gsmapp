@@ -71,6 +71,7 @@ import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=72";
 import { createRehabController } from "./rehab-ui.js?v=74";
+import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -523,6 +524,23 @@ const imtCtrl = createImtController({
   }
 });
 
+const jobdeskCtrl = createJobdeskController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
+  getState: () => state,
+  isAdmin,
+  canWriteClinical,
+  showToast,
+  closeModal,
+  onJobdeskChanged: () => {
+    const pCount = jobdeskCtrl.getPendingLeaveCount();
+    const sb = document.getElementById("sideBadgeIzin");
+    if (sb) {
+      sb.textContent = String(pCount);
+      sb.classList.toggle("hidden", pCount === 0);
+    }
+  }
+});
+
 function addDaysIso(iso, deltaDays) {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
@@ -733,6 +751,7 @@ function cleanupListeners() {
   p3aiCtrl.cleanup();
   imtCtrl.cleanup();
   rehabCtrl.cleanup();
+  jobdeskCtrl.cleanup();
 }
 
 // ==================== LIVE ONLINE PRESENCE (ALA GOOGLE SHEETS) ====================
@@ -747,7 +766,8 @@ function getPresenceTabLabel(tab = state.currentTab) {
     wa: "Tab Lapor WA",
     rekap: "Tab Raker",
     finance: "Tab Finance",
-    p3ai: "Tab P3AI"
+    p3ai: "Tab P3AI",
+    jobdesk: "Tab Absensi & Jobdesk"
   }[tab] || "GSM Workspace";
 }
 
@@ -986,6 +1006,7 @@ async function handleSignedInUser(user) {
     if (deepTab === "rehab") openRehabQuick();
     else if (deepTab === "antropometri" || deepTab === "imt") openImtQuick();
     else if (deepTab === "cppt") switchTab("cppt");
+    else if (deepTab === "jobdesk") switchTab("jobdesk");
   } catch (err) {
     console.error("Auth profile error:", err);
     document.getElementById("authErrorMsg").textContent = `Gagal memverifikasi akses: ${err.message}`;
@@ -1072,9 +1093,10 @@ function startRealtimeListeners() {
   // 7. P3AI Kalimantan Barat Listeners (p3aiCashflow)
   p3aiCtrl.startListeners();
 
-  // 8. Pemeriksaan IMT & Rapor Orang Tua Listeners (imtRecords)
+  // 8. Pemeriksaan Antropometri, Fisioterapi & Absensi/Jobdesk Tim GSM
   imtCtrl.startListeners();
   rehabCtrl.startListeners();
+  jobdeskCtrl.startListeners();
 
   // 9. Live Online Presence (Google Sheets-style active viewers indicator)
   startPresenceTracking();
@@ -8021,7 +8043,8 @@ const TAB_HEADER_META = {
   rekap: { title: "Laporan Raker", sub: "Analitik Bulanan & Tahunan — Siap Presentasi Pimpinan Pondok" },
   finance: { title: "Finance GSM", sub: "Penjualan Harian, Modal BHP, Operasional & Bagi Hasil 3 Pihak" },
   p3ai: { title: "P3AI Kalimantan Barat", sub: "Cashflow Monitor & Administrasi Organisasi P3AI Kalbar" },
-  wa: { title: "Lapor WhatsApp", sub: "Penerjemah Data Pengecekan → Format Dokter SBAR & Grup Pengasuh" }
+  wa: { title: "Lapor WhatsApp", sub: "Penerjemah Data Pengecekan → Format Dokter SBAR & Grup Pengasuh" },
+  jobdesk: { title: "Absensi & Jobdesk Tim GSM", sub: "Kehadiran, Perizinan, Bukti Jobdesk & Rekap KPI Bulanan Tim GSM" }
 };
 
 function updateTopbarHeaderMeta() {
@@ -8095,6 +8118,7 @@ function refreshWorkspaceManual() {
   refreshAll();
   if (state.currentTab === "finance") financeCtrl.render();
   if (state.currentTab === "p3ai") p3aiCtrl.render();
+  if (state.currentTab === "jobdesk") jobdeskCtrl.render();
   showToast("🔄 Tampilan GSM Workspace berhasil diperbarui!");
 }
 
@@ -8114,6 +8138,7 @@ function switchTab(tab) {
   if (tab === "finance") financeCtrl.render();
   if (tab === "p3ai") p3aiCtrl.render();
   if (tab === "wa") renderWaReport();
+  if (tab === "jobdesk") jobdeskCtrl.render();
   if (state.profile?.email) writePresenceHeartbeat(true);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -8418,7 +8443,32 @@ window.app = {
   testRehabNotify: () => rehabCtrl.testNotifyAdmin(),
   saveRehabNotifySettings: (e) => rehabCtrl.saveNotifySettings(e),
   sendRehabMilestoneWa: () => rehabCtrl.sendMilestoneWaToAdmin(),
-  openRehabGcuFromAlert: () => rehabCtrl.openGcuFromAlert()
+  openRehabGcuFromAlert: () => rehabCtrl.openGcuFromAlert(),
+  // Absensi, Izin, Riwayat & Jobdesk Tim GSM API
+  setJobdeskSubTab: (t) => jobdeskCtrl.setSubTab(t),
+  setJobdeskMemberFilter: (m) => jobdeskCtrl.setMemberFilter(m),
+  selectJobdeskMonth: (m) => jobdeskCtrl.selectMonth(m),
+  seedDefaultGsmJobdesks: () => jobdeskCtrl.seedDefaultJobdesks(),
+  openGsmJobdeskModal: (id) => jobdeskCtrl.openJobdeskModal(id),
+  setGsmJobdeskScheduleType: (t) => jobdeskCtrl.setFormScheduleType(t),
+  setGsmJobdeskProofType: (t) => jobdeskCtrl.setFormProofType(t),
+  toggleGsmJobdeskWeekday: (k) => jobdeskCtrl.toggleFormWeekday(k),
+  toggleGsmJobdeskMember: (id) => jobdeskCtrl.toggleFormMember(id),
+  saveGsmJobdesk: (e) => jobdeskCtrl.saveJobdesk(e),
+  deleteGsmJobdesk: (id) => jobdeskCtrl.deleteJobdesk(id),
+  openGsmAttModal: (mode, mid) => jobdeskCtrl.openAttModal(mode, mid),
+  handleGsmAttPhoto: (e) => jobdeskCtrl.handleAttPhotoSelect(e),
+  submitGsmAttendance: (e) => jobdeskCtrl.submitAttendance(e),
+  toggleQuickJobdeskTask: (mid, jid) => jobdeskCtrl.toggleQuickTask(mid, jid),
+  openJobdeskProofModal: (mid, jid) => jobdeskCtrl.openProofModal(mid, jid),
+  handleGsmProofPhoto: (e) => jobdeskCtrl.handleProofPhotoSelect(e),
+  submitGsmTaskProof: (e) => jobdeskCtrl.submitTaskProof(e),
+  previewJobdeskPhoto: (aid, kind, jid) => jobdeskCtrl.previewPhoto(aid, kind, jid),
+  submitGsmLeaveRequest: (e) => jobdeskCtrl.submitLeaveRequest(e),
+  reviewGsmLeaveRequest: (id, dec) => jobdeskCtrl.reviewLeaveRequest(id, dec),
+  deleteGsmLeaveRequest: (id) => jobdeskCtrl.deleteLeaveRequest(id),
+  saveGsmWorkSchedule: (e) => jobdeskCtrl.saveWorkSchedule(e),
+  exportJobdeskKpiCsv: () => jobdeskCtrl.exportKpiCsv()
 };
 
 // Bootstrap Auth Listener, Live Presence Lifecycle & Auto-Date Rollover Guard

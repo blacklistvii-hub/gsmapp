@@ -816,6 +816,108 @@ service cloud.firestore {
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120;
     }
 
+    function isValidGsmJobdesk(data, jobId) {
+      return jobId.size() >= 1 && jobId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'title', 'description', 'scheduleType', 'weekdays', 'dateStart', 'dateEnd',
+               'proofType', 'targetCount', 'weight', 'order', 'telegramChatId', 'assignedMembers',
+               'active', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'title', 'scheduleType', 'proofType', 'targetCount', 'weight', 'order', 'active', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == jobId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+             data.scheduleType in ['harian', 'mingguan', 'bulanan', 'sekali', 'rentang'] &&
+             (!('weekdays' in data) || (data.weekdays is list && data.weekdays.size() <= 7)) &&
+             (!('dateStart' in data) || data.dateStart == '' || isValidIsoDate(data.dateStart)) &&
+             (!('dateEnd' in data) || data.dateEnd == '' || isValidIsoDate(data.dateEnd)) &&
+             data.proofType in ['foto', 'teks', 'ceklis'] &&
+             data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 50 &&
+             data.weight is int && data.weight >= 1 && data.weight <= 20 &&
+             data.order is int && data.order >= 0 && data.order <= 999 &&
+             (!('telegramChatId' in data) || (data.telegramChatId is string && data.telegramChatId.size() <= 80)) &&
+             (!('assignedMembers' in data) || (data.assignedMembers is list && data.assignedMembers.size() <= 30)) &&
+             data.active is bool &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120)) &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidGsmAttendance(data, attId) {
+      return attId.size() >= 1 && attId.size() <= 100 &&
+             data.keys().hasOnly([
+               'id', 'date', 'monthId', 'memberId', 'memberName',
+               'checkInTime', 'checkInPhoto', 'checkInLoc', 'checkOutTime', 'checkOutPhoto', 'checkOutLoc',
+               'status', 'lateMinutes', 'tasks', 'notes', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'memberId', 'memberName', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == attId &&
+             isValidIsoDate(data.date) &&
+             isValidMonthId(data.monthId) &&
+             data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 60 &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+             (!('checkInTime' in data) || (data.checkInTime is string && data.checkInTime.size() <= 20)) &&
+             (!('checkInPhoto' in data) || (data.checkInPhoto is string && data.checkInPhoto.size() <= 280000)) &&
+             (!('checkInLoc' in data) || (data.checkInLoc is string && data.checkInLoc.size() <= 160)) &&
+             (!('checkOutTime' in data) || (data.checkOutTime is string && data.checkOutTime.size() <= 20)) &&
+             (!('checkOutPhoto' in data) || (data.checkOutPhoto is string && data.checkOutPhoto.size() <= 280000)) &&
+             (!('checkOutLoc' in data) || (data.checkOutLoc is string && data.checkOutLoc.size() <= 160)) &&
+             (!('status' in data) || data.status in ['', 'tepat_waktu', 'telat', 'izin', 'tugas_luar']) &&
+             (!('lateMinutes' in data) || (data.lateMinutes is int && data.lateMinutes >= 0 && data.lateMinutes <= 1440)) &&
+             (!('tasks' in data) || data.tasks is map) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120)) &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidGsmLeaveRequest(data, reqId) {
+      return reqId.size() >= 1 && reqId.size() <= 100 &&
+             data.keys().hasOnly([
+               'id', 'date', 'endDate', 'monthId', 'memberId', 'memberName',
+               'category', 'reason', 'status', 'reviewedBy', 'reviewedAt', 'reviewNote',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'memberId', 'memberName', 'category', 'reason', 'status', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == reqId &&
+             isValidIsoDate(data.date) &&
+             (!('endDate' in data) || data.endDate == '' || isValidIsoDate(data.endDate)) &&
+             isValidMonthId(data.monthId) &&
+             data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 60 &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+             data.category in ['amal_sholeh', 'sakit', 'rujukan_p3ai', 'pribadi'] &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 600 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 120)) &&
+             (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64)) &&
+             (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120)) &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidGsmWorkSchedule(data) {
+      return data.keys().hasOnly([
+               'attendanceWeight', 'jobdeskWeight', 'lateToleranceMin', 'defaultTelegramChatId',
+               'days', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll(['attendanceWeight', 'jobdeskWeight', 'lateToleranceMin', 'days', 'updatedAt', 'updatedBy']) &&
+             data.attendanceWeight is int && data.attendanceWeight >= 0 && data.attendanceWeight <= 100 &&
+             data.jobdeskWeight is int && data.jobdeskWeight >= 0 && data.jobdeskWeight <= 100 &&
+             (data.attendanceWeight + data.jobdeskWeight == 100) &&
+             data.lateToleranceMin is int && data.lateToleranceMin >= 0 && data.lateToleranceMin <= 180 &&
+             (!('defaultTelegramChatId' in data) || (data.defaultTelegramChatId is string && data.defaultTelegramChatId.size() <= 80)) &&
+             data.days is map &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -1084,15 +1186,17 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 20. App Settings (Admin Telegram Bot & WA Admin Notification Config)
+    // 20. App Settings (Admin Telegram Bot Config & GSM Work Schedule)
     match /appSettings/{settingId} {
-      allow read: if isClinicalWriter() && settingId == 'rehabNotify';
+      allow read: if (isClinicalWriter() && settingId == 'rehabNotify') ||
+                     (isAuthorizedReader() && settingId == 'gsmWorkSchedule');
 
-      allow create, update: if isAdmin() &&
-                               settingId == 'rehabNotify' &&
-                               isValidRehabNotifySettings(request.resource.data);
+      allow create, update: if isAdmin() && (
+                               (settingId == 'rehabNotify' && isValidRehabNotifySettings(request.resource.data)) ||
+                               (settingId == 'gsmWorkSchedule' && isValidGsmWorkSchedule(request.resource.data))
+                             );
 
-      allow delete: if isAdmin() && settingId == 'rehabNotify';
+      allow delete: if isAdmin();
     }
 
     // 21. Real-Time Rehab Milestone Alerts (broadcasts GCU target-reached notifications to Admin PWA)
@@ -1103,6 +1207,39 @@ service cloud.firestore {
                        isValidRehabAlert(request.resource.data, alertId);
 
       allow update, delete: if isAdmin();
+    }
+
+    // 22. Manajemen Jobdesk Tim GSM (Harian, Mingguan, Bulanan, Sekali Selesai, Rentang Tgl)
+    match /gsmJobdesks/{jobId} {
+      allow read: if isAuthorizedReader();
+
+      allow create, update: if isAdmin() &&
+                               isValidGsmJobdesk(request.resource.data, jobId);
+
+      allow delete: if isAdmin();
+    }
+
+    // 23. Absensi Harian & Bukti Penyelesaian Jobdesk Tim GSM
+    match /gsmAttendance/{attId} {
+      allow read: if isAuthorizedReader();
+
+      allow create, update: if isClinicalWriter() &&
+                               isValidGsmAttendance(request.resource.data, attId);
+
+      allow delete: if isAdmin();
+    }
+
+    // 24. Pengajuan Izin & Amal Sholeh Luar Jobdesc Tim GSM
+    match /gsmLeaveRequests/{reqId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidGsmLeaveRequest(request.resource.data, reqId);
+
+      allow update: if (isAdmin() || (isClinicalWriter() && resource.data.status == 'pending' && request.resource.data.status == 'pending')) &&
+                       isValidGsmLeaveRequest(request.resource.data, reqId);
+
+      allow delete: if isAdmin();
     }
 
     // Default Deny — block all other paths

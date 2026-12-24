@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=75" />
+  <link rel="stylesheet" href="styles.css?v=76" />
 </head>
 <body>
 
@@ -124,6 +124,14 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
           </span>
           <span class="side-nav-label">Lapor WA</span>
+        </button>
+
+        <button type="button" class="side-nav-item" data-tab="jobdesk" onclick="app.switchTab('jobdesk')">
+          <span class="side-nav-ico">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          </span>
+          <span class="side-nav-label">Absensi &amp; Jobdesk</span>
+          <span id="sideBadgeIzin" class="side-nav-badge hidden" style="background:#EF4444;color:#fff;">0</span>
         </button>
 
         <div class="sidebar-divider"></div>
@@ -905,6 +913,10 @@
             </div>
           </div>
         </div>
+      </section>
+      <!-- ==================== TAB 7: ABSENSI, IZIN, RIWAYAT, REKAP KPI & JOBDESK TIM GSM ==================== -->
+      <section id="view-jobdesk" class="view">
+        <div id="jobdeskModuleRoot"></div>
       </section>
     </main>
 
@@ -2871,12 +2883,181 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: TAMBAH / EDIT JOBDESK TIM GSM ==================== -->
+  <div id="modalGsmJobdesk" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalGsmJobdesk')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:560px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="jdModalTitle">📋 Tambah Jobdesk Tim GSM</h3>
+          <div class="muted-sm">Tugas otomatis muncul di checklist harian &amp; terhitung dalam Rekap KPI Bulanan</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalGsmJobdesk')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.saveGsmJobdesk(event)">
+        <div class="form-group">
+          <label>Judul Tugas *</label>
+          <input type="text" id="jdTitle" required maxlength="160" placeholder="Contoh: Sterilisasi & Kebersihan Mihrob GSM" />
+        </div>
+        <div class="form-group">
+          <label>Keterangan / Instruksi SOP (Opsional)</label>
+          <textarea id="jdDesc" rows="2" maxlength="500" placeholder="Instruksi singkat untuk Tim GSM..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Jadwal Tugas</label>
+          <div id="jdSchedTypeBtns" class="jd-seg-grid">
+            <button type="button" class="jd-seg-btn active" data-val="harian" onclick="app.setGsmJobdeskScheduleType('harian')">Harian</button>
+            <button type="button" class="jd-seg-btn" data-val="mingguan" onclick="app.setGsmJobdeskScheduleType('mingguan')">Mingguan</button>
+            <button type="button" class="jd-seg-btn" data-val="bulanan" onclick="app.setGsmJobdeskScheduleType('bulanan')">Bulanan</button>
+            <button type="button" class="jd-seg-btn" data-val="sekali" onclick="app.setGsmJobdeskScheduleType('sekali')">Sekali Selesai</button>
+            <button type="button" class="jd-seg-btn" data-val="rentang" onclick="app.setGsmJobdeskScheduleType('rentang')">Rutin Rentang Tgl</button>
+          </div>
+        </div>
+
+        <div id="jdWeekdaysRow" class="form-group hidden">
+          <label>Pilih Hari Pelaksanaan (Mingguan)</label>
+          <div id="jdWeekdaysChips" class="quick-tag-grid"></div>
+        </div>
+
+        <div id="jdDateRangeRow" class="two-col hidden">
+          <div class="form-group">
+            <label>Tanggal Mulai / Target</label>
+            <input type="date" id="jdDateStart" />
+          </div>
+          <div id="jdDateEndWrap" class="form-group">
+            <label>Sampai Tanggal</label>
+            <input type="date" id="jdDateEnd" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Jenis Bukti</label>
+          <div id="jdProofTypeBtns" class="jd-seg-grid is-3">
+            <button type="button" class="jd-seg-btn active" data-val="foto" onclick="app.setGsmJobdeskProofType('foto')">Upload Foto</button>
+            <button type="button" class="jd-seg-btn" data-val="teks" onclick="app.setGsmJobdeskProofType('teks')">Laporan Teks</button>
+            <button type="button" class="jd-seg-btn" data-val="ceklis" onclick="app.setGsmJobdeskProofType('ceklis')">Ceklis Saja</button>
+          </div>
+        </div>
+
+        <div class="three-col">
+          <div class="form-group">
+            <label>Target Foto / Kali</label>
+            <input type="number" id="jdTargetCount" min="1" max="50" value="1" />
+          </div>
+          <div class="form-group">
+            <label>Bobot KPI</label>
+            <input type="number" id="jdWeight" min="1" max="20" value="1" />
+          </div>
+          <div class="form-group">
+            <label>Urutan</label>
+            <input type="number" id="jdOrder" min="0" max="999" value="1" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Chat ID / Topik Grup Telegram Laporan (Opsional)</label>
+          <input type="text" id="jdTgChat" maxlength="80" placeholder="Kosongkan = tidak kirim Telegram otomatis (mis. -100123456789)" />
+        </div>
+
+        <div class="form-group">
+          <label>Berlaku Untuk Anggota Tim GSM (kosongkan = Semua Tim GSM)</label>
+          <div id="jdAssignedMemberChips" class="quick-tag-grid" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px;"></div>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#334155;cursor:pointer;margin-bottom:12px;">
+          <input type="checkbox" id="jdActive" checked />
+          <span>Status aktif (hilangkan centang untuk menonaktifkan sementara)</span>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalGsmJobdesk')">Batal</button>
+          <button type="submit" id="btnSaveGsmJobdesk" class="btn-primary">☁️ Simpan Jobdesk</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ABSEN MASUK / PULANG TIM GSM ==================== -->
+  <div id="modalGsmAttendance" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalGsmAttendance')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:480px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="jaModalTitle">📸 Absen Masuk</h3>
+          <div class="muted-sm">Catat kehadiran real-time Tim Griya Sehat Maryam</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalGsmAttendance')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitGsmAttendance(event)">
+        <div class="form-group">
+          <label>Jam Kehadiran (WIB) *</label>
+          <input type="time" id="jaTime" required />
+        </div>
+        <div class="form-group">
+          <label>Foto Bukti Kehadiran / Mihrob (Opsional — otomatis dikompres)</label>
+          <input type="file" id="jaPhotoFile" accept="image/*" capture="environment" onchange="app.handleGsmAttPhoto(event)" />
+          <div id="jaPhotoPreview"></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#334155;cursor:pointer;margin-bottom:10px;">
+          <input type="checkbox" id="jaUseGps" checked />
+          <span>📍 Sertakan koordinat lokasi GPS (opsional)</span>
+        </label>
+        <div class="form-group">
+          <label>Catatan Singkat (Opsional)</label>
+          <input type="text" id="jaNote" maxlength="300" placeholder="Misal: Piket Mihrob pagi / standby Ashqaf" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalGsmAttendance')">Batal</button>
+          <button type="submit" id="btnSaveGsmAtt" class="btn-primary">✅ Simpan Kehadiran</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: UPLOAD BUKTI / LAPORAN JOBDESK ==================== -->
+  <div id="modalGsmTaskProof" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalGsmTaskProof')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:500px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="jpModalTitle">📷 Upload Bukti Jobdesk</h3>
+          <div class="muted-sm" id="jpModalSub">-</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalGsmTaskProof')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.submitGsmTaskProof(event)">
+        <div id="jpPhotoWrap" class="form-group">
+          <label>Upload Foto Bukti *</label>
+          <input type="file" id="jpPhotoFile" accept="image/*" onchange="app.handleGsmProofPhoto(event)" />
+          <div id="jpPhotoPreview"></div>
+        </div>
+        <div class="form-group">
+          <label>Laporan / Catatan Pelaksanaan</label>
+          <textarea id="jpNote" rows="3" maxlength="400" placeholder="Contoh: Mihrob sudah steril & pel lantai selesai; 2 pasien sudah diantar ke Puskesmas Korpri"></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalGsmTaskProof')">Batal</button>
+          <button type="submit" id="btnSaveGsmProof" class="btn-primary">☁️ Simpan Bukti Selesai</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PREVIEW FOTO BUKTI ABSENSI & JOBDESK ==================== -->
+  <div id="modalGsmPhotoView" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalGsmPhotoView')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <h3 id="jpViewTitle">📷 Bukti Dokumentasi</h3>
+        <button class="close-x" onclick="app.closeModal('modalGsmPhotoView')">×</button>
+      </div>
+      <div id="jpViewBody" class="modal-body"></div>
+    </div>
+  </div>
+
   <!-- Print-only Container: Bulk 1-Page-Per-Santri Parent IMT Reports -->
   <div id="imtBulkPrintSheet" class="imt-bulk-print-sheet" aria-hidden="true"></div>
 
   <div id="toast" class="toast hidden"></div>
 
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=75"></script>
+  <script type="module" src="app.js?v=76"></script>
 </body>
 </html>
