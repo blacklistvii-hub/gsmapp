@@ -489,23 +489,6 @@ const p3aiCtrl = createP3aiController({
   writeAuditLog
 });
 
-const imtCtrl = createImtController({
-  db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
-  getState: () => state,
-  getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
-  getRakerMergedDataset: () => getRakerMergedDataset(),
-  canWriteClinical,
-  isAdmin,
-  showToast,
-  closeModal,
-  writeAuditLog,
-  onImtChanged: () => {
-    updateDashSubTabBadges();
-    if (state.currentTab === "cppt") renderCppt();
-    if (state.currentTab === "rekap") renderRekap();
-  }
-});
-
 const rehabCtrl = createRehabController({
   db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
   getState: () => state,
@@ -517,6 +500,23 @@ const rehabCtrl = createRehabController({
   writeAuditLog,
   onRehabChanged: () => {
     rehabCtrl.renderDashboardReminderStrip();
+    updateDashSubTabBadges();
+    if (state.currentTab === "cppt") renderCppt();
+    if (state.currentTab === "rekap") renderRekap();
+  }
+});
+
+const imtCtrl = createImtController({
+  db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
+  getState: () => state,
+  getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
+  getRakerMergedDataset: () => getRakerMergedDataset(),
+  canWriteClinical,
+  isAdmin,
+  showToast,
+  closeModal,
+  writeAuditLog,
+  onImtChanged: () => {
     updateDashSubTabBadges();
     if (state.currentTab === "cppt") renderCppt();
     if (state.currentTab === "rekap") renderRekap();
