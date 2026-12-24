@@ -24,13 +24,34 @@ export const KELUHAN_QUICK_TAGS = [
 ];
 
 export const TINDAKAN_CATEGORIES = [
-  { id: "obat_mihrob", label: "💊 Obat Mihrob", hint: "Paracetamol, Sanmol, Antasida, Oralit, Bodrexin" },
-  { id: "terapi_gsm", label: "🌿 Terapi GSM", hint: "Bekam, Topung, Akupuntur, Pijat, Fohoway, Herbal" },
-  { id: "puskesmas", label: "🏥 Berobat Puskesmas", hint: "Diantar berobat / periksa ke Puskesmas" },
-  { id: "rs_klinik", label: "🚑 Rujuk RS / Klinik", hint: "RS Untan, RS Soedarso, Klinik, Dokter Spesialis" },
-  { id: "terapi_luar", label: "💆 Terapi Luar", hint: "Mak Nur, Pak Marlan, Rumah Sehat" },
-  { id: "istirahat", label: "🛏️ Istirahat / Kompres", hint: "Observasi mihrob, kompres hangat, air kelapa/oralit" }
+  { id: "obat_gsm", label: "💊 Obat GSM", text: "Obat GSM", rakerBucket: "obat_mihrob", group: "Layanan & Obat GSM", hint: "Paracetamol, Sanmol, Antasida, Oralit, Flucadex, obat mihrob" },
+  { id: "herbal_gsm", label: "🌿 Herbal GSM", text: "Herbal GSM", rakerBucket: "terapi_gsm", group: "Layanan & Obat GSM", hint: "Madu, Jahe, MHS, Habbatussauda, Susu Kambing, herbal pondok" },
+  { id: "terapi_gsm", label: "🤲 Terapi GSM", text: "Terapi GSM", rakerBucket: "terapi_gsm", group: "Layanan & Obat GSM", hint: "Bekam, Topung, Akupuntur, Pijat, Fohoway, Terapi Sinar GSM" },
+  { id: "puskesmas", label: "🏥 Berobat ke puskesmas", text: "Berobat ke puskesmas", rakerBucket: "puskesmas", group: "Rujukan Faskes (Puskesmas / Klinik / RS)", hint: "Diantar berobat / periksa ke Puskesmas" },
+  { id: "klinik", label: "🩺 Berobat ke klinik", text: "Berobat ke klinik", rakerBucket: "rs_klinik", group: "Rujukan Faskes (Puskesmas / Klinik / RS)", hint: "Berobat ke klinik / dokter praktik" },
+  { id: "rs_untan", label: "🚑 Berobat ke RS Untan", text: "Berobat ke RS Untan", rakerBucket: "rs_klinik", group: "Rujukan Faskes (Puskesmas / Klinik / RS)", hint: "Rujuk / periksa / IGD RS Universitas Tanjungpura" },
+  { id: "rs_soedarso", label: "🚑 Berobat ke RS Soedarso", text: "Berobat ke RS Soedarso", rakerBucket: "rs_klinik", group: "Rujukan Faskes (Puskesmas / Klinik / RS)", hint: "Rujuk / periksa / poli / IGD RSUD dr. Soedarso" },
+  { id: "rs_kartika", label: "🚑 Berobat ke RS Kartika Husada", text: "Berobat ke RS Kartika Husada", rakerBucket: "rs_klinik", group: "Rujukan Faskes (Puskesmas / Klinik / RS)", hint: "Rujuk / periksa / IGD RS Kartika Husada" },
+  { id: "mak_nur", label: "💆 Terapi di Mak Nur", text: "Terapi di Mak Nur", rakerBucket: "terapi_luar", group: "Terapi Luar & Tim Terapis GSM", hint: "Terapi pijat / tradisional di Mak Nur" },
+  { id: "terapi_sazkia", label: "🤲 Terapi Sazkia", text: "Terapi Sazkia", rakerBucket: "terapi_gsm", group: "Terapi Luar & Tim Terapis GSM", hint: "Ditangani / terapi oleh Sazkia (Tim GSM)" },
+  { id: "terapi_arifah", label: "🤲 Terapi Arifah", text: "Terapi Arifah", rakerBucket: "terapi_gsm", group: "Terapi Luar & Tim Terapis GSM", hint: "Ditangani / terapi oleh Arifah (Tim GSM)" },
+  { id: "terapi_malika", label: "🤲 Terapi Malika", text: "Terapi Malika", rakerBucket: "terapi_gsm", group: "Terapi Luar & Tim Terapis GSM", hint: "Ditangani / terapi oleh Malika (Tim GSM)" },
+  { id: "terapi_syam", label: "🤲 Terapi Master Syam", text: "Terapi Master Syam", rakerBucket: "terapi_gsm", group: "Terapi Luar & Tim Terapis GSM", hint: "Ditangani / terapi oleh Master Syam (Tim GSM)" },
+  { id: "terapi_mita", label: "🤲 Terapi Master Mita", text: "Terapi Master Mita", rakerBucket: "terapi_gsm", group: "Terapi Luar & Tim Terapis GSM", hint: "Ditangani / terapi oleh Master Mita (Tim GSM)" },
+  { id: "terapi_adam", label: "🤲 Terapi Adam", text: "Terapi Adam", rakerBucket: "terapi_gsm", group: "Terapi Luar & Tim Terapis GSM", hint: "Ditangani / terapi oleh Adam (Tim GSM)" }
 ];
+
+const LEGACY_TINDAKAN_META = {
+  obat_mihrob: { id: "obat_mihrob", label: "💊 Obat GSM", text: "Obat GSM", rakerBucket: "obat_mihrob" },
+  rs_klinik: { id: "rs_klinik", label: "🚑 Berobat RS / Klinik", text: "Berobat RS / Klinik", rakerBucket: "rs_klinik" },
+  terapi_luar: { id: "terapi_luar", label: "💆 Terapi Luar", text: "Terapi Luar", rakerBucket: "terapi_luar" },
+  istirahat: { id: "istirahat", label: "🛏️ Istirahat / Kompres", text: "Istirahat / Kompres", rakerBucket: "istirahat" }
+};
+
+export function getTindakanCategoryMeta(id) {
+  if (!id) return null;
+  return TINDAKAN_CATEGORIES.find(x => x.id === id) || LEGACY_TINDAKAN_META[id] || null;
+}
 
 export const PERKEMBANGAN_QUICK_TAGS = [
   "Alhamdulillah membaik",
@@ -266,16 +287,44 @@ export function computeEwsNews2({ suhu = null, sistolik = null, diastolik = null
  * Infer treatment category tags automatically from free-text penanganan (works on historical 2026 data too!)
  */
 export function inferTindakanTags(penangananText = "", existingTags = []) {
-  const set = new Set(Array.isArray(existingTags) ? existingTags : []);
+  const set = new Set(Array.isArray(existingTags) ? existingTags.filter(Boolean) : []);
   const t = String(penangananText || "").toLowerCase();
-  if (!t || t === "-") return Array.from(set);
+  if (t && t !== "-") {
+    if (/puskesmas|puskemas|pukesmas/i.test(t)) set.add("puskesmas");
+    if (/rs\s*untan|\buntan\b/i.test(t)) set.add("rs_untan");
+    if (/rs\s*soedarso|\bsoedarso\b/i.test(t)) set.add("rs_soedarso");
+    if (/kartika\s*husada/i.test(t)) set.add("rs_kartika");
+    if (/\bklinik\b/i.test(t)) set.add("klinik");
+    if (
+      !set.has("rs_untan") && !set.has("rs_soedarso") && !set.has("rs_kartika") && !set.has("klinik") &&
+      /\brs\b|rumah\s+sakit|nabasa|dokter|spesialis|igd|ugd|poli\b|nebu/i.test(t)
+    ) {
+      set.add("rs_klinik");
+    }
+    if (/mak\s*nur/i.test(t)) set.add("mak_nur");
+    else if (!set.has("mak_nur") && /pak\s*marlan|rumah\s+sehat|munzalan/i.test(t)) set.add("terapi_luar");
 
-  if (/puskesmas|puskemas|pukesmas/i.test(t)) set.add("puskesmas");
-  if (/\brs\b|rumah\s+sakit|soedarso|untan|nabasa|klinik|dokter|spesialis|igd|ugd|poli\b|nebu/i.test(t)) set.add("rs_klinik");
-  if (/mak\s+nur|pak\s+marlan|rumah\s+sehat|munzalan/i.test(t)) set.add("terapi_luar");
-  if (/bekam|topung|totok|akupuntur|pijat|fohoway|fohowai|terapi\s+bg\s+syam|terapi\s+gsm|mhs|madu|jahe|habbatussauda|susu\s+kambing|herbal/i.test(t)) set.add("terapi_gsm");
-  if (/paracetamol|parasetamol|sanmol|bodrexin|antasida|oralit|promag|sehat\s+lambung|neuralgin|flucadex|flucadek|ambroxol|antangin|antibiotik|vitamin|pct|obat\s+mihrob|obat\s+pereda/i.test(t)) set.add("obat_mihrob");
-  if (/kompres|istirahat|air\s+kelapa|air\s+hangat|rendam/i.test(t)) set.add("istirahat");
+    if (/terapi\s*(di\s*|oleh\s*)?sazkia/i.test(t)) set.add("terapi_sazkia");
+    if (/terapi\s*(di\s*|oleh\s*)?arifah/i.test(t)) set.add("terapi_arifah");
+    if (/terapi\s*(di\s*|oleh\s*)?malika/i.test(t)) set.add("terapi_malika");
+    if (/terapi\s*(master\s*|bg\s*|bang\s*|oleh\s*)?syam/i.test(t)) set.add("terapi_syam");
+    if (/terapi\s*(master\s*|kak\s*|oleh\s*)?mita/i.test(t)) set.add("terapi_mita");
+    if (/terapi\s*(di\s*|bg\s*|bang\s*|oleh\s*)?adam/i.test(t)) set.add("terapi_adam");
+
+    if (/herbal\s*gsm|\bherbal\b|madu|jahe|habbatussauda|susu\s*kambing|\bmhs\b/i.test(t)) set.add("herbal_gsm");
+    if (/terapi\s*gsm|bekam|topung|totok|akupuntur|pijat|fohoway|fohowai|terapi\s*sinar/i.test(t)) set.add("terapi_gsm");
+    if (/obat\s*gsm|paracetamol|parasetamol|sanmol|bodrexin|antasida|oralit|promag|sehat\s*lambung|neuralgin|flucadex|flucadek|ambroxol|antangin|antibiotik|vitamin|\bpct\b|obat\s*mihrob|obat\s*pereda/i.test(t)) {
+      set.add("obat_gsm");
+    }
+    if (/kompres|istirahat|air\s*kelapa|air\s*hangat|rendam/i.test(t)) set.add("istirahat");
+  }
+
+  // Upgrade/dedupe legacy aliases when a specific new category tag is present
+  if (set.has("obat_gsm")) set.delete("obat_mihrob");
+  if (set.has("rs_untan") || set.has("rs_soedarso") || set.has("rs_kartika") || set.has("klinik")) {
+    set.delete("rs_klinik");
+  }
+  if (set.has("mak_nur")) set.delete("terapi_luar");
   return Array.from(set);
 }
 
@@ -847,6 +896,8 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
     terapi_luar: 0,
     istirahat: 0
   };
+  const byCategory = {};
+  TINDAKAN_CATEGORIES.forEach(c => { byCategory[c.id] = 0; });
   const puskesmasEvents = [];
   const rsKlinikEvents = [];
   const makNurEvents = [];
@@ -885,12 +936,19 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
     const joined = txChunks.filter(x => x && x !== "-").join("; ");
     if (joined || tagSet.size > 0) counts.totalRecordsWithTx += 1;
 
+    const bucketSet = new Set();
     for (const tag of tagSet) {
-      if (counts[tag] != null) counts[tag] += 1;
+      if (byCategory[tag] != null) byCategory[tag] += 1;
+      const meta = getTindakanCategoryMeta(tag);
+      const bucket = meta?.rakerBucket || tag;
+      bucketSet.add(bucket);
+    }
+    for (const bucket of bucketSet) {
+      if (counts[bucket] != null) counts[bucket] += 1;
     }
 
     const pname = r.name || r.patientName || "Pasien";
-    if (tagSet.has("puskesmas")) {
+    if (bucketSet.has("puskesmas")) {
       // Deduplicate consecutive days of the same episode mention within 3 days? Count distinct visit date per patient!
       const pk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
       if (!seenPuskesmasKey.has(pk)) {
@@ -898,7 +956,7 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
         puskesmasEvents.push({ date: dt, name: pname, patientId: r.patientId || "", detail: joined.slice(0, 120) });
       }
     }
-    if (tagSet.has("rs_klinik")) {
+    if (bucketSet.has("rs_klinik")) {
       const rk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
       if (!seenRsKey.has(rk)) {
         seenRsKey.add(rk);
@@ -906,7 +964,7 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
       }
     }
     const fullTxHay = `${joined} ${r.hasilBerobat || ""} ${r.catatan || ""}`;
-    if (/mak\s*nur/i.test(fullTxHay)) {
+    if (tagSet.has("mak_nur") || /mak\s*nur/i.test(fullTxHay)) {
       const mk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
       if (!seenMakNurKey.has(mk)) {
         seenMakNurKey.add(mk);
@@ -944,6 +1002,7 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
 
   return {
     ...counts,
+    byCategory,
     puskesmasVisitsCount: uniquePuskesmasVisits.length,
     rsKlinikVisitsCount: uniqueRsVisits.length,
     makNurVisitsCount: uniqueMakNurVisits.length,

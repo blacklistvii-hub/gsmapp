@@ -52,6 +52,7 @@ import {
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
+  getTindakanCategoryMeta,
   PERKEMBANGAN_QUICK_TAGS,
   CARE_MODES,
   SKIP_SHIFT_REASONS,
@@ -64,7 +65,7 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=67";
+} from "./clinical-rs.js?v=69";
 import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
@@ -2655,7 +2656,7 @@ function renderCppt() {
         const cTags = inferTindakanTags(c.penanganan || "", c.tindakanTags);
         const tagBadges = cTags.length
           ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${cTags.map(tid => {
-              const meta = TINDAKAN_CATEGORIES.find(x => x.id === tid);
+              const meta = getTindakanCategoryMeta(tid);
               return meta ? `<span class="pill pill-hari" style="font-size:10px;">${meta.label}</span>` : "";
             }).join("")}</div>`
           : "";
@@ -6024,26 +6025,90 @@ function renderWaReport() {
 
 // ==================== WRITE OPERATIONS (HOSPITAL ROUNDING + ATOMIC CLOUD SYNC) ====================
 function renderCheckinQuickChips() {
-  const kelWrap = document.getElementById("ciKeluhanChips");
-  if (kelWrap) {
-    kelWrap.innerHTML = KELUHAN_QUICK_TAGS.map(tag => {
-      const active = state.ciSelectedKeluhanTags.includes(tag);
-      return `<button type="button" class="qtag-chip ${active ? "active" : ""}" onclick="app.toggleCiKeluhanTag('${esc(tag)}')">${active ? "✓ " : "+ "}${esc(tag)}</button>`;
-    }).join("");
+  // 1. Keluhan dropdown + compact selected pills
+  const kelSel = document.getElementById("ciKeluhanSelect");
+  if (kelSel) {
+    kelSel.innerHTML = `<option value="">-- + Pilih Keluhan Cepat (bisa pilih lebih dari satu) --</option>` +
+      KELUHAN_QUICK_TAGS.map(tag => {
+        const active = state.ciSelectedKeluhanTags.includes(tag);
+        return `<option value="${esc(tag)}">${active ? "✓ " : "+ "}${esc(tag)}</option>`;
+      }).join("");
+    kelSel.value = "";
   }
-  const tinWrap = document.getElementById("ciTindakanChips");
-  if (tinWrap) {
-    tinWrap.innerHTML = TINDAKAN_CATEGORIES.map(cat => {
-      const active = state.ciSelectedTindakanTags.includes(cat.id);
-      return `<button type="button" class="qtag-chip ${active ? "active" : ""}" title="${esc(cat.hint)}" onclick="app.toggleCiTindakanTag('${esc(cat.id)}')">${active ? "✓ " : ""}${cat.label}</button>`;
-    }).join("");
+  const kelPills = document.getElementById("ciKeluhanSelectedPills");
+  if (kelPills) {
+    if (state.ciSelectedKeluhanTags.length > 0) {
+      kelPills.classList.remove("hidden");
+      kelPills.innerHTML = state.ciSelectedKeluhanTags.map(tag =>
+        `<span class="ci-sel-pill">${esc(tag)} <button type="button" class="ci-sel-pill-x" onclick="app.toggleCiKeluhanTag('${esc(tag)}')" title="Hapus tag">×</button></span>`
+      ).join("");
+    } else {
+      kelPills.classList.add("hidden");
+      kelPills.innerHTML = "";
+    }
   }
-  const perkWrap = document.getElementById("ciPerkembanganChips");
-  if (perkWrap) {
-    perkWrap.innerHTML = PERKEMBANGAN_QUICK_TAGS.map(txt =>
-      `<button type="button" class="qtag-chip" onclick="app.pickCiPerkembanganTag('${esc(txt)}')">${esc(txt)}</button>`
-    ).join("");
+
+  // 2. Penanganan & Rujukan grouped dropdown (15 categories) + compact selected pills
+  const tinSel = document.getElementById("ciTindakanSelect");
+  if (tinSel) {
+    const groups = new Map();
+    TINDAKAN_CATEGORIES.forEach(cat => {
+      const g = cat.group || "Lainnya";
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(cat);
+    });
+    let optsHtml = `<option value="">-- + Pilih Penanganan / Rujukan / Terapis (15 kategori) --</option>`;
+    for (const [grpLabel, items] of groups.entries()) {
+      optsHtml += `<optgroup label="${esc(grpLabel)}">` +
+        items.map(cat => {
+          const active = state.ciSelectedTindakanTags.includes(cat.id);
+          return `<option value="${esc(cat.id)}">${active ? "✓ " : ""}${esc(cat.label)}</option>`;
+        }).join("") +
+        `</optgroup>`;
+    }
+    tinSel.innerHTML = optsHtml;
+    tinSel.value = "";
   }
+  const tinPills = document.getElementById("ciTindakanSelectedPills");
+  if (tinPills) {
+    const visibleTags = state.ciSelectedTindakanTags.filter(id => !!getTindakanCategoryMeta(id));
+    if (visibleTags.length > 0) {
+      tinPills.classList.remove("hidden");
+      tinPills.innerHTML = visibleTags.map(catId => {
+        const meta = getTindakanCategoryMeta(catId);
+        return `<span class="ci-sel-pill is-tx">${esc(meta.label)} <button type="button" class="ci-sel-pill-x" onclick="app.toggleCiTindakanTag('${esc(catId)}')" title="Hapus kategori">×</button></span>`;
+      }).join("");
+    } else {
+      tinPills.classList.add("hidden");
+      tinPills.innerHTML = "";
+    }
+  }
+
+  // 3. Perkembangan template dropdown
+  const perkSel = document.getElementById("ciPerkembanganSelect");
+  if (perkSel) {
+    perkSel.innerHTML = `<option value="">-- Pilih Template Perkembangan Cepat --</option>` +
+      PERKEMBANGAN_QUICK_TAGS.map(txt => `<option value="${esc(txt)}">${esc(txt)}</option>`).join("");
+    perkSel.value = "";
+  }
+}
+
+function onCiKeluhanSelect(selEl) {
+  const tag = selEl?.value || "";
+  if (!tag) return;
+  if (!state.ciSelectedKeluhanTags.includes(tag) && state.ciSelectedKeluhanTags.length < 15) {
+    state.ciSelectedKeluhanTags.push(tag);
+  }
+  const el = document.getElementById("ciKeluhan");
+  if (el) {
+    const cur = el.value.trim();
+    if (!cur.toLowerCase().includes(tag.toLowerCase())) {
+      el.value = cur ? `${cur}, ${tag.toLowerCase()}` : tag;
+    }
+  }
+  if (selEl) selEl.value = "";
+  renderCheckinQuickChips();
+  evaluateLiveFormFlags();
 }
 
 function toggleCiKeluhanTag(tag) {
@@ -6052,7 +6117,7 @@ function toggleCiKeluhanTag(tag) {
   if (idx >= 0) {
     state.ciSelectedKeluhanTags.splice(idx, 1);
   } else {
-    state.ciSelectedKeluhanTags.push(tag);
+    if (state.ciSelectedKeluhanTags.length < 15) state.ciSelectedKeluhanTags.push(tag);
     if (el) {
       const cur = el.value.trim();
       if (!cur.toLowerCase().includes(tag.toLowerCase())) {
@@ -6064,19 +6129,47 @@ function toggleCiKeluhanTag(tag) {
   evaluateLiveFormFlags();
 }
 
+function onCiTindakanSelect(selEl) {
+  const catId = selEl?.value || "";
+  if (!catId) return;
+  const meta = getTindakanCategoryMeta(catId);
+  if (!state.ciSelectedTindakanTags.includes(catId) && state.ciSelectedTindakanTags.length < 10) {
+    state.ciSelectedTindakanTags.push(catId);
+  }
+  const penEl = document.getElementById("ciPenanganan");
+  if (penEl && meta?.text) {
+    const cur = penEl.value.trim();
+    if (!cur.toLowerCase().includes(meta.text.toLowerCase())) {
+      penEl.value = cur ? `${cur}, ${meta.text}` : meta.text;
+    }
+  }
+  if (selEl) selEl.value = "";
+  renderCheckinQuickChips();
+}
+
 function toggleCiTindakanTag(catId) {
   const idx = state.ciSelectedTindakanTags.indexOf(catId);
-  if (idx >= 0) state.ciSelectedTindakanTags.splice(idx, 1);
-  else {
-    state.ciSelectedTindakanTags.push(catId);
+  if (idx >= 0) {
+    state.ciSelectedTindakanTags.splice(idx, 1);
+  } else {
+    if (state.ciSelectedTindakanTags.length < 10) state.ciSelectedTindakanTags.push(catId);
+    const meta = getTindakanCategoryMeta(catId);
     const penEl = document.getElementById("ciPenanganan");
-    if (penEl && !penEl.value.trim()) {
-      if (catId === "puskesmas") penEl.value = "Berobat ke Puskesmas";
-      else if (catId === "rs_klinik") penEl.value = "Rujuk ke RS / Klinik";
-      else if (catId === "istirahat") penEl.value = "Istirahat & kompres hangat";
+    if (penEl && meta?.text) {
+      const cur = penEl.value.trim();
+      if (!cur.toLowerCase().includes(meta.text.toLowerCase())) {
+        penEl.value = cur ? `${cur}, ${meta.text}` : meta.text;
+      }
     }
   }
   renderCheckinQuickChips();
+}
+
+function onCiPerkembanganSelect(selEl) {
+  const txt = selEl?.value || "";
+  if (!txt) return;
+  pickCiPerkembanganTag(txt);
+  if (selEl) selEl.value = "";
 }
 
 function pickCiPerkembanganTag(txt) {
@@ -8053,7 +8146,7 @@ window.app = {
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,
   printRakerPdf, exportRakerCsv,
-  openCheckinModal, setCheckinModalShift, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
+  openCheckinModal, setCheckinModalShift, onCiKeluhanSelect, onCiTindakanSelect, onCiPerkembanganSelect, toggleCiKeluhanTag, toggleCiTindakanTag, pickCiPerkembanganTag, evaluateLiveFormFlags, submitCheckin,
   clearCiField, restoreCiFromPrev, applyCiSuggestedPerkembangan,
   openSkipShiftModal, pickSkipReason, submitSkipShift, cyclePatientCareMode,
   openEditPatientIdentityModal, searchEditIdentityRm, pickEditIdentityRm, unlockEditIdentityName, onEditIdentityRoleChange, submitEditPatientIdentity,

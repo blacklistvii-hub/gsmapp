@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=67" />
+  <link rel="stylesheet" href="styles.css?v=69" />
 </head>
 <body>
 
@@ -899,9 +899,14 @@
           </span>
         </div>
         <div id="ciCarryBanner" class="ci-carry-banner hidden"></div>
-        <div id="ciKeluhanChips" class="quick-tag-grid"></div>
+        <div class="ci-dropdown-row">
+          <select id="ciKeluhanSelect" class="select-input ci-quick-select" onchange="app.onCiKeluhanSelect(this)">
+            <option value="">-- + Pilih Keluhan Cepat (bisa pilih lebih dari satu) --</option>
+          </select>
+        </div>
+        <div id="ciKeluhanSelectedPills" class="ci-selected-pills hidden"></div>
         <div class="form-group" style="margin-top:6px;">
-          <textarea id="ciKeluhan" rows="2" required placeholder="Ketuk tag di atas atau edit keluhan dari shift sebelumnya..." oninput="app.evaluateLiveFormFlags()"></textarea>
+          <textarea id="ciKeluhan" rows="2" required placeholder="Pilih dari dropdown di atas atau ketik/edit keluhan shift ini..." oninput="app.evaluateLiveFormFlags()"></textarea>
           <div id="ciDiffCompareBox" class="ci-diff-box hidden"></div>
           <small class="ref-hint" id="refKeluhan"></small>
         </div>
@@ -913,10 +918,15 @@
             <button type="button" class="ci-mini-btn" onclick="app.clearCiField('penanganan')" title="Kosongkan penanganan">🧹 Kosongkan</button>
           </span>
         </div>
-        <div id="ciTindakanChips" class="quick-tag-grid"></div>
+        <div class="ci-dropdown-row">
+          <select id="ciTindakanSelect" class="select-input ci-quick-select" onchange="app.onCiTindakanSelect(this)">
+            <option value="">-- + Pilih Penanganan / Rujukan / Terapis (15 kategori) --</option>
+          </select>
+        </div>
+        <div id="ciTindakanSelectedPills" class="ci-selected-pills hidden"></div>
         <div class="form-group" style="margin-top:6px;">
           <label>Rincian Obat / Terapi / Tindakan Shift Ini *</label>
-          <input type="text" id="ciPenanganan" required placeholder="Contoh: Paracetamol 500mg, kompres hangat, antar Puskesmas Korpri" />
+          <input type="text" id="ciPenanganan" required placeholder="Contoh: Obat GSM (Paracetamol 500mg), Terapi Master Syam, Berobat ke puskesmas" />
           <small class="ref-hint" id="refPenanganan"></small>
         </div>
         <div class="form-group">
@@ -925,7 +935,11 @@
         </div>
 
         <div class="form-section-title">A — Perkembangan &amp; Catatan</div>
-        <div id="ciPerkembanganChips" class="quick-tag-grid"></div>
+        <div class="ci-dropdown-row">
+          <select id="ciPerkembanganSelect" class="select-input ci-quick-select" onchange="app.onCiPerkembanganSelect(this)">
+            <option value="">-- Pilih Template Perkembangan Cepat --</option>
+          </select>
+        </div>
         <div class="form-group" style="margin-top:6px;">
           <label>Perkembangan Shift Ini</label>
           <input type="text" id="ciPerkembangan" placeholder="Contoh: Alhamdulillah demam sudah turun, nafsu makan membaik" />
@@ -2663,6 +2677,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=68"></script>
+  <script type="module" src="app.js?v=69"></script>
 </body>
 </html>

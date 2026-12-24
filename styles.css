@@ -3593,6 +3593,67 @@ button, select, input, textarea {
   border-color: var(--primary);
   color: #fff;
 }
+.ci-dropdown-row {
+  margin-top: 4px;
+}
+.ci-quick-select {
+  width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1E293B;
+  background-color: #F8FAFC;
+  border: 1.5px solid #CBD5E1;
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+.ci-quick-select:focus {
+  border-color: var(--primary);
+  background-color: #FFFFFF;
+}
+.ci-selected-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.ci-sel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  color: #065F46;
+  border-radius: 99px;
+  padding: 3px 8px 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.ci-sel-pill.is-tx {
+  background: #047857;
+  border-color: #047857;
+  color: #FFFFFF;
+}
+.ci-sel-pill-x {
+  border: none;
+  background: rgba(255, 255, 255, 0.25);
+  color: inherit;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.ci-sel-pill:not(.is-tx) .ci-sel-pill-x {
+  background: rgba(6, 95, 70, 0.12);
+}
+.ci-sel-pill-x:hover {
+  opacity: 0.85;
+}
 
 .cppt-flow-grid {
   display: grid;
