@@ -2383,11 +2383,12 @@
           <div class="form-group">
             <label>Target Fisio / Pekan</label>
             <input type="number" id="rpTargetFisio" min="0" max="14" value="5" />
+            <small class="ref-hint">Tiap tercapai (mis. 5×, 10×) → notif GCU</small>
           </div>
           <div class="form-group">
-            <label>Reminder GCU (Tiap ... Hr)</label>
+            <label>Reminder Cek GCU</label>
             <input type="number" id="rpGcuInterval" min="0" max="90" value="7" />
-            <small class="ref-hint">7 = tiap pekan (0 = nonaktif)</small>
+            <small class="ref-hint">&gt;0 = aktif tiap target fisio (0 = nonaktif)</small>
           </div>
           <div class="form-group">
             <label>Reminder Lab (Mulai Tgl)</label>
@@ -2662,12 +2663,95 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: PENGATURAN NOTIFIKASI OTOMATIS HP ADMIN (TELEGRAM + PWA + WA) ==================== -->
+  <div id="modalRehabNotifySettings" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalRehabNotifySettings')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3>⚙️ Pengaturan Notifikasi Otomatis ke HP Admin</h3>
+          <div class="muted-sm">Kirim pengingat otomatis ke HP Admin saat pasien mencapai target sesi fisioterapi (mis. sesi ke-5, ke-10)</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalRehabNotifySettings')">×</button>
+      </div>
+      <form class="modal-body" onsubmit="app.saveRehabNotifySettings(event)">
+        <div class="form-group" style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:13px;color:#065F46;">🔔 1. Notifikasi PWA / Browser di Perangkat Ini</strong>
+              <div id="rnPwaStatusLabel" class="muted-sm" style="margin-top:2px;">-</div>
+            </div>
+            <button type="button" class="btn-sm btn-sm-primary" onclick="app.requestRehabPwaNotif()">🔔 Aktifkan Notif HP Ini</button>
+          </div>
+        </div>
+
+        <div class="form-group" style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;padding:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+            <strong style="font-size:13px;color:#1E40AF;">📲 2. Telegram Bot Otomatis (100% Gratis &amp; Real-Time ke HP Admin)</strong>
+            <label style="display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="rnTelegramEnabled" /> Aktifkan
+            </label>
+          </div>
+          <div class="muted-sm" style="margin-bottom:8px;line-height:1.5;">
+            <strong>Cara pasang 1 menit (sekali saja):</strong><br/>
+            1) Buka Telegram → cari <strong>@BotFather</strong> → kirim <code>/newbot</code> → salin <strong>Bot Token</strong> ke bawah.<br/>
+            2) Buka link bot baru Anda di Telegram lalu tekan <strong>Start (/start)</strong>.<br/>
+            3) Kembali ke sini → klik <strong>🔍 Ambil Chat ID Otomatis</strong> → lalu klik <strong>🧪 Tes Kirim</strong>!
+          </div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label>Telegram Bot Token</label>
+            <input type="password" id="rnBotToken" maxlength="160" autocomplete="off" placeholder="Contoh: 7123456789:AAHxxxxxxxxxxxxxxxxxxxx" />
+          </div>
+          <div class="form-group" style="margin-bottom:6px;">
+            <label>Telegram Chat ID HP Admin</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <input type="text" id="rnChatId" maxlength="64" style="flex:1;min-width:150px;" placeholder="Otomatis terisi saat klik tombol di samping" />
+              <button type="button" class="btn-secondary" style="white-space:nowrap;" onclick="app.detectRehabTelegramChatId()">🔍 Ambil Chat ID Otomatis</button>
+            </div>
+          </div>
+          <div id="rnTestStatus" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="form-group">
+          <label>📱 3. Nomor WhatsApp Admin (Untuk Tombol WA 1-Klik Cadangan)</label>
+          <input type="tel" id="rnAdminWa" maxlength="30" placeholder="Contoh: 0812xxxxxxxx" />
+        </div>
+
+        <div class="modal-footer" style="flex-wrap:wrap;gap:6px;">
+          <button type="button" class="btn-secondary" onclick="app.testRehabNotify()">🧪 Tes Kirim ke HP Admin</button>
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalRehabNotifySettings')">Batal</button>
+          <button type="submit" id="btnSaveRehabNotify" class="btn-primary">☁️ Simpan Pengaturan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ALARM TARGET FISIO TERCAPAI -> WAJIB CEK GCU ==================== -->
+  <div id="modalRehabMilestoneAlert" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalRehabMilestoneAlert')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:520px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="rmAlertTitle">🎯 Target Fisioterapi Tercapai!</h3>
+          <div class="muted-sm">Pengingat Cek GCU otomatis aktif</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalRehabMilestoneAlert')">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="rmAlertBody"></div>
+        <div class="modal-footer" style="margin-top:14px;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalRehabMilestoneAlert')">Nanti Dulu</button>
+          <button type="button" class="btn-whatsapp" style="padding:9px 14px;border-radius:10px;border:none;font-weight:700;cursor:pointer;" onclick="app.sendRehabMilestoneWa()">📤 Kirim WA ke HP Admin</button>
+          <button type="button" class="btn-primary" onclick="app.openRehabGcuFromAlert()">🩸 + Input Cek GCU Sekarang</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Print-only Container: Bulk 1-Page-Per-Santri Parent IMT Reports -->
   <div id="imtBulkPrintSheet" class="imt-bulk-print-sheet" aria-hidden="true"></div>
 
   <div id="toast" class="toast hidden"></div>
 
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=72"></script>
+  <script type="module" src="app.js?v=73"></script>
 </body>
 </html>

@@ -171,31 +171,56 @@ export function computeProgramStatsAndReminders(program, allLogs = [], todayIso 
     }
   }
 
-  // GCU Weekly Reminder (based on todayIso & program.gcuIntervalDays)
+  // GCU Reminder:
+  // - Jika pasien punya target sesi fisio (targetWeek > 0, mis. 5x), Cek GCU otomatis berbasis PENCAPAIAN TARGET FISIO!
+  //   Contoh: target 5x -> sesi ke-5 wajib GCU ke-1, sesi ke-10 wajib GCU ke-2 (10x fisio dlm 1 bln = 2x GCU).
+  // - Jika targetWeek == 0 (pasien kontrol kronis tanpa fisio), fallback ke interval hari (gcuIntervalDays).
   const gcuInterval = Number(program.gcuIntervalDays) || 0;
   const lastGcuLog = gcuAll.length ? gcuAll[gcuAll.length - 1] : null;
   const daysSinceGcu = lastGcuLog ? daysBetweenIsoRehab(lastGcuLog.date, todayIso) : null;
+  let gcuMode = "off";
   let gcuStatus = "off";
   let gcuMessage = "Reminder GCU nonaktif";
   let nextGcuIso = null;
+  const gcuExpectedTotal = targetWeek > 0 ? Math.floor(fisioAll.length / targetWeek) : 0;
+  const gcuPendingCount = targetWeek > 0 ? Math.max(0, gcuExpectedTotal - gcuAll.length) : 0;
+  const nextGcuMilestone = targetWeek > 0 ? (gcuAll.length + 1) * targetWeek : 0;
+  const fisioTowardGcu = targetWeek > 0 ? Math.max(0, fisioAll.length - gcuAll.length * targetWeek) : 0;
+  const fisioLeftToGcu = targetWeek > 0 ? Math.max(0, nextGcuMilestone - fisioAll.length) : 0;
 
   if (gcuInterval > 0 && program.status !== "selesai") {
-    if (!lastGcuLog) {
-      gcuStatus = "due";
-      gcuMessage = `Belum ada Cek GCU — segera jadwalkan cek GCU pekanan!`;
-      nextGcuIso = todayIso;
-    } else {
-      nextGcuIso = addDaysIsoUtc(lastGcuLog.date, gcuInterval);
-      if (daysSinceGcu >= gcuInterval) {
+    if (targetWeek > 0) {
+      gcuMode = "milestone";
+      const nextGcuNo = gcuAll.length + 1;
+      if (gcuPendingCount > 0) {
         gcuStatus = "due";
-        gcuMessage = `JATUH TEMPO Cek GCU! Terakhir ${daysSinceGcu} hari lalu (${fmtDateIdRehab(lastGcuLog.date)})`;
-      } else if (daysSinceGcu === gcuInterval - 1) {
+        gcuMessage = `JATUH TEMPO Cek GCU ke-${nextGcuNo}! Target ${nextGcuMilestone}× fisio tercapai${gcuPendingCount > 1 ? ` (${gcuPendingCount}× GCU tertunda)` : ""}`;
+      } else if (fisioLeftToGcu === 1 && targetWeek >= 2) {
         gcuStatus = "soon";
-        gcuMessage = `Besok jadwal Cek GCU pekanan (${fmtDateIdRehab(nextGcuIso)})`;
+        gcuMessage = `1 sesi lagi → jadwal Cek GCU ke-${nextGcuNo} (progres ${fisioTowardGcu}/${targetWeek} sesi)`;
       } else {
-        const left = gcuInterval - daysSinceGcu;
         gcuStatus = "ok";
-        gcuMessage = `Aman • Cek GCU berikutnya ${fmtDateIdRehab(nextGcuIso)} (${left} hari lagi)`;
+        gcuMessage = `Menuju Cek GCU ke-${nextGcuNo}: ${fisioTowardGcu}/${targetWeek} sesi (kurang ${fisioLeftToGcu} sesi)`;
+      }
+    } else {
+      gcuMode = "days";
+      if (!lastGcuLog) {
+        gcuStatus = "due";
+        gcuMessage = `Belum ada Cek GCU — segera jadwalkan cek GCU!`;
+        nextGcuIso = todayIso;
+      } else {
+        nextGcuIso = addDaysIsoUtc(lastGcuLog.date, gcuInterval);
+        if (daysSinceGcu >= gcuInterval) {
+          gcuStatus = "due";
+          gcuMessage = `JATUH TEMPO Cek GCU! Terakhir ${daysSinceGcu} hari lalu (${fmtDateIdRehab(lastGcuLog.date)})`;
+        } else if (daysSinceGcu === gcuInterval - 1) {
+          gcuStatus = "soon";
+          gcuMessage = `Besok jadwal Cek GCU (${fmtDateIdRehab(nextGcuIso)})`;
+        } else {
+          const left = gcuInterval - daysSinceGcu;
+          gcuStatus = "ok";
+          gcuMessage = `Aman • Cek GCU berikutnya ${fmtDateIdRehab(nextGcuIso)} (${left} hari lagi)`;
+        }
       }
     }
   }
@@ -235,7 +260,7 @@ export function computeProgramStatsAndReminders(program, allLogs = [], todayIso 
     .map(l => ({ date: l.date, val: l.gulaDarah, cond: l.glucoseCondition || "GDS" }));
 
   const hasUrgentReminder = program.status !== "selesai" && (gcuStatus === "due" || labStatus === "due");
-  const hasSoonReminder = program.status !== "selesai" && (gcuStatus === "soon" || labStatus === "soon" || fisioWeekStatus === "behind");
+  const hasSoonReminder = program.status !== "selesai" && (gcuStatus === "soon" || labStatus === "soon");
 
   return {
     viewMonth,
@@ -246,6 +271,12 @@ export function computeProgramStatsAndReminders(program, allLogs = [], todayIso 
     fisioTotal: fisioAll.length,
     targetWeek,
     targetMonthEst,
+    gcuMode,
+    gcuExpectedTotal,
+    gcuPendingCount,
+    nextGcuMilestone,
+    fisioTowardGcu,
+    fisioLeftToGcu,
     gcuThisMonth: gcuMonth.length,
     gcuTotal: gcuAll.length,
     lastGcuLog,
@@ -456,16 +487,79 @@ export function createRehabController(deps) {
     selectedModalities: [],
     gcuLabMode: "gcu", // 'gcu' | 'lab'
     previewProgramId: null,
+    notifySettings: {
+      telegramEnabled: false,
+      telegramBotToken: "",
+      telegramChatId: "",
+      adminWaPhone: ""
+    },
+    lastMilestoneAlert: null,
+    seenAlertIds: new Set(),
+    alertsInitialized: false,
     saving: false,
     unsubPrograms: null,
-    unsubLogs: null
+    unsubLogs: null,
+    unsubNotify: null,
+    unsubAlerts: null
   };
 
   function cleanup() {
     if (typeof rState.unsubPrograms === "function") { rState.unsubPrograms(); rState.unsubPrograms = null; }
     if (typeof rState.unsubLogs === "function") { rState.unsubLogs(); rState.unsubLogs = null; }
+    if (typeof rState.unsubNotify === "function") { rState.unsubNotify(); rState.unsubNotify = null; }
+    if (typeof rState.unsubAlerts === "function") { rState.unsubAlerts(); rState.unsubAlerts = null; }
     rState.programs = [];
     rState.logs = [];
+    rState.alertsInitialized = false;
+  }
+
+  function firePwaNotification(title, body) {
+    try {
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
+      const opts = {
+        body,
+        icon: "./icon-192x192.png",
+        badge: "./assets/favicon-64.png",
+        tag: "gsm-rehab-gcu-" + Date.now(),
+        renotify: true
+      };
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready
+          .then(reg => {
+            if (reg && typeof reg.showNotification === "function") reg.showNotification(title, opts);
+            else new Notification(title, opts);
+          })
+          .catch(() => { try { new Notification(title, opts); } catch { /* ignore */ } });
+      } else {
+        new Notification(title, opts);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function sendTelegramMessage(text, overrideCfg = null) {
+    const cfg = overrideCfg || rState.notifySettings || {};
+    const token = String(cfg.telegramBotToken || "").trim();
+    const chatId = String(cfg.telegramChatId || "").trim();
+    if (!token || !chatId) return { ok: false, reason: "Bot Token atau Chat ID Telegram belum diisi." };
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+        method: "POST",
+        body: new URLSearchParams({
+          chat_id: chatId,
+          text
+        })
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.ok) {
+        return { ok: false, reason: json.description || `HTTP ${resp.status}` };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err?.message || "Gagal terhubung ke server Telegram" };
+    }
   }
 
   function startListeners() {
@@ -494,6 +588,56 @@ export function createRehabController(deps) {
         if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
       },
       (err) => console.error("Rehab logs listener error:", err)
+    );
+
+    if (canWriteClinical()) {
+      rState.unsubNotify = onSnapshot(
+        doc(db, "appSettings", "rehabNotify"),
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data() || {};
+            rState.notifySettings = {
+              telegramEnabled: Boolean(d.telegramEnabled),
+              telegramBotToken: String(d.telegramBotToken || ""),
+              telegramChatId: String(d.telegramChatId || ""),
+              adminWaPhone: String(d.adminWaPhone || "")
+            };
+          } else {
+            rState.notifySettings = { telegramEnabled: false, telegramBotToken: "", telegramChatId: "", adminWaPhone: "" };
+          }
+          const st = getState();
+          if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
+        },
+        (err) => console.warn("Rehab notify settings listener:", err?.message)
+      );
+    }
+
+    rState.unsubAlerts = onSnapshot(
+      collection(db, "rehabAlerts"),
+      (snap) => {
+        if (!rState.alertsInitialized) {
+          snap.docs.forEach(d => rState.seenAlertIds.add(d.id));
+          rState.alertsInitialized = true;
+          return;
+        }
+        const nowMs = Date.now();
+        snap.docChanges().forEach(ch => {
+          if (ch.type !== "added") return;
+          const id = ch.doc.id;
+          if (rState.seenAlertIds.has(id)) return;
+          rState.seenAlertIds.add(id);
+          const a = ch.doc.data() || {};
+          const createdMs = Date.parse(a.createdAt || "");
+          if (Number.isFinite(createdMs) && nowMs - createdMs > 5 * 60 * 1000) return;
+          if (isAdmin()) {
+            const title = `🔔 Target Fisio Tercapai — ${a.patientName || "Pasien"}`;
+            const body = `Sesi ke-${a.fisioTotal} (target ${a.targetFisio}×) tercapai! Wajib Cek GCU ke-${a.gcuIndex}.`;
+            firePwaNotification(title, body);
+            showToast(`🔔 ${a.patientName}: Target ${a.fisioTotal}× fisio tercapai — Wajib Cek GCU ke-${a.gcuIndex}!`);
+          }
+        });
+      },
+      (err) => console.warn("Rehab alerts listener:", err?.message)
     );
   }
 
@@ -665,7 +809,6 @@ export function createRehabController(deps) {
     const groupedReminders = [];
     let gcuAlertCount = 0;
     let labAlertCount = 0;
-    let fisioAlertCount = 0;
     let hasUrgentAny = false;
 
     progWithStats.forEach(({ prog, st }) => {
@@ -678,7 +821,7 @@ export function createRehabController(deps) {
         items.push({
           kind: "gcu",
           urgent,
-          shortLabel: urgent ? "🩸 GCU" : "🩸 GCU dekat",
+          shortLabel: urgent ? `🩸 GCU ke-${st.gcuTotal + 1} (${st.fisioTotal}× fisio)` : `🩸 1 sesi lagi → GCU`,
           fullMsg: st.gcuMessage
         });
       }
@@ -693,15 +836,6 @@ export function createRehabController(deps) {
           fullMsg: st.labMessage
         });
       }
-      if (st.fisioWeekStatus === "behind") {
-        fisioAlertCount += 1;
-        items.push({
-          kind: "fisio",
-          urgent: false,
-          shortLabel: `🦴 ${st.fisioThisWeek}/${st.targetWeek}`,
-          fullMsg: st.fisioMessage
-        });
-      }
       if (items.length) {
         groupedReminders.push({ prog, st, items, hasUrgent: items.some(i => i.urgent) });
       }
@@ -713,8 +847,7 @@ export function createRehabController(deps) {
 
     const summaryPills = [
       gcuAlertCount ? `<span class="rehab-rem-pill is-due">🩸 ${gcuAlertCount} GCU</span>` : "",
-      labAlertCount ? `<span class="rehab-rem-pill is-soon">🧪 ${labAlertCount} Lab</span>` : "",
-      fisioAlertCount ? `<span class="rehab-rem-pill is-fisio">🦴 ${fisioAlertCount} Fisio</span>` : ""
+      labAlertCount ? `<span class="rehab-rem-pill is-soon">🧪 ${labAlertCount} Lab</span>` : ""
     ].filter(Boolean).join("");
 
     const alertsHtml = groupedReminders.length ? `
@@ -732,7 +865,6 @@ export function createRehabController(deps) {
               <button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "all" ? "active" : ""}" onclick="app.setRehabReminderFilter('all')">Semua (${groupedReminders.length})</button>
               ${gcuAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "gcu" ? "active" : ""}" onclick="app.setRehabReminderFilter('gcu')">🩸 GCU (${gcuAlertCount})</button>` : ""}
               ${labAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "lab" ? "active" : ""}" onclick="app.setRehabReminderFilter('lab')">🧪 Lab (${labAlertCount})</button>` : ""}
-              ${fisioAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "fisio" ? "active" : ""}" onclick="app.setRehabReminderFilter('fisio')">🦴 Fisio (${fisioAlertCount})</button>` : ""}
             </div>
             <div class="rehab-rem-list">
               ${filteredReminders.map(g => {
@@ -783,7 +915,7 @@ export function createRehabController(deps) {
       const isExpanded = rState.expandedProgramId === prog.id;
       const gcuTone = st.gcuStatus === "due" ? "#DC2626" : (st.gcuStatus === "soon" ? "#D97706" : "#059669");
       const labTone = st.labStatus === "due" ? "#DC2626" : (st.labStatus === "soon" ? "#D97706" : "#059669");
-      const fisioPct = st.targetWeek > 0 ? Math.min(100, Math.round((st.fisioThisWeek / st.targetWeek) * 100)) : 100;
+      const fisioPct = st.targetWeek > 0 ? Math.min(100, Math.round((Math.min(st.fisioTowardGcu, st.targetWeek) / st.targetWeek) * 100)) : 100;
       const lastGcuVal = st.lastGcuLog?.gulaDarah != null
         ? `${st.lastGcuLog.gulaDarah} mg/dL (${st.lastGcuLog.glucoseCondition || "GDS"})`
         : "Belum ada";
@@ -815,12 +947,12 @@ export function createRehabController(deps) {
             <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:9px 11px;">
               <div class="muted-sm" style="font-weight:700;color:#065F46;">🦴 Fisioterapi</div>
               <div style="font-size:16px;font-weight:800;margin:2px 0;">${st.fisioThisMonth}× <span style="font-size:11.5px;font-weight:600;color:#475569;">(${rState.selectedMonth === "ALL" ? "semua" : "bln ini"})</span></div>
-              <div class="muted-sm">Pekan ini: <strong>${st.fisioThisWeek}/${st.targetWeek || "-"}</strong> • Total: <strong>${st.fisioTotal}×</strong></div>
-              ${st.targetWeek > 0 ? `<div class="progress-track" style="margin-top:5px;height:5px;"><div class="progress-fill" style="width:${fisioPct}%;"></div></div>` : ""}
+              <div class="muted-sm">Menuju GCU: <strong>${st.targetWeek > 0 ? `${st.fisioTowardGcu}/${st.targetWeek}` : "-"}</strong> • Total: <strong>${st.fisioTotal}×</strong></div>
+              ${st.targetWeek > 0 ? `<div class="progress-track" style="margin-top:5px;height:5px;"><div class="progress-fill" style="width:${fisioPct}%;${st.gcuStatus === "due" ? "background:#DC2626;" : ""}"></div></div>` : ""}
             </div>
 
             <div style="background:#FEFCE8;border:1px solid #FDE68A;border-radius:10px;padding:9px 11px;">
-              <div class="muted-sm" style="font-weight:700;color:#92400E;">🩸 Cek GCU Pekanan</div>
+              <div class="muted-sm" style="font-weight:700;color:#92400E;">🩸 Cek GCU ${st.targetWeek > 0 ? `(Tiap ${st.targetWeek}× Fisio)` : "Berkala"}</div>
               <div style="font-size:16px;font-weight:800;margin:2px 0;">${st.gcuThisMonth}× <span style="font-size:11.5px;font-weight:600;color:#475569;">(${rState.selectedMonth === "ALL" ? "semua" : "bln ini"} • total ${st.gcuTotal}×)</span></div>
               <div class="muted-sm">Terakhir: <strong>${esc(lastGcuVal)}</strong></div>
               <div style="font-size:11px;font-weight:700;color:${gcuTone};margin-top:3px;">${esc(st.gcuMessage)}</div>
@@ -920,15 +1052,18 @@ export function createRehabController(deps) {
       `;
     }).join("");
 
+    const tgActive = Boolean(rState.notifySettings?.telegramEnabled && rState.notifySettings?.telegramBotToken && rState.notifySettings?.telegramChatId);
+
     container.innerHTML = `
       <div class="card-block" style="margin-bottom:12px;">
         <div class="imt-top-bar">
           <div>
             <h2 style="font-size:17px;margin:0;">🦴 Program Fisioterapi &amp; Kontrol Kronis (GCU / Uji Lab)</h2>
-            <p class="muted-sm" style="margin:2px 0 0;">Pendataan paten sesi fisioterapi, cek GCU pekanan, &amp; uji lab akhir bulan lengkap dengan <strong>pengingat otomatis</strong></p>
+            <p class="muted-sm" style="margin:2px 0 0;">Cek GCU otomatis menyala &amp; kirim pengingat ke <strong>HP Admin</strong> setiap target sesi fisioterapi tercapai (mis. tiap 5× sesi)</p>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${writable ? `<button type="button" class="btn-primary" onclick="app.openRehabProgramModal()">+ Tambah Pasien Program</button>` : ""}
+            ${admin ? `<button type="button" class="btn-secondary" onclick="app.openRehabNotifyModal()">⚙️ Notif HP Admin ${tgActive ? `<span style="color:#059669;font-weight:800;">● Aktif</span>` : ""}</button>` : ""}
             <button type="button" class="btn-secondary" onclick="app.exportRehabCsv('')">📊 Ekspor Semua (CSV)</button>
           </div>
         </div>
@@ -1249,6 +1384,16 @@ export function createRehabController(deps) {
         updatedBy: email
       };
 
+      // Check GCU milestone BEFORE saving so we detect exact crossing (e.g. 4->5, 9->10, etc.)
+      const prevFisioTotal = rState.logs.filter(l => l.programId === prog.id && l.logType === "fisio").length;
+      const gcuTotal = rState.logs.filter(l => l.programId === prog.id && l.logType === "gcu").length;
+      const targetFisio = Number(prog.targetFisioPerWeek) || 0;
+      const gcuEnabled = (Number(prog.gcuIntervalDays) || 0) > 0;
+      const newFisioTotal = existing ? prevFisioTotal : prevFisioTotal + 1;
+      const nextMilestone = (gcuTotal + 1) * targetFisio;
+      const milestoneHit = !existing && prog.status !== "selesai" && targetFisio > 0 && gcuEnabled &&
+        newFisioTotal >= nextMilestone && (prevFisioTotal < nextMilestone || newFisioTotal % targetFisio === 0);
+
       await setDoc(doc(db, "rehabLogs", id), payload);
       if (typeof writeAuditLog === "function") {
         writeAuditLog({
@@ -1263,6 +1408,65 @@ export function createRehabController(deps) {
       rState.selectedMonth = payload.monthId;
       closeModal("modalRehabFisio");
       showToast(`✅ Sesi Fisioterapi ${prog.patientName} tersimpan!`);
+
+      if (milestoneHit) {
+        const gcuIndex = Math.max(gcuTotal + 1, Math.floor(newFisioTotal / targetFisio));
+        const alertMsg = [
+          `🔔 PENGINGAT CEK GCU — TARGET FISIO TERCAPAI!`,
+          ``,
+          `Pasien: ${prog.patientName}${prog.patientId ? ` (${prog.patientId})` : ""}`,
+          `Diagnosis: ${prog.diagnosis}${prog.comorbid ? ` • Komorbid: ${prog.comorbid}` : ""}`,
+          `Progres Fisio: ${newFisioTotal} sesi (Target tiap ${targetFisio}× tercapai!)`,
+          `Jadwal GCU: Wajib Cek GCU ke-${gcuIndex} (sudah GCU: ${gcuTotal}×)`,
+          `Tanggal Sesi: ${fmtDateIdRehab(date)} • Petugas: ${payload.petugas}`,
+          ``,
+          `Segera lakukan Cek GCU & input di GSM Workspace:`,
+          `https://gsmapp-f1c14.web.app`
+        ].join("\n");
+
+        let tgRes = { ok: false, skipped: true, reason: "Telegram belum diaktifkan" };
+        if (rState.notifySettings?.telegramEnabled && rState.notifySettings?.telegramBotToken && rState.notifySettings?.telegramChatId) {
+          tgRes = await sendTelegramMessage(alertMsg);
+        }
+
+        const alertId = slugId("ralert");
+        rState.seenAlertIds.add(alertId);
+        try {
+          await setDoc(doc(db, "rehabAlerts", alertId), {
+            id: alertId,
+            programId: prog.id,
+            patientName: prog.patientName,
+            patientId: prog.patientId || "",
+            fisioTotal: newFisioTotal,
+            targetFisio,
+            gcuIndex,
+            date,
+            petugas: payload.petugas,
+            message: alertMsg.slice(0, 1000),
+            telegramSent: Boolean(tgRes.ok),
+            createdAt: new Date().toISOString(),
+            createdBy: email
+          });
+        } catch (alertErr) {
+          console.warn("Save rehabAlert skipped:", alertErr?.message);
+        }
+
+        firePwaNotification(
+          `🔔 Target Fisio Tercapai — ${prog.patientName}`,
+          `Sesi ke-${newFisioTotal} (target ${targetFisio}×) tercapai! Wajib Cek GCU ke-${gcuIndex}.`
+        );
+
+        openMilestoneAlertModal({
+          programId: prog.id,
+          patientName: prog.patientName,
+          fisioTotal: newFisioTotal,
+          targetFisio,
+          gcuIndex,
+          gcuTotal,
+          alertMsg,
+          tgRes
+        });
+      }
     } catch (err) {
       console.error("Save fisio error:", err);
       showToast("❌ Gagal menyimpan fisioterapi: " + err.message);
@@ -1565,6 +1769,195 @@ export function createRehabController(deps) {
     showToast(`📊 Excel CSV (${logs.length} catatan) berhasil diunduh!`);
   }
 
+  // ==================== ADMIN HP NOTIFICATION SETTINGS & MILESTONE ALERT ====================
+
+  function updatePwaPermissionLabel() {
+    const el = document.getElementById("rnPwaStatusLabel");
+    if (!el) return;
+    if (typeof Notification === "undefined") {
+      el.innerHTML = `<span style="color:#64748B;">Browser ini tidak mendukung Notifikasi PWA (gunakan Telegram Bot di bawah).</span>`;
+    } else if (Notification.permission === "granted") {
+      el.innerHTML = `<span style="color:#059669;font-weight:700;">✅ Notifikasi PWA Aktif di perangkat ini</span>`;
+    } else if (Notification.permission === "denied") {
+      el.innerHTML = `<span style="color:#DC2626;font-weight:700;">❌ Diblokir browser — izinkan di pengaturan situs browser</span>`;
+    } else {
+      el.innerHTML = `<span style="color:#D97706;font-weight:700;">⏳ Belum diaktifkan — klik tombol di samping</span>`;
+    }
+  }
+
+  function openNotifySettingsModal() {
+    if (!isAdmin()) {
+      showToast("⚠️ Hanya Admin yang dapat mengatur notifikasi HP Admin.");
+      return;
+    }
+    const cfg = rState.notifySettings || {};
+    document.getElementById("rnTelegramEnabled").checked = Boolean(cfg.telegramEnabled);
+    document.getElementById("rnBotToken").value = cfg.telegramBotToken || "";
+    document.getElementById("rnChatId").value = cfg.telegramChatId || "";
+    document.getElementById("rnAdminWa").value = cfg.adminWaPhone || "";
+    const statusBox = document.getElementById("rnTestStatus");
+    if (statusBox) statusBox.innerHTML = "";
+    updatePwaPermissionLabel();
+    document.getElementById("modalRehabNotifySettings").classList.remove("hidden");
+  }
+
+  async function requestPwaNotif() {
+    if (typeof Notification === "undefined") {
+      showToast("⚠️ Browser ini tidak mendukung notifikasi web. Gunakan Telegram Bot di bawah.");
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      updatePwaPermissionLabel();
+      if (perm === "granted") {
+        firePwaNotification("✅ Notifikasi GSM Workspace Aktif", "Pengingat target fisioterapi & Cek GCU akan tampil di perangkat ini.");
+        showToast("✅ Notifikasi PWA berhasil diaktifkan!");
+      } else {
+        showToast("⚠️ Izin notifikasi belum diberikan.");
+      }
+    } catch (err) {
+      showToast("❌ Gagal meminta izin notifikasi: " + err.message);
+    }
+  }
+
+  async function detectTelegramChatId() {
+    const token = (document.getElementById("rnBotToken").value || "").trim();
+    const box = document.getElementById("rnTestStatus");
+    if (!token) {
+      showToast("⚠️ Masukkan Bot Token dari @BotFather terlebih dahulu.");
+      return;
+    }
+    if (box) box.innerHTML = `<div class="muted-sm">🔍 Membaca Chat ID dari bot Telegram...</div>`;
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/getUpdates`);
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.ok) {
+        throw new Error(json.description || `HTTP ${resp.status}`);
+      }
+      const updates = Array.isArray(json.result) ? json.result : [];
+      const chats = [];
+      const seen = new Set();
+      for (let i = updates.length - 1; i >= 0; i--) {
+        const u = updates[i];
+        const chat = u.message?.chat || u.edited_message?.chat || u.channel_post?.chat;
+        if (chat && chat.id != null && !seen.has(String(chat.id))) {
+          seen.add(String(chat.id));
+          chats.push({
+            id: String(chat.id),
+            name: [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.title || chat.username || "User"
+          });
+        }
+      }
+      if (!chats.length) {
+        if (box) box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada pesan masuk ke bot. Buka bot Anda di Telegram, klik tombol <strong>Start (/start)</strong>, lalu klik <strong>Ambil Chat ID Otomatis</strong> lagi.</div>`;
+        return;
+      }
+      document.getElementById("rnChatId").value = chats[0].id;
+      document.getElementById("rnTelegramEnabled").checked = true;
+      if (box) box.innerHTML = `<div class="wa-cc-block is-ok">✅ Chat ID ditemukan otomatis: <strong>${esc(chats[0].id)}</strong> (${esc(chats[0].name)}). Klik <strong>Tes Kirim</strong> lalu <strong>Simpan Pengaturan</strong>!</div>`;
+    } catch (err) {
+      if (box) box.innerHTML = `<div class="wa-cc-block is-warn">❌ Gagal membaca Chat ID: ${esc(err.message)}. Pastikan Bot Token benar.</div>`;
+    }
+  }
+
+  async function testNotifyAdmin() {
+    const token = (document.getElementById("rnBotToken").value || "").trim();
+    const chatId = (document.getElementById("rnChatId").value || "").trim();
+    const box = document.getElementById("rnTestStatus");
+    firePwaNotification("🧪 Tes Notifikasi GSM Workspace", "Notifikasi PWA di perangkat ini berjalan normal!");
+    if (!token || !chatId) {
+      if (box) box.innerHTML = `<div class="wa-cc-block is-warn">ℹ️ Isi <strong>Bot Token</strong> &amp; <strong>Chat ID</strong> terlebih dahulu untuk mengetes Telegram ke HP Admin.</div>`;
+      return;
+    }
+    if (box) box.innerHTML = `<div class="muted-sm">⏳ Mengirim pesan tes ke Telegram HP Admin...</div>`;
+    const testText = [
+      `✅ TES NOTIFIKASI GSM WORKSPACE BERHASIL!`,
+      ``,
+      `Bot pengingat otomatis Fisioterapi & Cek GCU sudah terhubung ke HP Admin.`,
+      `Setiap kali pasien mencapai target sesi fisioterapi (mis. sesi ke-5, ke-10, dst.), pengingat Cek GCU akan langsung masuk otomatis ke Telegram ini.`
+    ].join("\n");
+    const res = await sendTelegramMessage(testText, { telegramBotToken: token, telegramChatId: chatId });
+    if (res.ok) {
+      if (box) box.innerHTML = `<div class="wa-cc-block is-ok">✅ <strong>Pesan tes terkirim ke Telegram HP Admin!</strong> Cek Telegram di HP Anda sekarang, lalu klik <strong>Simpan Pengaturan</strong>.</div>`;
+    } else {
+      if (box) box.innerHTML = `<div class="wa-cc-block is-warn">❌ Gagal kirim Telegram: ${esc(res.reason)}. Pastikan Anda sudah klik <strong>/start</strong> di bot Telegram Anda.</div>`;
+    }
+  }
+
+  async function saveNotifySettings(e) {
+    e.preventDefault();
+    if (!isAdmin() || rState.saving) return;
+    rState.saving = true;
+    const btn = document.getElementById("btnSaveRehabNotify");
+    if (btn) btn.disabled = true;
+    try {
+      const telegramEnabled = Boolean(document.getElementById("rnTelegramEnabled").checked);
+      const telegramBotToken = (document.getElementById("rnBotToken").value || "").trim().slice(0, 160);
+      const telegramChatId = (document.getElementById("rnChatId").value || "").trim().slice(0, 64);
+      const adminWaPhone = (document.getElementById("rnAdminWa").value || "").trim().slice(0, 30);
+      if (telegramEnabled && (!telegramBotToken || !telegramChatId)) {
+        throw new Error("Jika Telegram diaktifkan, Bot Token dan Chat ID wajib diisi.");
+      }
+      const email = getState().profile?.email || "admin@gsm";
+      await setDoc(doc(db, "appSettings", "rehabNotify"), {
+        telegramEnabled,
+        telegramBotToken,
+        telegramChatId,
+        adminWaPhone,
+        updatedAt: new Date().toISOString(),
+        updatedBy: email
+      });
+      closeModal("modalRehabNotifySettings");
+      showToast("✅ Pengaturan Notifikasi HP Admin tersimpan ke Cloud!");
+    } catch (err) {
+      showToast("❌ Gagal menyimpan pengaturan: " + err.message);
+    } finally {
+      rState.saving = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function openMilestoneAlertModal(info) {
+    rState.lastMilestoneAlert = info;
+    const titleEl = document.getElementById("rmAlertTitle");
+    const bodyEl = document.getElementById("rmAlertBody");
+    if (titleEl) titleEl.textContent = `🎯 Target Fisioterapi Tercapai — ${info.patientName}`;
+    if (bodyEl) {
+      const tgHtml = info.tgRes?.ok
+        ? `<div class="wa-cc-block is-ok" style="margin-top:8px;">📲 <strong>Notifikasi otomatis sudah terkirim ke Telegram HP Admin!</strong></div>`
+        : (info.tgRes?.skipped
+            ? `<div class="wa-cc-block is-warn" style="margin-top:8px;">ℹ️ Telegram HP Admin belum diaktifkan. Admin bisa mengaturnya di tombol <strong>⚙️ Notif HP Admin</strong> (gratis, 2 menit). Sementara itu bisa kirim via WA 1-klik di bawah.</div>`
+            : `<div class="wa-cc-block is-warn" style="margin-top:8px;">⚠️ Pengiriman Telegram terkendala (${esc(info.tgRes?.reason || "error")}). Gunakan tombol <strong>Kirim WA ke HP Admin</strong> di bawah.</div>`);
+      bodyEl.innerHTML = `
+        <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:12px;">
+          <div style="font-size:15px;font-weight:800;color:#991B1B;">🩸 Jadwal Cek GCU ke-${info.gcuIndex} Jatuh Tempo!</div>
+          <div style="font-size:13px;color:#334155;margin-top:4px;">
+            Pasien <strong>${esc(info.patientName)}</strong> telah mencapai <strong>${info.fisioTotal} sesi fisioterapi</strong> (target kesepakatan tiap <strong>${info.targetFisio}× sesi</strong>).
+          </div>
+          <div class="muted-sm" style="margin-top:4px;">Total Cek GCU tercatat sejauh ini: <strong>${info.gcuTotal}×</strong>.</div>
+        </div>
+        ${tgHtml}
+      `;
+    }
+    document.getElementById("modalRehabMilestoneAlert").classList.remove("hidden");
+  }
+
+  function sendMilestoneWaToAdmin() {
+    const info = rState.lastMilestoneAlert;
+    if (!info) return;
+    const hp = normalizeWaPhoneRehab(rState.notifySettings?.adminWaPhone || "");
+    const url = hp
+      ? `https://wa.me/${hp}?text=${encodeURIComponent(info.alertMsg)}`
+      : `https://wa.me/?text=${encodeURIComponent(info.alertMsg)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function openGcuFromAlert() {
+    const info = rState.lastMilestoneAlert;
+    closeModal("modalRehabMilestoneAlert");
+    if (info?.programId) openGcuLabModal(info.programId, "gcu");
+  }
+
   return {
     startListeners,
     cleanup,
@@ -1599,6 +1992,13 @@ export function createRehabController(deps) {
     copyWaPreview,
     sendWaPreview,
     downloadIcs,
-    exportCsv
+    exportCsv,
+    openNotifySettingsModal,
+    requestPwaNotif,
+    detectTelegramChatId,
+    testNotifyAdmin,
+    saveNotifySettings,
+    sendMilestoneWaToAdmin,
+    openGcuFromAlert
   };
 }

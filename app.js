@@ -70,7 +70,7 @@ import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=72";
-import { createRehabController } from "./rehab-ui.js?v=71";
+import { createRehabController } from "./rehab-ui.js?v=73";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -8296,7 +8296,14 @@ window.app = {
   copyRehabWaPreview: () => rehabCtrl.copyWaPreview(),
   sendRehabWaPreview: () => rehabCtrl.sendWaPreview(),
   downloadRehabIcs: (pid) => rehabCtrl.downloadIcs(pid),
-  exportRehabCsv: (pid) => rehabCtrl.exportCsv(pid)
+  exportRehabCsv: (pid) => rehabCtrl.exportCsv(pid),
+  openRehabNotifyModal: () => rehabCtrl.openNotifySettingsModal(),
+  requestRehabPwaNotif: () => rehabCtrl.requestPwaNotif(),
+  detectRehabTelegramChatId: () => rehabCtrl.detectTelegramChatId(),
+  testRehabNotify: () => rehabCtrl.testNotifyAdmin(),
+  saveRehabNotifySettings: (e) => rehabCtrl.saveNotifySettings(e),
+  sendRehabMilestoneWa: () => rehabCtrl.sendMilestoneWaToAdmin(),
+  openRehabGcuFromAlert: () => rehabCtrl.openGcuFromAlert()
 };
 
 // Bootstrap Auth Listener, Live Presence Lifecycle & Auto-Date Rollover Guard
