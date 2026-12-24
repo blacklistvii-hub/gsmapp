@@ -4,7 +4,7 @@
 // Fitur: Input Cepat, Impor Excel/Tabel, Antrean WA Massal, PDF 1 Hal/Santri
 // ===============================================================
 
-import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=66";
+import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=67";
 
 // WHO 2006 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age Balita (0..4 thn)
 // Format per usia (tahun): [sdMinus3, sdMinus2, sdPlus1, sdPlus2, sdPlus3]
@@ -619,7 +619,7 @@ export function createImtController(deps) {
   const {
     db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
     getState, getAllRekamMedisPatients, getRakerMergedDataset,
-    canWriteClinical, isAdmin, showToast, closeModal, writeAuditLog
+    canWriteClinical, isAdmin, showToast, closeModal, writeAuditLog, onImtChanged
   } = deps;
 
   const imtState = {
@@ -731,11 +731,63 @@ export function createImtController(deps) {
       (snap) => {
         imtState.cloudRecords = snap.docs.map(d => ({ ...d.data(), id: d.id }));
         rebuildMergedRecords();
+        if (typeof onImtChanged === "function") onImtChanged();
         const st = getState();
-        if (st.currentTab === "cppt" && st.rmSubTab === "imt") render();
+        if (st.currentTab === "dashboard" && st.dashSubTab === "imt") render();
       },
       (err) => console.error("IMT listener error:", err)
     );
+  }
+
+  function getRecordsForPatient(patient) {
+    if (!patient) return [];
+    const idSet = new Set([
+      patient.id,
+      ...(patient._dupIds || []),
+      ...(patient._mergedIds || []),
+      patient.matchedArchiveId,
+      ...(patient.extraArchiveIds || [])
+    ].filter(Boolean));
+    const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const nameKeys = new Set([
+      norm(patient.name),
+      norm(patient.biodata?.namaLengkap),
+      norm(patient.biodata?.namaKtp),
+      ...(patient._aliasNames || []).map(norm)
+    ].filter(k => k.length >= 4));
+    return imtState.records
+      .filter(r => {
+        if (r.patientId && idSet.has(r.patientId)) return true;
+        if (!r.patientId && nameKeys.size) {
+          const rn = norm(r.patientName);
+          if (rn && nameKeys.has(rn)) return true;
+        }
+        return false;
+      })
+      .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  }
+
+  function getPeriodSummary(monthId) {
+    const isYear = /^\d{4}-ALL$/.test(String(monthId || ""));
+    const prefix = isYear ? `${String(monthId).slice(0, 4)}-` : String(monthId || "");
+    const rows = imtState.records.filter(r => {
+      if (!prefix || prefix === "ALL") return true;
+      return (r.date || r.monthId || "").startsWith(prefix);
+    });
+    const uniq = new Set(rows.map(r => r.patientId || String(r.patientName || "").toLowerCase().trim()));
+    return {
+      total: rows.length,
+      uniqueCount: uniq.size,
+      normalCount: rows.filter(r => getToneOfRecord(r) === "normal").length,
+      underCount: rows.filter(r => ["danger", "under"].includes(getToneOfRecord(r))).length,
+      overCount: rows.filter(r => ["over", "obese"].includes(getToneOfRecord(r))).length,
+      flagCount: rows.filter(r => (r.flags || []).some(f => !/Efek AC/i.test(f))).length
+    };
+  }
+
+  function openModalForPatient(patientId) {
+    openModal(null);
+    if (patientId) pickRmPatient(patientId);
   }
 
   function getAvailableMonths() {
@@ -983,7 +1035,7 @@ export function createImtController(deps) {
 
   // ==================== RENDER MAIN IMT PANEL ====================
   function render() {
-    const container = document.getElementById("rmPanelImt");
+    const container = document.getElementById("dashPanelImt") || document.getElementById("rmPanelImt");
     if (!container) return;
     // Always refresh RM role/divisi mapping so edits in Tab Rekam Medis reflect immediately
     rebuildMergedRecords();
@@ -1684,8 +1736,13 @@ export function createImtController(deps) {
       const monthId = date.slice(0, 7);
       const periodType = document.getElementById("imtPeriodType").value === "pekanan" ? "pekanan" : "bulanan";
       const kelompok = (document.getElementById("imtKelompok").value || "Umum").trim().slice(0, 80);
-      const patientId = (document.getElementById("imtPatientId").value || "").trim().slice(0, 64);
+      let patientId = (document.getElementById("imtPatientId").value || "").trim().slice(0, 64);
       const patientName = (document.getElementById("imtPatientName").value || "").trim().slice(0, 120);
+      // Auto-link to official Rekam Medis if exact/unique match exists so zero IMT records miss RM!
+      if (!patientId && patientName) {
+        const autoMatch = matchPatientFromDirectory(patientName);
+        if (autoMatch?.id) patientId = autoMatch.id.slice(0, 64);
+      }
       const gender = document.getElementById("imtGender").value === "P" ? "P" : "L";
 
       const ageRaw = document.getElementById("imtAgeYears").value.trim();
@@ -2009,6 +2066,9 @@ export function createImtController(deps) {
     cleanup,
     rebuildMergedRecords,
     render,
+    getRecordsForPatient,
+    getPeriodSummary,
+    openModalForPatient,
     seedNovemberExcel,
     selectMonth: (m) => { imtState.selectedMonth = m; imtState.monthAutoPicked = true; render(); },
     setKelompokFilter: (k) => { imtState.filterKelompok = k; render(); },

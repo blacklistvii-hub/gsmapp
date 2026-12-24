@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=66" />
+  <link rel="stylesheet" href="styles.css?v=67" />
 </head>
 <body>
 
@@ -119,8 +119,15 @@
         <button id="btnRunSeed" class="btn-primary" style="margin-top:10px;width:100%;" onclick="app.seedNovemberToCloud()">🚀 Impor 69 Pasien &amp; 733 Data November ke Cloud</button>
       </div>
 
-      <!-- ==================== TAB 1: HARI INI ==================== -->
+      <!-- ==================== TAB 1: HARI INI (DAILY INPUT HUB: SAKIT, FISIOTERAPI & IMT) ==================== -->
       <section id="view-dashboard" class="view active">
+        <div class="rm-subtabs no-print" role="tablist" style="margin-bottom:12px;">
+          <button type="button" id="btnDashSubSakit" class="rm-subtab-btn active" onclick="app.setDashSubTab('sakit')">🩺 Data Sakit <span id="dashBadgeSakit" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
+          <button type="button" id="btnDashSubRehab" class="rm-subtab-btn" onclick="app.setDashSubTab('rehab')">🦴 Fisioterapi &amp; Kronis <span id="dashBadgeRehab" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
+          <button type="button" id="btnDashSubImt" class="rm-subtab-btn" onclick="app.setDashSubTab('imt')">📏 Cek IMT <span id="dashBadgeImt" class="badge-soft" style="margin-left:4px;font-size:11px;">0</span></button>
+        </div>
+
+        <div id="dashPanelSakit">
         <div class="context-strip">
           <div>
             <div class="context-date" id="shiftDateHeading">Hari Ini</div>
@@ -134,8 +141,6 @@
             <div id="dashRecentDatesBar" class="dash-recent-dates no-print"></div>
           </div>
           <div class="context-actions">
-            <button class="btn-add-mini btn-soft-emerald" id="btnQuickRehabTop" onclick="app.openRehabQuick()">🦴 Fisio</button>
-            <button class="btn-add-mini btn-soft-emerald" id="btnQuickImtTop" onclick="app.openImtQuick()">📏 Cek IMT</button>
             <button class="btn-add-mini btn-soft-emerald" id="btnQuickKpiTop" onclick="app.openMyKpiChecklist()">🗂️ Board KPI</button>
             <button class="btn-add-mini" id="btnAddPatientTop" onclick="app.openNewPatientModal()">+ Pasien Baru</button>
           </div>
@@ -215,22 +220,20 @@
         </div>
 
         <div id="patientList" class="patient-list"></div>
-      </section>
-
-      <!-- ==================== TAB 2: REKAM MEDIS (PENCARIAN RM & PEMERIKSAAN IMT) ==================== -->
-      <section id="view-cppt" class="view">
-        <div class="rm-subtabs no-print" role="tablist">
-          <button type="button" id="btnRmSubTabRm" class="rm-subtab-btn active" onclick="app.setRmSubTab('rm')">🗂️ Data Rekam Medis</button>
-          <button type="button" id="btnRmSubTabImt" class="rm-subtab-btn" onclick="app.setRmSubTab('imt')">📏 Pemeriksaan IMT &amp; Rapor Wali</button>
-          <button type="button" id="btnRmSubTabRehab" class="rm-subtab-btn" onclick="app.setRmSubTab('rehab')">🦴 Fisioterapi &amp; Kronis</button>
         </div>
 
+        <div id="dashPanelRehab" class="hidden"></div>
+        <div id="dashPanelImt" class="hidden"></div>
+      </section>
+
+      <!-- ==================== TAB 2: REKAM MEDIS TERPADU (MASTER DATA ACUAN PONDOK) ==================== -->
+      <section id="view-cppt" class="view">
         <div id="rmPanelProfile">
           <div class="rm-search-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
               <div>
-                <h2 style="font-size:17px;margin:0;">🗂️ Rekam Medis Pasien (RME)</h2>
-                <p class="muted-sm" style="margin:2px 0 0;">Cari berdasarkan <strong>Nama</strong> atau <strong>No. RM</strong> (misal <code>GSM-2605-36</code>) untuk melihat biodata, frekuensi sakit, riwayat RS, Puskesmas, &amp; Terapi Mak Nur</p>
+                <h2 style="font-size:17px;margin:0;">🗂️ Rekam Medis Terpadu (RME — Acuan Data Pondok)</h2>
+                <p class="muted-sm" style="margin:2px 0 0;">Cari <strong>Nama</strong> atau <strong>No. RM</strong> untuk melihat satu profil lengkap: <strong>Biodata, Riwayat Sakit, Pemeriksaan IMT, Fisioterapi, Cek GCU, Uji Lab, &amp; Rujukan RS/Puskesmas</strong></p>
               </div>
               <span class="badge-soft" id="rmTotalDirectoryBadge">0 Rekam Medis</span>
             </div>
@@ -247,9 +250,6 @@
           </div>
           <div id="cpptContainer"></div>
         </div>
-
-        <div id="rmPanelImt" class="hidden"></div>
-        <div id="rmPanelRehab" class="hidden"></div>
       </section>
 
       <!-- ==================== TAB 3: DASHBOARD LAPORAN RAKER BULANAN ==================== -->
@@ -281,6 +281,7 @@
 
         <!-- MODUL 1A: RINGKASAN EKSEKUTIF KLINIS -->
         <div class="stat-summary-grid" id="monthlyStatsGrid"></div>
+        <div id="rakerRehabImtStrip" style="margin-bottom:14px;"></div>
 
         <!-- MODUL 1B: KPI TIM GSM (6 ANGGOTA) & ZONA AMAL SHOLEH -->
         <div class="card-block" id="rakerSec1">
@@ -2662,6 +2663,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=66"></script>
+  <script type="module" src="app.js?v=67"></script>
 </body>
 </html>

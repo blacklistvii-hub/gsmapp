@@ -4,7 +4,7 @@
 // Fitur: Counter Sesi Real-Time, Reminder Jatuh Tempo, Alarm HP (.ics), Laporan WA, PDF & CSV
 // ===============================================================
 
-import { safeCsvCell } from "./finance.js?v=66";
+import { safeCsvCell } from "./finance.js?v=67";
 
 export const REHAB_ROLE_OPTIONS = [
   "Wakil Pengasuh",
@@ -476,7 +476,7 @@ export function createRehabController(deps) {
           .sort((a, b) => (a.status === "aktif" ? -1 : 1) - (b.status === "aktif" ? -1 : 1) || (a.patientName || "").localeCompare(b.patientName || ""));
         if (typeof onRehabChanged === "function") onRehabChanged();
         const st = getState();
-        if (st.currentTab === "cppt" && st.rmSubTab === "rehab") render();
+        if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
       },
       (err) => console.error("Rehab programs listener error:", err)
     );
@@ -489,10 +489,82 @@ export function createRehabController(deps) {
           .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.time || "").localeCompare(a.time || ""));
         if (typeof onRehabChanged === "function") onRehabChanged();
         const st = getState();
-        if (st.currentTab === "cppt" && st.rmSubTab === "rehab") render();
+        if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
       },
       (err) => console.error("Rehab logs listener error:", err)
     );
+  }
+
+  function getAllPrograms() {
+    return rState.programs;
+  }
+
+  function getBadgeInfo() {
+    const todayIso = getState().todayIso || getLocalTodayIsoRehab();
+    const active = rState.programs.filter(p => p.status !== "selesai");
+    let urgentCount = 0;
+    let soonCount = 0;
+    active.forEach(prog => {
+      const st = computeProgramStatsAndReminders(prog, rState.logs, todayIso, todayIso.slice(0, 7));
+      if (st.hasUrgentReminder) urgentCount += 1;
+      else if (st.hasSoonReminder) soonCount += 1;
+    });
+    return { activeCount: active.length, urgentCount, soonCount };
+  }
+
+  function getDataForPatient(patient) {
+    if (!patient) return { programs: [], logs: [] };
+    const idSet = new Set([
+      patient.id,
+      ...(patient._dupIds || []),
+      ...(patient._mergedIds || []),
+      patient.matchedArchiveId,
+      ...(patient.extraArchiveIds || [])
+    ].filter(Boolean));
+    const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const nameKeys = new Set([
+      norm(patient.name),
+      norm(patient.biodata?.namaLengkap),
+      ...(patient._aliasNames || []).map(norm)
+    ].filter(k => k.length >= 4));
+
+    const programs = rState.programs.filter(pr => {
+      if (pr.patientId && idSet.has(pr.patientId)) return true;
+      if (pr.id === patient.id) return true;
+      const pn = norm(pr.patientName);
+      return Boolean(pn && nameKeys.has(pn));
+    });
+    const progIdSet = new Set(programs.map(pr => pr.id));
+    const logs = rState.logs.filter(l => progIdSet.has(l.programId) || (l.patientId && idSet.has(l.patientId)));
+    const todayIso = getState().todayIso || getLocalTodayIsoRehab();
+    return {
+      programs: programs.map(pr => ({
+        prog: pr,
+        st: computeProgramStatsAndReminders(pr, rState.logs, todayIso, todayIso.slice(0, 7))
+      })),
+      logs
+    };
+  }
+
+  function getPeriodSummary(monthId) {
+    const isYear = /^\d{4}-ALL$/.test(String(monthId || ""));
+    const prefix = isYear ? `${String(monthId).slice(0, 4)}-` : String(monthId || "");
+    const rows = rState.logs.filter(l => {
+      if (!prefix || prefix === "ALL") return true;
+      return (l.date || l.monthId || "").startsWith(prefix);
+    });
+    return {
+      activePrograms: rState.programs.filter(p => p.status !== "selesai").length,
+      totalPrograms: rState.programs.length,
+      fisioCount: rows.filter(l => l.logType === "fisio").length,
+      gcuCount: rows.filter(l => l.logType === "gcu").length,
+      labCount: rows.filter(l => l.logType === "lab").length
+    };
+  }
+
+  function openProgramForPatient(patientId) {
+    openProgramModal(null, null);
+    if (patientId) pickRmPatient(patientId);
   }
 
   function getAvailableMonths() {
@@ -563,7 +635,7 @@ export function createRehabController(deps) {
 
   // ==================== MAIN PANEL RENDER ====================
   function render() {
-    const container = document.getElementById("rmPanelRehab");
+    const container = document.getElementById("dashPanelRehab") || document.getElementById("rmPanelRehab");
     if (!container) return;
 
     const todayIso = getState().todayIso || getLocalTodayIsoRehab();
@@ -904,8 +976,15 @@ export function createRehabController(deps) {
     if (btn) btn.disabled = true;
 
     try {
-      const patientId = (document.getElementById("rpPatientId").value || "").trim().slice(0, 64);
+      let patientId = (document.getElementById("rpPatientId").value || "").trim().slice(0, 64);
       const patientName = (document.getElementById("rpPatientName").value || "").trim().slice(0, 120);
+      // Auto-link unique exact RM match so patient's rehab records always appear in Rekam Medis!
+      if (!patientId && patientName) {
+        const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+        const nq = norm(patientName);
+        const hits = (getAllRekamMedisPatients() || []).filter(p => norm(p.name) === nq || norm(p.biodata?.namaLengkap) === nq);
+        if (hits.length === 1) patientId = hits[0].id.slice(0, 64);
+      }
       const roleLabel = (document.getElementById("rpRoleLabel").value || "Umum").trim().slice(0, 60);
       const diagnosis = (document.getElementById("rpDiagnosis").value || "").trim().slice(0, 200);
       const areaFokus = (document.getElementById("rpAreaFokus").value || "").trim().slice(0, 120);
@@ -1407,6 +1486,11 @@ export function createRehabController(deps) {
     cleanup,
     render,
     renderDashboardReminderStrip,
+    getAllPrograms,
+    getBadgeInfo,
+    getDataForPatient,
+    getPeriodSummary,
+    openProgramForPatient,
     selectMonth: (m) => { rState.selectedMonth = m; render(); },
     setStatusFilter: (f) => { rState.filterStatus = f; render(); },
     toggleHistory: (pid) => { rState.expandedProgramId = rState.expandedProgramId === pid ? null : pid; rState.historyTypeFilter = "all"; render(); },

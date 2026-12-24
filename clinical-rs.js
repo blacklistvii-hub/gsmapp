@@ -4,7 +4,7 @@
 // (Doctor SBAR + Pengasuh WA), and Treatment/Puskesmas Analytics
 // =====================================================================
 
-import { canonicalKey } from "./wa-import.js?v=66";
+import { canonicalKey } from "./wa-import.js?v=67";
 
 export const KELUHAN_QUICK_TAGS = [
   "Demam",

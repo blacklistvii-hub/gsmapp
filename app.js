@@ -40,7 +40,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=66";
+} from "./raker.js?v=67";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -48,7 +48,7 @@ import {
   parseQuickCheckText,
   composeOfficialPengasuhReport,
   composeDoctorSbarReport
-} from "./wa-import.js?v=66";
+} from "./wa-import.js?v=67";
 import {
   KELUHAN_QUICK_TAGS,
   TINDAKAN_CATEGORIES,
@@ -64,12 +64,12 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=66";
-import { createFinanceController } from "./finance-ui.js?v=66";
-import { createKpiController } from "./kpi-ui.js?v=66";
-import { createP3aiController } from "./p3ai-ui.js?v=66";
-import { createImtController } from "./imt-ui.js?v=66";
-import { createRehabController } from "./rehab-ui.js?v=66";
+} from "./clinical-rs.js?v=67";
+import { createFinanceController } from "./finance-ui.js?v=67";
+import { createKpiController } from "./kpi-ui.js?v=67";
+import { createP3aiController } from "./p3ai-ui.js?v=67";
+import { createImtController } from "./imt-ui.js?v=67";
+import { createRehabController } from "./rehab-ui.js?v=67";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -416,7 +416,8 @@ const state = {
   viewDateIso: getLocalTodayIso(),
   currentShift: defaultShiftByClock(),
   currentTab: "dashboard",
-  rmSubTab: "rm", // 'rm' (Rekam Medis) | 'imt' (Pemeriksaan IMT & Rapor Wali)
+  dashSubTab: "sakit", // 'sakit' | 'rehab' | 'imt' (Daily Input Hub on Tab Hari Ini)
+  rmSubTab: "rm", // kept for backward compatibility (Tab RM is now pure Master RME)
   currentFilter: "aktif",
   selectedCpptId: null,
   selectedRekapDate: null,
@@ -497,7 +498,12 @@ const imtCtrl = createImtController({
   isAdmin,
   showToast,
   closeModal,
-  writeAuditLog
+  writeAuditLog,
+  onImtChanged: () => {
+    updateDashSubTabBadges();
+    if (state.currentTab === "cppt") renderCppt();
+    if (state.currentTab === "rekap") renderRekap();
+  }
 });
 
 const rehabCtrl = createRehabController({
@@ -511,6 +517,9 @@ const rehabCtrl = createRehabController({
   writeAuditLog,
   onRehabChanged: () => {
     rehabCtrl.renderDashboardReminderStrip();
+    updateDashSubTabBadges();
+    if (state.currentTab === "cppt") renderCppt();
+    if (state.currentTab === "rekap") renderRekap();
   }
 });
 
@@ -1445,8 +1454,44 @@ function getUnifiedLivePatients(todayRep = null) {
 }
 
 // ==================== RENDER DASHBOARD ====================
+function updateDashSubTabBadges() {
+  const bSakit = document.getElementById("dashBadgeSakit");
+  if (bSakit) {
+    const activeSick = getUnifiedLivePatients().patients.filter(p => p.status === "aktif").length;
+    bSakit.textContent = String(activeSick);
+  }
+  const bRehab = document.getElementById("dashBadgeRehab");
+  if (bRehab && typeof rehabCtrl.getBadgeInfo === "function") {
+    const info = rehabCtrl.getBadgeInfo();
+    if (info.urgentCount > 0) {
+      bRehab.textContent = `${info.activeCount} • ${info.urgentCount} 🔔`;
+      bRehab.style.background = "#FEE2E2";
+      bRehab.style.color = "#B91C1C";
+    } else {
+      bRehab.textContent = String(info.activeCount);
+      bRehab.style.background = "";
+      bRehab.style.color = "";
+    }
+  }
+  const bImt = document.getElementById("dashBadgeImt");
+  if (bImt && typeof imtCtrl.getPeriodSummary === "function") {
+    const sum = imtCtrl.getPeriodSummary(state.todayIso.slice(0, 7));
+    bImt.textContent = String(sum.total);
+  }
+}
+
 function renderDashboard() {
+  syncDashSubTabDom();
+  updateDashSubTabBadges();
   rehabCtrl.renderDashboardReminderStrip();
+  if (state.dashSubTab === "rehab") {
+    rehabCtrl.render();
+    return;
+  }
+  if (state.dashSubTab === "imt") {
+    imtCtrl.render();
+    return;
+  }
   const viewIso = state.viewDateIso || state.todayIso;
   const isViewingToday = viewIso === state.todayIso;
   const rawTodayRep = state.dailyReports.find(d => d.date === viewIso) || null;
@@ -2150,6 +2195,43 @@ function getAllRekamMedisPatients() {
     });
   }
 
+  // Also include any external/elder Rehab program patients not yet in Cloud/Archive/Masyarakat directory
+  // so 100% of Fisioterapi/Kronis patients are searchable & visible in Tab Rekam Medis!
+  const rehabProgs = typeof rehabCtrl.getAllPrograms === "function" ? rehabCtrl.getAllPrograms() : [];
+  const normRm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+  const existingNameKeys = new Set(result.map(x => normRm(x.name)));
+  for (const pr of rehabProgs) {
+    if (pr.patientId && seenIds.has(pr.patientId)) continue;
+    if (seenIds.has(pr.id)) continue;
+    if (existingNameKeys.has(normRm(pr.patientName))) continue;
+    seenIds.add(pr.id);
+    result.push({
+      id: pr.id,
+      key: normRm(pr.patientName),
+      name: pr.patientName,
+      group: pr.roleLabel || "Keluarga / Umum",
+      pondokRole: pr.roleLabel || "Keluarga / Umum",
+      divisi: pr.diagnosis || "Program Fisioterapi",
+      gender: "L",
+      roleType: /pengasuh|pengurus|ketua/i.test(pr.roleLabel || "") ? "pengurus" : "santri",
+      firstSeen: pr.startDate || state.todayIso,
+      lastSeen: pr.startDate || state.todayIso,
+      status: "sehat",
+      triage: "sehat",
+      trend: "stabil",
+      flags: [],
+      currentHariKe: 0,
+      checkinCount: 0,
+      golDarah: "",
+      riwayatKronis: pr.comorbid || pr.diagnosis || "",
+      biodata: { namaLengkap: pr.patientName, noHp: pr.waliHp || "" },
+      _mergedIds: [pr.id],
+      _aliasNames: [],
+      _fromMasyarakatRm: true,
+      _fromRehabOnly: true
+    });
+  }
+
   return result.sort((a, b) => {
     const rankOf = x => (!x._fromArchive2026 && !x._fromMasyarakatRm && x.status === "aktif") ? 0 : (!x._fromArchive2026 && !x._fromMasyarakatRm ? 1 : (x._fromArchive2026 ? 2 : 3));
     const ra = rankOf(a), rb = rankOf(b);
@@ -2762,18 +2844,119 @@ function renderCppt() {
     `;
   };
 
+  // Patient-level IMT & Fisioterapi/GCU/Lab linked live from Cloud so Rekam Medis is 100% unified (zero miss data!)
+  const patientImtList = typeof imtCtrl.getRecordsForPatient === "function" ? imtCtrl.getRecordsForPatient(p) : [];
+  const patientRehabData = typeof rehabCtrl.getDataForPatient === "function" ? rehabCtrl.getDataForPatient(p) : { programs: [], logs: [] };
+  const rehabFisioCount = patientRehabData.logs.filter(l => l.logType === "fisio").length;
+  const rehabGcuCount = patientRehabData.logs.filter(l => l.logType === "gcu").length;
+  const rehabLabCount = patientRehabData.logs.filter(l => l.logType === "lab").length;
+
+  const imtHistoryCardHtml = `
+    <div class="card-block">
+      <div class="card-block-head">
+        <div>
+          <h3>📏 Riwayat Pemeriksaan IMT &amp; TTV Berkala</h3>
+          <p class="muted-sm">Terhubung otomatis dari input <strong>Tab Hari Ini → Cek IMT</strong> (BB, TB, IMT/U Kemenkes, Lingkar Perut &amp; Tensi)</p>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="badge-soft">${patientImtList.length}× Pemeriksaan</span>
+          ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openImtModalForPatient('${esc(p.id)}')">+ Input Cek IMT</button>` : ""}
+        </div>
+      </div>
+      ${patientImtList.length ? `
+        <div class="table-scroll">
+          <table class="raker-table" style="min-width:560px;font-size:12px;">
+            <thead>
+              <tr><th>Tanggal</th><th>BB (kg)</th><th>TB (cm)</th><th>LP (cm)</th><th>IMT &amp; Kategori</th><th>TD / Nadi / Suhu</th><th class="no-print">Aksi</th></tr>
+            </thead>
+            <tbody>
+              ${patientImtList.map(r => {
+                const td = (r.sistolik && r.diastolik) ? `${r.sistolik}/${r.diastolik}` : "-";
+                return `
+                  <tr>
+                    <td class="mono" style="white-space:nowrap;">${formatDateId(r.date)}</td>
+                    <td class="mono"><strong>${r.bb ?? "-"}</strong></td>
+                    <td class="mono">${r.tb ?? "-"}</td>
+                    <td class="mono">${r.lp ?? "-"}</td>
+                    <td><strong>${r.imt != null ? String(r.imt).replace(".", ",") : "-"}</strong> • ${esc(r.imtCategory || "-")} <span class="muted-sm">(${esc(r.standardUsed || "")})</span></td>
+                    <td class="mono" style="font-size:11.5px;">TD ${td} • N ${r.nadi ?? "-"} • S ${r.suhu ?? "-"}°C</td>
+                    <td class="no-print"><button type="button" class="btn-sm" onclick="app.openImtWaPreview('${esc(r.id)}')">👁️ Rapor WA</button></td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : `<div class="muted-sm" style="padding:4px 0;">Belum ada riwayat pemeriksaan IMT untuk pasien ini. Klik <strong>+ Input Cek IMT</strong> untuk mencatat pengukuran pertama.</div>`}
+    </div>
+  `;
+
+  const rehabHistoryCardHtml = `
+    <div class="card-block">
+      <div class="card-block-head">
+        <div>
+          <h3>🦴 Riwayat Program Fisioterapi, Cek GCU &amp; Uji Lab</h3>
+          <p class="muted-sm">Terhubung otomatis dari input <strong>Tab Hari Ini → Fisioterapi &amp; Kronis</strong> (sesi terapi, tren nyeri VAS, GCU pekanan &amp; uji lab)</p>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="badge-soft">Fisio ${rehabFisioCount}× • GCU ${rehabGcuCount}× • Lab ${rehabLabCount}×</span>
+          ${canWriteClinical() && !patientRehabData.programs.length ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openRehabProgramForPatient('${esc(p.id)}')">+ Daftarkan Program Fisio</button>` : ""}
+        </div>
+      </div>
+      ${patientRehabData.programs.length ? patientRehabData.programs.map(({ prog, st }) => `
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>${esc(prog.diagnosis)}</strong>${prog.areaFokus ? ` (${esc(prog.areaFokus)})` : ""}
+              ${prog.comorbid ? `<div class="muted-sm">Komorbid: ${esc(prog.comorbid)}</div>` : ""}
+              <div class="muted-sm" style="margin-top:3px;">
+                🦴 Fisio: <strong>${st.fisioThisWeek}/${st.targetWeek || "-"}</strong> pkn ini • <strong>${st.fisioThisMonth}×</strong> bln ini • <strong>${st.fisioTotal}×</strong> total |
+                🩸 GCU: <strong>${st.gcuThisMonth}×</strong> bln ini (${st.gcuTotal}× total) |
+                🧪 Lab: <strong>${st.labThisMonth}×</strong> bln ini (${st.labTotal}× total)
+              </div>
+              <div class="muted-sm" style="margin-top:2px;">
+                🔔 GCU: <strong>${esc(st.gcuMessage)}</strong> • Lab: <strong>${esc(st.labMessage)}</strong>
+              </div>
+            </div>
+            <div class="no-print" style="display:flex;gap:5px;flex-wrap:wrap;">
+              ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary" onclick="app.openRehabFisioModal('${esc(prog.id)}')">🦴 + Fisio</button>` : ""}
+              ${canWriteClinical() ? `<button type="button" class="btn-sm" onclick="app.openRehabGcuLabModal('${esc(prog.id)}','gcu')">🩸 + GCU</button>` : ""}
+              ${canWriteClinical() ? `<button type="button" class="btn-sm" onclick="app.openRehabGcuLabModal('${esc(prog.id)}','lab')">🧪 + Lab</button>` : ""}
+              <button type="button" class="btn-sm btn-sm-wa" onclick="app.openRehabWaPreview('${esc(prog.id)}')">📤 Laporan WA</button>
+            </div>
+          </div>
+          ${st.allLogsDesc.length ? `
+            <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
+              ${st.allLogsDesc.slice(0, 6).map(l => {
+                const ico = l.logType === "fisio" ? "🦴 Fisio" : (l.logType === "gcu" ? "🩸 GCU" : "🧪 Lab");
+                const desc = l.logType === "fisio"
+                  ? `${(l.modalities || []).join(", ") || "Fisioterapi"}${l.vasPain != null ? ` • VAS ${l.vasPain}/10` : ""}${l.romProgress ? ` • ${l.romProgress}` : ""}`
+                  : (l.logType === "gcu"
+                      ? `GD (${l.glucoseCondition || "GDS"}): ${l.gulaDarah ?? "-"} mg/dL${l.asamUrat != null ? ` • AU: ${l.asamUrat}` : ""}${l.kolesterol != null ? ` • Kol: ${l.kolesterol}` : ""}`
+                      : `${l.labFacility || "Lab"}${l.gdp != null ? ` • GDP ${l.gdp}` : ""}${l.hba1c != null ? ` • HbA1c ${l.hba1c}%` : ""}${l.labSummary ? ` • ${l.labSummary}` : ""}`);
+                return `<div style="font-size:12px;background:#fff;border:1px solid #E2E8F0;border-radius:6px;padding:5px 8px;"><strong>${ico} (${formatDateId(l.date)}):</strong> ${esc(desc)}</div>`;
+              }).join("")}
+            </div>
+          ` : `<div class="muted-sm" style="margin-top:6px;">Belum ada log sesi/GCU/Lab pada program ini.</div>`}
+        </div>
+      `).join("") : `<div class="muted-sm" style="padding:4px 0;">Belum terdaftar pada program fisioterapi / kontrol kronis.</div>`}
+    </div>
+  `;
+
   const todayFlowsheetHtml = `
     <div class="card-block">
       <div class="card-block-head">
         <div>
-          <h3>📊 Statistik Rekam Medis (2026) &amp; Pantauan Visit Hari Ini</h3>
-          <p class="muted-sm">Frekuensi sakit, total penanganan, riwayat ke RS, Puskesmas, Terapi Mak Nur, &amp; Pak Marlan / GSM</p>
+          <h3>📊 Statistik Rekam Medis Terpadu (2026) &amp; Pantauan Visit Hari Ini</h3>
+          <p class="muted-sm">Ringkasan sakit, IMT, fisioterapi/GCU/Lab, rujukan RS/Puskesmas, Terapi Mak Nur, &amp; Pak Marlan / GSM</p>
         </div>
         <span class="badge-soft">Hari ke-${getEffectiveHariKe(p)}</span>
       </div>
       <div class="txref-kpi-grid" style="margin-bottom:12px;">
         <div class="txref-kpi"><div class="txref-kpi-val">${emrHistory.episodes.length}×</div><div class="txref-kpi-lbl">🔁 Frekuensi Sakit</div></div>
-        <div class="txref-kpi"><div class="txref-kpi-val">${pTxStats.totalRecordsWithTx}×</div><div class="txref-kpi-lbl">🩺 Total Penanganan</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${patientImtList.length}×</div><div class="txref-kpi-lbl">📏 Cek IMT</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${rehabFisioCount}×</div><div class="txref-kpi-lbl">🦴 Sesi Fisioterapi</div></div>
+        <div class="txref-kpi"><div class="txref-kpi-val">${rehabGcuCount}/${rehabLabCount}</div><div class="txref-kpi-lbl">🩸 GCU / 🧪 Lab</div></div>
         <div class="txref-kpi is-pusk"><div class="txref-kpi-val">${pTxStats.puskesmasVisitsCount}×</div><div class="txref-kpi-lbl">🏥 Ke Puskesmas</div></div>
         <div class="txref-kpi is-rs"><div class="txref-kpi-val">${pTxStats.rsKlinikVisitsCount}×</div><div class="txref-kpi-lbl">🚑 Ke RS / Klinik</div></div>
         <div class="txref-kpi is-maknur"><div class="txref-kpi-val">${pTxStats.makNurVisitsCount}×</div><div class="txref-kpi-lbl">💆 Terapi Mak Nur</div></div>
@@ -2846,6 +3029,8 @@ function renderCppt() {
     </div>
 
     ${todayFlowsheetHtml}
+    ${rehabHistoryCardHtml}
+    ${imtHistoryCardHtml}
     ${historyCardHtml}
 
     <div class="card-block">
@@ -3324,12 +3509,18 @@ function getAvailableRakerMonths() {
 function getEffectiveRakerDoc(monthId, analytics) {
   const saved = state.rakerDocs[monthId];
   const baseTeam = Array.isArray(saved?.kpiTeam) && saved.kpiTeam.length ? saved.kpiTeam : createDefaultKpiTeam();
+  const rehabSum = typeof rehabCtrl.getPeriodSummary === "function" ? rehabCtrl.getPeriodSummary(monthId) : { fisioCount: 0, gcuCount: 0 };
+  const mergedAutoJika = {
+    ...(analytics.autoJikaCounts || {}),
+    fisioterapi: (analytics.autoJikaCounts?.fisioterapi || 0) + (rehabSum.fisioCount || 0),
+    cekGcu: (analytics.autoJikaCounts?.cekGcu || 0) + (rehabSum.gcuCount || 0)
+  };
   return {
     monthId,
     kpiTeam: kpiCtrl.enrichKpiTeamWithLiveLogs(baseTeam, monthId),
     jikaMetrics: Array.isArray(saved?.jikaMetrics) && saved.jikaMetrics.length
       ? saved.jikaMetrics
-      : createDefaultJikaMetrics(analytics.autoJikaCounts, monthId),
+      : createDefaultJikaMetrics(mergedAutoJika, monthId),
     notes: saved?.notes || ""
   };
 }
@@ -3648,6 +3839,38 @@ function renderRekap() {
       ${mPrev1.clusterCount != null ? `<div class="stat-cmp">vs ${esc(mPrev1.shortLabel)} (${mPrev1.clusterCount}): ${clsDelta}</div>` : ""}
     </div>
   `;
+
+  // Live synced Rehab (Fisioterapi/GCU/Lab) & IMT summary strip pulled from Tab Hari Ini -> Rekam Medis
+  const rehabImtEl = document.getElementById("rakerRehabImtStrip");
+  if (rehabImtEl) {
+    const rSum = typeof rehabCtrl.getPeriodSummary === "function" ? rehabCtrl.getPeriodSummary(mId) : { fisioCount: 0, gcuCount: 0, labCount: 0, activePrograms: 0 };
+    const iSum = typeof imtCtrl.getPeriodSummary === "function" ? imtCtrl.getPeriodSummary(mId) : { total: 0, uniqueCount: 0, normalCount: 0, underCount: 0, overCount: 0 };
+    rehabImtEl.innerHTML = `
+      <div class="card-block" style="padding:12px 14px;background:#F8FAFC;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <strong style="font-size:13px;color:#0F766E;">🔗 Rekap Terintegrasi Layanan Preventif &amp; Rehabilitasi (${esc(a.monthLabel)})</strong>
+          <span class="muted-sm">Otomatis tersinkron dari input Tab Hari Ini → Rekam Medis</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+          <div style="background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+            <div class="muted-sm">🦴 Sesi Fisioterapi</div>
+            <div style="font-size:17px;font-weight:800;color:#059669;">${rSum.fisioCount}×</div>
+            <div class="muted-sm">${rSum.activePrograms} program aktif</div>
+          </div>
+          <div style="background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+            <div class="muted-sm">🩸 Cek GCU &amp; 🧪 Uji Lab</div>
+            <div style="font-size:17px;font-weight:800;color:#0284C7;">${rSum.gcuCount}× / ${rSum.labCount}×</div>
+            <div class="muted-sm">GCU Pekanan / Lab Bulanan</div>
+          </div>
+          <div style="background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+            <div class="muted-sm">📏 Pemeriksaan IMT</div>
+            <div style="font-size:17px;font-weight:800;color:#7C3AED;">${iSum.total}×</div>
+            <div class="muted-sm">${iSum.uniqueCount} santri (✅ ${iSum.normalCount} • 📉 ${iSum.underCount} • 📈 ${iSum.overCount})</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   // MODUL 1B: KPI Tim GSM (6 Anggota) & Zona Amal Sholeh
   document.getElementById("btnKpiViewChecklist")?.classList.toggle("btn-sm-primary", state.kpiView === "checklist");
@@ -7682,12 +7905,7 @@ function switchTab(tab) {
     btn.classList.toggle("active", btn.dataset.tab === tab);
   });
   if (tab === "dashboard") renderDashboard();
-  if (tab === "cppt") {
-    syncRmSubTabDom();
-    if (state.rmSubTab === "imt") imtCtrl.render();
-    else if (state.rmSubTab === "rehab") rehabCtrl.render();
-    else renderCppt();
-  }
+  if (tab === "cppt") renderCppt();
   if (tab === "rekap") renderRekap();
   if (tab === "finance") financeCtrl.render();
   if (tab === "p3ai") p3aiCtrl.render();
@@ -7696,32 +7914,38 @@ function switchTab(tab) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-function syncRmSubTabDom() {
-  const sub = state.rmSubTab || "rm";
-  document.getElementById("btnRmSubTabRm")?.classList.toggle("active", sub === "rm");
-  document.getElementById("btnRmSubTabImt")?.classList.toggle("active", sub === "imt");
-  document.getElementById("btnRmSubTabRehab")?.classList.toggle("active", sub === "rehab");
-  document.getElementById("rmPanelProfile")?.classList.toggle("hidden", sub !== "rm");
-  document.getElementById("rmPanelImt")?.classList.toggle("hidden", sub !== "imt");
-  document.getElementById("rmPanelRehab")?.classList.toggle("hidden", sub !== "rehab");
+function syncDashSubTabDom() {
+  const sub = state.dashSubTab || "sakit";
+  document.getElementById("btnDashSubSakit")?.classList.toggle("active", sub === "sakit");
+  document.getElementById("btnDashSubRehab")?.classList.toggle("active", sub === "rehab");
+  document.getElementById("btnDashSubImt")?.classList.toggle("active", sub === "imt");
+  document.getElementById("dashPanelSakit")?.classList.toggle("hidden", sub !== "sakit");
+  document.getElementById("dashPanelRehab")?.classList.toggle("hidden", sub !== "rehab");
+  document.getElementById("dashPanelImt")?.classList.toggle("hidden", sub !== "imt");
+}
+
+function setDashSubTab(sub) {
+  state.dashSubTab = (sub === "rehab" || sub === "imt") ? sub : "sakit";
+  syncDashSubTabDom();
+  renderDashboard();
 }
 
 function setRmSubTab(sub) {
-  state.rmSubTab = (sub === "imt" || sub === "rehab") ? sub : "rm";
-  syncRmSubTabDom();
-  if (state.rmSubTab === "imt") imtCtrl.render();
-  else if (state.rmSubTab === "rehab") rehabCtrl.render();
-  else renderCppt();
+  // Backward-compatible redirect: IMT & Fisioterapi input now live cleanly under Tab Hari Ini!
+  if (sub === "imt") { openImtQuick(); return; }
+  if (sub === "rehab") { openRehabQuick(); return; }
+  state.rmSubTab = "rm";
+  renderCppt();
 }
 
 function openImtQuick() {
-  state.rmSubTab = "imt";
-  switchTab("cppt");
+  state.dashSubTab = "imt";
+  switchTab("dashboard");
 }
 
 function openRehabQuick() {
-  state.rmSubTab = "rehab";
-  switchTab("cppt");
+  state.dashSubTab = "rehab";
+  switchTab("dashboard");
 }
 
 function openCppt(patientId) {
@@ -7812,11 +8036,7 @@ function exportBackupJson() {
 
 function refreshAll() {
   renderDashboard();
-  if (state.currentTab === "cppt") {
-    if (state.rmSubTab === "imt") imtCtrl.render();
-    else if (state.rmSubTab === "rehab") rehabCtrl.render();
-    else renderCppt();
-  }
+  if (state.currentTab === "cppt") renderCppt();
   if (state.currentTab === "rekap") renderRekap();
   if (state.currentTab === "finance") financeCtrl.render();
   if (state.currentTab === "p3ai") p3aiCtrl.render();
@@ -7923,8 +8143,10 @@ window.app = {
   exportP3aiCsv: () => p3aiCtrl.exportCsv(),
   printP3aiPdf: () => p3aiCtrl.printPdf(),
   // Pemeriksaan IMT & Rapor Wali API
+  setDashSubTab,
   setRmSubTab,
   openImtQuick,
+  openImtModalForPatient: (pid) => imtCtrl.openModalForPatient(pid),
   seedImtNovember: () => imtCtrl.seedNovemberExcel(),
   selectImtMonth: (m) => imtCtrl.selectMonth(m),
   setImtKelompokFilter: (k) => imtCtrl.setKelompokFilter(k),
@@ -7955,6 +8177,7 @@ window.app = {
   commitImtImport: () => imtCtrl.commitImport(),
   // Program Fisioterapi & Monitoring Kronis (GCU Pekanan + Uji Lab Bulanan) API
   openRehabQuick,
+  openRehabProgramForPatient: (pid) => rehabCtrl.openProgramForPatient(pid),
   selectRehabMonth: (m) => rehabCtrl.selectMonth(m),
   setRehabStatusFilter: (f) => rehabCtrl.setStatusFilter(f),
   toggleRehabHistory: (pid) => rehabCtrl.toggleHistory(pid),
