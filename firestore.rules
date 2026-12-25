@@ -798,7 +798,7 @@ service cloud.firestore {
     function isValidRehabAlert(data, alertId) {
       return alertId.size() >= 1 && alertId.size() <= 100 &&
              data.keys().hasOnly([
-               'id', 'programId', 'patientName', 'patientId', 'fisioTotal', 'targetFisio',
+               'id', 'alertType', 'monthId', 'programId', 'patientName', 'patientId', 'fisioTotal', 'targetFisio',
                'gcuIndex', 'date', 'petugas', 'message', 'telegramSent', 'createdAt', 'createdBy'
              ]) &&
              data.keys().hasAll([
@@ -806,12 +806,14 @@ service cloud.firestore {
                'gcuIndex', 'date', 'message', 'createdAt', 'createdBy'
              ]) &&
              data.id == alertId &&
+             (!('alertType' in data) || data.alertType in ['gcu', 'lab']) &&
+             (!('monthId' in data) || isValidMonthId(data.monthId)) &&
              data.programId is string && data.programId.size() >= 1 && data.programId.size() <= 80 &&
              data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
              (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 64)) &&
-             data.fisioTotal is int && data.fisioTotal >= 1 && data.fisioTotal <= 10000 &&
-             data.targetFisio is int && data.targetFisio >= 1 && data.targetFisio <= 100 &&
-             data.gcuIndex is int && data.gcuIndex >= 1 && data.gcuIndex <= 1000 &&
+             data.fisioTotal is int && data.fisioTotal >= 0 && data.fisioTotal <= 10000 &&
+             data.targetFisio is int && data.targetFisio >= 0 && data.targetFisio <= 100 &&
+             data.gcuIndex is int && data.gcuIndex >= 0 && data.gcuIndex <= 1000 &&
              isValidIsoDate(data.date) &&
              (!('petugas' in data) || (data.petugas is string && data.petugas.size() <= 100)) &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&

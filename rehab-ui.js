@@ -495,7 +495,12 @@ export function createRehabController(deps) {
     },
     lastMilestoneAlert: null,
     seenAlertIds: new Set(),
+    labDispatchInFlight: new Set(),
     alertsInitialized: false,
+    programsLoaded: false,
+    logsLoaded: false,
+    notifyLoaded: false,
+    sendingLabRecap: false,
     saving: false,
     unsubPrograms: null,
     unsubLogs: null,
@@ -511,6 +516,10 @@ export function createRehabController(deps) {
     rState.programs = [];
     rState.logs = [];
     rState.alertsInitialized = false;
+    rState.programsLoaded = false;
+    rState.logsLoaded = false;
+    rState.notifyLoaded = false;
+    rState.labDispatchInFlight.clear();
   }
 
   function firePwaNotification(title, body) {
@@ -575,6 +584,161 @@ export function createRehabController(deps) {
     }
   }
 
+  function buildLabDueTelegramPayload(prog, st, todayIso) {
+    const curMonthLabel = fmtMonthLabelRehab(todayIso.slice(0, 7));
+    const appBase = "https://gsmapp-f1c14.web.app";
+    const plainMsg = [
+      `🧪 PENGINGAT UJI LAB AKHIR BULAN — ${curMonthLabel.toUpperCase()}`,
+      ``,
+      `Pasien: ${prog.patientName}${prog.patientId ? ` (${prog.patientId})` : ""}`,
+      `Diagnosis: ${prog.diagnosis}${prog.comorbid ? ` • Komorbid: ${prog.comorbid}` : ""}`,
+      `Jadwal Uji Lab: Mulai tgl ${st.labDueDay} ${curMonthLabel} (Bulan ini: 0×)`,
+      `Uji Lab Terakhir: ${st.lastLabLog ? fmtDateIdRehab(st.lastLabLog.date) : "Belum ada"}`,
+      ``,
+      `Segera jadwalkan Uji Lab bulanan (GDP/G2PP/HbA1c/Profil Lipid) & input hasilnya di GSM Workspace:`,
+      `${appBase}/?tab=rehab`
+    ].join("\n");
+
+    const htmlMsg = [
+      `🧪 <b>PENGINGAT UJI LAB AKHIR BULAN!</b>`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `👤 <b>Pasien:</b> ${escTgHtml(prog.patientName)}${prog.patientId ? ` (<code>${escTgHtml(prog.patientId)}</code>)` : ""}`,
+      `🩺 <b>Diagnosis:</b> ${escTgHtml(prog.diagnosis)}${prog.comorbid ? ` • <i>${escTgHtml(prog.comorbid)}</i>` : ""}`,
+      `📅 <b>Jadwal Uji Lab:</b> Mulai tgl <b>${st.labDueDay} ${escTgHtml(curMonthLabel)}</b> (Bulan ini: <b>0×</b>)`,
+      `📋 <b>Uji Lab Terakhir:</b> ${escTgHtml(st.lastLabLog ? fmtDateIdRehab(st.lastLabLog.date) : "Belum ada")}`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `<i>Segera jadwalkan Uji Lab bulanan &amp; input hasilnya di aplikasi GSM:</i>`
+    ].join("\n");
+
+    const patientWa = normalizeWaPhoneRehab(prog.waliHp || "");
+    const row2 = [];
+    if (patientWa) {
+      const greet = `Assalamu'alaikum Wr. Wb. Mengingatkan jadwal Uji Lab akhir bulan ${curMonthLabel} untuk ${prog.patientName} (pantauan ${prog.comorbid || prog.diagnosis}) bersama Tim Griya Sehat Maryam 🌿`;
+      row2.push({ text: "💬 WA Pasien / Wali", url: `https://wa.me/${patientWa}?text=${encodeURIComponent(greet)}` });
+    }
+    row2.push({ text: "📤 Teruskan ke WA Tim", url: `https://wa.me/?text=${encodeURIComponent(plainMsg)}` });
+    if (!patientWa) row2.push({ text: "📁 Rekam Medis", url: `${appBase}/?tab=cppt` });
+
+    const inlineKeyboard = [
+      [{ text: "🧪 Buka GSM & Input Uji Lab", url: `${appBase}/?tab=rehab` }],
+      row2
+    ];
+    return { plainMsg, htmlMsg, inlineKeyboard };
+  }
+
+  async function maybeAutoDispatchDueLabAlerts() {
+    if (!canWriteClinical()) return;
+    if (!rState.programsLoaded || !rState.logsLoaded || !rState.notifyLoaded || !rState.alertsInitialized) return;
+    const cfg = rState.notifySettings;
+    if (!cfg?.telegramEnabled || !cfg?.telegramBotToken || !cfg?.telegramChatId) return;
+
+    const todayIso = getState().todayIso || getLocalTodayIsoRehab();
+    const curMonth = todayIso.slice(0, 7);
+    const email = getState().profile?.email || "petugas@gsm";
+    const petugas = (getState().profile?.name || "Tim GSM").slice(0, 100);
+
+    for (const prog of rState.programs) {
+      if (prog.status === "selesai") continue;
+      const st = computeProgramStatsAndReminders(prog, rState.logs, todayIso, curMonth);
+      if (st.labStatus !== "due") continue;
+
+      const alertId = `lab_${curMonth}_${prog.id}`.slice(0, 100);
+      if (rState.seenAlertIds.has(alertId) || rState.labDispatchInFlight.has(alertId)) continue;
+      rState.labDispatchInFlight.add(alertId);
+
+      try {
+        const { plainMsg, htmlMsg, inlineKeyboard } = buildLabDueTelegramPayload(prog, st, todayIso);
+        // Reserve deterministic monthly alert ID first to prevent duplicates across multiple phones
+        rState.seenAlertIds.add(alertId);
+        const tgRes = await sendTelegramMessage(htmlMsg, { parseMode: "HTML", inlineKeyboard });
+        await setDoc(doc(db, "rehabAlerts", alertId), {
+          id: alertId,
+          alertType: "lab",
+          monthId: curMonth,
+          programId: prog.id,
+          patientName: prog.patientName,
+          patientId: prog.patientId || "",
+          fisioTotal: st.fisioTotal,
+          targetFisio: st.targetWeek || 0,
+          gcuIndex: 0,
+          date: todayIso,
+          petugas,
+          message: plainMsg.slice(0, 1000),
+          telegramSent: Boolean(tgRes.ok),
+          createdAt: new Date().toISOString(),
+          createdBy: email
+        });
+        if (tgRes.ok) {
+          firePwaNotification(
+            `🧪 Jatuh Tempo Uji Lab — ${prog.patientName}`,
+            `Jadwal Uji Lab akhir bulan (${fmtMonthLabelRehab(curMonth)}) telah dikirim ke Telegram HP Admin.`
+          );
+          showToast(`📲 Pengingat Uji Lab ${prog.patientName} otomatis dikirim ke Telegram!`);
+        }
+      } catch (err) {
+        console.warn("Auto Lab Telegram alert skipped:", err?.message);
+      } finally {
+        rState.labDispatchInFlight.delete(alertId);
+      }
+    }
+  }
+
+  async function sendLabRecapToTelegram() {
+    if (rState.sendingLabRecap) return;
+    const cfg = rState.notifySettings;
+    if (!cfg?.telegramEnabled || !cfg?.telegramBotToken || !cfg?.telegramChatId) {
+      showToast("⚠️ Aktifkan Telegram dulu di tombol ⚙️ Notif HP Admin.");
+      if (isAdmin()) openNotifySettingsModal();
+      return;
+    }
+    const todayIso = getState().todayIso || getLocalTodayIsoRehab();
+    const curMonth = todayIso.slice(0, 7);
+    const curMonthLabel = fmtMonthLabelRehab(curMonth);
+    const labItems = [];
+    rState.programs.forEach(prog => {
+      if (prog.status === "selesai") return;
+      const st = computeProgramStatsAndReminders(prog, rState.logs, todayIso, curMonth);
+      if (st.labStatus === "due" || st.labStatus === "soon") {
+        labItems.push({ prog, st, urgent: st.labStatus === "due" });
+      }
+    });
+    if (!labItems.length) {
+      showToast("✅ Tidak ada jadwal Uji Lab jatuh tempo / mendekati jatuh tempo bulan ini.");
+      return;
+    }
+
+    rState.sendingLabRecap = true;
+    try {
+      const appBase = "https://gsmapp-f1c14.web.app";
+      const htmlLines = [
+        `🧪 <b>REKAP PENGINGAT UJI LAB BULANAN (${escTgHtml(curMonthLabel.toUpperCase())})</b>`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        ...labItems.map((x, idx) => {
+          const stTag = x.urgent ? "🔴 <b>JATUH TEMPO</b>" : `🟡 <i>Mulai tgl ${x.st.labDueDay}</i>`;
+          return `${idx + 1}. <b>${escTgHtml(x.prog.patientName)}</b> — ${stTag}\n    🩺 ${escTgHtml(x.prog.comorbid || x.prog.diagnosis)}`;
+        }),
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `Total: <b>${labItems.length} pasien</b> menunggu hasil Uji Lab bulan ${escTgHtml(curMonthLabel)}.`
+      ];
+      const plainLines = [
+        `🧪 REKAP PENGINGAT UJI LAB BULANAN (${curMonthLabel.toUpperCase()})`,
+        ...labItems.map((x, idx) => `${idx + 1}. ${x.prog.patientName} — ${x.urgent ? "JATUH TEMPO" : `Mulai tgl ${x.st.labDueDay}`} (${x.prog.comorbid || x.prog.diagnosis})`),
+        `Link input: ${appBase}/?tab=rehab`
+      ];
+      const res = await sendTelegramMessage(htmlLines.join("\n"), {
+        parseMode: "HTML",
+        inlineKeyboard: [
+          [{ text: "🧪 Buka GSM & Input Hasil Lab", url: `${appBase}/?tab=rehab` }],
+          [{ text: "📤 Teruskan ke WA Tim", url: `https://wa.me/?text=${encodeURIComponent(plainLines.join("\n"))}` }]
+        ]
+      });
+      if (res.ok) showToast(`📲 Rekap Uji Lab (${labItems.length} pasien) berhasil dikirim ke Telegram!`);
+      else showToast(`❌ Gagal kirim Telegram: ${res.reason}`);
+    } finally {
+      rState.sendingLabRecap = false;
+    }
+  }
+
   function startListeners() {
     cleanup();
     rState.unsubPrograms = onSnapshot(
@@ -583,9 +747,11 @@ export function createRehabController(deps) {
         rState.programs = snap.docs
           .map(d => ({ ...d.data(), id: d.id }))
           .sort((a, b) => (a.status === "aktif" ? -1 : 1) - (b.status === "aktif" ? -1 : 1) || (a.patientName || "").localeCompare(b.patientName || ""));
+        rState.programsLoaded = true;
         if (typeof onRehabChanged === "function") onRehabChanged();
         const st = getState();
         if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
+        maybeAutoDispatchDueLabAlerts();
       },
       (err) => console.error("Rehab programs listener error:", err)
     );
@@ -596,9 +762,11 @@ export function createRehabController(deps) {
         rState.logs = snap.docs
           .map(d => ({ ...d.data(), id: d.id }))
           .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.time || "").localeCompare(a.time || ""));
+        rState.logsLoaded = true;
         if (typeof onRehabChanged === "function") onRehabChanged();
         const st = getState();
         if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
+        maybeAutoDispatchDueLabAlerts();
       },
       (err) => console.error("Rehab logs listener error:", err)
     );
@@ -618,8 +786,10 @@ export function createRehabController(deps) {
           } else {
             rState.notifySettings = { telegramEnabled: false, telegramBotToken: "", telegramChatId: "", adminWaPhone: "" };
           }
+          rState.notifyLoaded = true;
           const st = getState();
           if (st.currentTab === "dashboard" && st.dashSubTab === "rehab") render();
+          maybeAutoDispatchDueLabAlerts();
         },
         (err) => console.warn("Rehab notify settings listener:", err?.message)
       );
@@ -631,6 +801,7 @@ export function createRehabController(deps) {
         if (!rState.alertsInitialized) {
           snap.docs.forEach(d => rState.seenAlertIds.add(d.id));
           rState.alertsInitialized = true;
+          maybeAutoDispatchDueLabAlerts();
           return;
         }
         const nowMs = Date.now();
@@ -643,10 +814,17 @@ export function createRehabController(deps) {
           const createdMs = Date.parse(a.createdAt || "");
           if (Number.isFinite(createdMs) && nowMs - createdMs > 5 * 60 * 1000) return;
           if (isAdmin()) {
-            const title = `🔔 Target Fisio Tercapai — ${a.patientName || "Pasien"}`;
-            const body = `Sesi ke-${a.fisioTotal} (target ${a.targetFisio}×) tercapai! Wajib Cek GCU ke-${a.gcuIndex}.`;
-            firePwaNotification(title, body);
-            showToast(`🔔 ${a.patientName}: Target ${a.fisioTotal}× fisio tercapai — Wajib Cek GCU ke-${a.gcuIndex}!`);
+            if (a.alertType === "lab" || id.startsWith("lab_")) {
+              const title = `🧪 Jatuh Tempo Uji Lab — ${a.patientName || "Pasien"}`;
+              const body = `Jadwal Uji Lab akhir bulan telah masuk untuk ${a.patientName || "Pasien"}.`;
+              firePwaNotification(title, body);
+              showToast(`🧪 ${a.patientName}: Jatuh tempo Uji Lab bulanan!`);
+            } else {
+              const title = `🔔 Target Fisio Tercapai — ${a.patientName || "Pasien"}`;
+              const body = `Sesi ke-${a.fisioTotal} (target ${a.targetFisio}×) tercapai! Wajib Cek GCU ke-${a.gcuIndex}.`;
+              firePwaNotification(title, body);
+              showToast(`🔔 ${a.patientName}: Target ${a.fisioTotal}× fisio tercapai — Wajib Cek GCU ke-${a.gcuIndex}!`);
+            }
           }
         });
       },
@@ -874,10 +1052,13 @@ export function createRehabController(deps) {
         </div>
         ${rState.remindersExpanded ? `
           <div class="rehab-rem-body">
-            <div class="rehab-rem-filters">
-              <button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "all" ? "active" : ""}" onclick="app.setRehabReminderFilter('all')">Semua (${groupedReminders.length})</button>
-              ${gcuAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "gcu" ? "active" : ""}" onclick="app.setRehabReminderFilter('gcu')">🩸 GCU (${gcuAlertCount})</button>` : ""}
-              ${labAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "lab" ? "active" : ""}" onclick="app.setRehabReminderFilter('lab')">🧪 Lab (${labAlertCount})</button>` : ""}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:7px;">
+              <div class="rehab-rem-filters" style="margin-bottom:0;">
+                <button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "all" ? "active" : ""}" onclick="app.setRehabReminderFilter('all')">Semua (${groupedReminders.length})</button>
+                ${gcuAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "gcu" ? "active" : ""}" onclick="app.setRehabReminderFilter('gcu')">🩸 GCU (${gcuAlertCount})</button>` : ""}
+                ${labAlertCount ? `<button type="button" class="rehab-rem-fbtn ${rState.reminderFilter === "lab" ? "active" : ""}" onclick="app.setRehabReminderFilter('lab')">🧪 Lab (${labAlertCount})</button>` : ""}
+              </div>
+              ${writable && labAlertCount ? `<button type="button" class="rehab-rem-act is-primary" onclick="app.sendRehabLabRecapTelegram()" title="Kirim rekap pengingat Uji Lab bulan ini ke Telegram HP Admin">📲 Kirim Rekap Lab ke Telegram</button>` : ""}
             </div>
             <div class="rehab-rem-list">
               ${filteredReminders.map(g => {
@@ -2054,6 +2235,7 @@ export function createRehabController(deps) {
     testNotifyAdmin,
     saveNotifySettings,
     sendMilestoneWaToAdmin,
-    openGcuFromAlert
+    openGcuFromAlert,
+    sendLabRecapToTelegram
   };
 }

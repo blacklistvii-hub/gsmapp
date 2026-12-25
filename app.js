@@ -70,7 +70,7 @@ import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=72";
-import { createRehabController } from "./rehab-ui.js?v=74";
+import { createRehabController } from "./rehab-ui.js?v=77";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
@@ -8444,6 +8444,7 @@ window.app = {
   saveRehabNotifySettings: (e) => rehabCtrl.saveNotifySettings(e),
   sendRehabMilestoneWa: () => rehabCtrl.sendMilestoneWaToAdmin(),
   openRehabGcuFromAlert: () => rehabCtrl.openGcuFromAlert(),
+  sendRehabLabRecapTelegram: () => rehabCtrl.sendLabRecapToTelegram(),
   // Absensi, Izin, Riwayat & Jobdesk Tim GSM API
   setJobdeskSubTab: (t) => jobdeskCtrl.setSubTab(t),
   setJobdeskMemberFilter: (m) => jobdeskCtrl.setMemberFilter(m),
