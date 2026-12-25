@@ -509,9 +509,14 @@ export function parseImtSheetRows(matrix2D, defaultKelompok = "Ashqaf", defaultG
   const detectHeaderMap = (cols) => {
     const map = {};
     cols.forEach((c, idx) => {
-      const h = String(c ?? "").toLowerCase().replace(/[^a-z0-9\s/.]/g, " ").replace(/\s+/g, " ").trim();
+      const h = String(c ?? "")
+        .toLowerCase()
+        .replace(/\b([a-z])\.([a-z])\b/g, "$1$2") // normalize T.D -> td, B.B -> bb, L.P -> lp, S.B -> sb, D.J -> dj, T.B -> tb
+        .replace(/[^a-z0-9\s/]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
       if (!h) return;
-      if (map.rm == null && /^(no\.?\s*rm|rm|kode\s*rm|id\s*rm)$/.test(h)) map.rm = idx;
+      if (map.rm == null && /^(no\s*rm|rm|kode\s*rm|id\s*rm)$/.test(h)) map.rm = idx;
       else if (map.nama == null && (/\bnama\b/.test(h) || /^(santri|pasien)$/.test(h))) map.nama = idx;
       else if (map.kelompok == null && /kelompok|unit|divisi|kelas|lembar/.test(h)) map.kelompok = idx;
       else if (map.td == null && (/\btd\b/.test(h) || /tensi|tekanan\s*darah|\bbp\b/.test(h))) map.td = idx;
@@ -520,7 +525,7 @@ export function parseImtSheetRows(matrix2D, defaultKelompok = "Ashqaf", defaultG
       else if (map.dj == null && (/\bdj\b/.test(h) || /detak|jantung|nadi|\bhr\b|bpm/.test(h))) map.dj = idx;
       else if (map.bb == null && (/\bbb\b/.test(h) || /berat/.test(h))) map.bb = idx;
       else if (map.tb == null && (/\btb\b/.test(h) || /tinggi/.test(h))) map.tb = idx;
-      else if (map.lp == null && (/\blp\b/.test(h) || /lingkar\s*perut|l\.?\s*perut|\bperut\b/.test(h))) map.lp = idx;
+      else if (map.lp == null && (/\blp\b/.test(h) || /lingkar\s*perut|l\s*perut|\bperut\b/.test(h))) map.lp = idx;
       else if (map.sb == null && (/\bsb\b/.test(h) || /suhu|temp/.test(h))) map.sb = idx;
     });
     const metricCount = ["td", "dj", "bb", "tb", "lp", "sb"].filter(k => map[k] != null).length;
@@ -974,8 +979,28 @@ export function createImtController(deps) {
     const waliHp = (rawRec.waliHp && rawRec.waliHp.trim())
       ? rawRec.waliHp.trim()
       : (rm?.biodata?.waliHp || "");
+    const patientName = (rm?.name && rm.name.trim()) ? rm.name.trim() : rawRec.patientName;
+    const gender = (rm?.gender === "P" || rm?.gender === "L") ? rm.gender : (rawRec.gender || "L");
+    const resolvedAge = rawRec.ageYears != null ? rawRec.ageYears : (rm ? resolvePatientAgeYears(rm, rawRec.date) : null);
+
+    let imt = rawRec.imt;
+    let imtCategory = rawRec.imtCategory;
+    let standardUsed = rawRec.standardUsed;
+    // Re-classify IMT automatically if RM supplied missing ageYears (e.g. fixes "Usia Belum Diisi" -> "IMT/U (5-18 thn)")
+    if (rawRec.bb != null && rawRec.tb != null && (rawRec.ageYears == null && resolvedAge != null)) {
+      const cls = classifyImt({ bb: rawRec.bb, tb: rawRec.tb, gender, ageYears: resolvedAge, kelompok });
+      imt = cls.imt;
+      imtCategory = cls.category;
+      standardUsed = cls.standardUsed;
+    }
     return {
       ...rawRec,
+      patientName,
+      gender,
+      ageYears: resolvedAge,
+      imt,
+      imtCategory,
+      standardUsed,
       kelompok,
       rmDivisi,
       waliHp
@@ -990,9 +1015,33 @@ export function createImtController(deps) {
       if (!deletedArch.has(r.id)) byId.set(r.id, { ...r, _fromArchive: true });
     });
     imtState.cloudRecords.forEach(r => byId.set(r.id, { ...r, _fromArchive: false }));
+
     const rmById = new Map((getAllRekamMedisPatients() || []).map(p => [p.id, p]));
-    imtState.records = Array.from(byId.values())
-      .map(r => enrichWithLiveRm(r, rmById))
+    const enriched = Array.from(byId.values()).map(r => enrichWithLiveRm(r, rmById));
+
+    // Deduplicate same person (patientId or normalized name) on the EXACT SAME DATE!
+    // Prevents legacy archive/seed IDs (e.g. imt-2611-01) and new deterministic IDs (imt-20261115-gsm-rm-126) from showing twice!
+    const normKey = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const byPersonDate = new Map();
+    for (const r of enriched) {
+      const pKey = r.patientId ? `rm:${r.patientId}` : `nm:${normKey(r.patientName)}`;
+      const compositeKey = `${r.date || ""}|${pKey}`;
+      if (!byPersonDate.has(compositeKey)) {
+        byPersonDate.set(compositeKey, { ...r, _dupIds: [r.id] });
+      } else {
+        const cur = byPersonDate.get(compositeKey);
+        const dupIds = Array.from(new Set([...(cur._dupIds || [cur.id]), r.id]));
+        // Pick winner: Live Cloud beats Archive; between two Cloud docs, newer updatedAt wins
+        const rIsNewerCloud = !r._fromArchive && (
+          cur._fromArchive ||
+          String(r.updatedAt || "").localeCompare(String(cur.updatedAt || "")) > 0
+        );
+        const winner = rIsNewerCloud ? r : cur;
+        byPersonDate.set(compositeKey, { ...winner, _dupIds: dupIds });
+      }
+    }
+
+    imtState.records = Array.from(byPersonDate.values())
       .sort((a, b) =>
         (b.date || "").localeCompare(a.date || "") ||
         (a.kelompok || "").localeCompare(b.kelompok || "") ||
@@ -2120,23 +2169,26 @@ export function createImtController(deps) {
     if (!isAdmin()) return;
     const rec = imtState.records.find(r => r.id === recordId);
     if (!rec) return;
-    if (!confirm(`Hapus data IMT "${rec.patientName}" (${fmtDateId(rec.date)}) dari Cloud?`)) return;
+    if (!confirm(`Hapus data Antropometri "${rec.patientName}" (${fmtDateId(rec.date)}) dari Cloud?`)) return;
     try {
-      await deleteDoc(doc(db, "imtRecords", recordId));
-      markImtArchiveDeleted(recordId);
+      const idsToDelete = Array.from(new Set([recordId, ...(rec._dupIds || [])]));
+      for (const delId of idsToDelete) {
+        await deleteDoc(doc(db, "imtRecords", delId)).catch(() => {});
+        markImtArchiveDeleted(delId);
+      }
       if (typeof writeAuditLog === "function") {
         writeAuditLog({
           entity: "imt",
           docId: recordId,
           action: "delete",
-          summary: `Hapus data IMT ${rec.patientName} (${rec.date})`,
+          summary: `Hapus data Antropometri ${rec.patientName} (${rec.date})`,
           before: { patientName: rec.patientName, date: rec.date, bb: rec.bb, tb: rec.tb, imt: rec.imt },
           after: null
         });
       }
       rebuildMergedRecords();
       render();
-      showToast("🗑️ Data IMT berhasil dihapus");
+      showToast("🗑️ Data Antropometri berhasil dihapus");
     } catch (err) {
       showToast("❌ Gagal menghapus: " + err.message);
     }
@@ -2514,8 +2566,10 @@ export function createImtController(deps) {
         const chunk = activeRows.slice(i, i + 400);
         const batch = writeBatch(db);
         chunk.forEach((r) => {
-          const id = buildDeterministicImtId(date, r.patientId, r.patientName);
-          const prevCloud = cloudById.get(id);
+          // Reuse existing Cloud doc ID if same patientId+date already exists (prevents creating twin docs with different IDs!)
+          const samePersonCloud = imtState.cloudRecords.find(c => c.date === date && c.patientId && c.patientId === r.patientId);
+          const id = samePersonCloud ? samePersonCloud.id : buildDeterministicImtId(date, r.patientId, r.patientName);
+          const prevCloud = samePersonCloud || cloudById.get(id);
           batch.set(doc(db, "imtRecords", id), {
             id, date, monthId, periodType,
             kelompok: r.kelompok,
