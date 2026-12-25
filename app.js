@@ -34,13 +34,18 @@ import {
   formatMonthId,
   formatShortMonth,
   PONDOK_ROLES,
+  STATUS_PERAN_OPTIONS,
+  PERAN_PONDOK_DIVISI_OPTIONS,
+  isPengurusStatusPeran,
+  inferStatusPeran,
+  inferPeranDivisi,
   classifyRakerUnit,
   inferPatientGender,
   inferPatientRole,
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=67";
+} from "./raker.js?v=82";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -69,7 +74,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=81";
+import { createImtController } from "./imt-ui.js?v=82";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
@@ -2835,9 +2840,11 @@ function renderCppt() {
       }).join("");
 
   const cpptGender = inferPatientGender(p);
-  const cpptRole = inferPatientRole(p);
-  const cpptPondokRole = inferPondokRole(p);
-  const cpptUnit = classifyRakerUnit(p);
+  const cpptStatusPeran = inferStatusPeran(p);
+  const cpptPeranDivisi = inferPeranDivisi(p);
+  const cpptLegacyDivisi = !cpptPeranDivisi && p.divisi && String(p.divisi).trim() && !/^umum|-$/i.test(String(p.divisi).trim())
+    ? String(p.divisi).trim()
+    : "";
   const cpptMetaEditHtml = canWriteClinical()
     ? `<div class="cppt-meta-edit no-print">
          <label>Jenis Kelamin:
@@ -2847,14 +2854,15 @@ function renderCppt() {
            </select>
          </label>
          <label>Status Peran:
-           <select onchange="app.updatePatientMeta('${esc(p.id)}','roleType',this.value)">
-             <option value="pengurus" ${cpptRole === "pengurus" ? "selected" : ""}>👔 Pengurus</option>
-             <option value="santri" ${cpptRole === "santri" ? "selected" : ""}>🎓 Santri</option>
+           <select onchange="app.updatePatientMeta('${esc(p.id)}','pondokRole',this.value)">
+             ${STATUS_PERAN_OPTIONS.map(r => `<option value="${esc(r)}" ${cpptStatusPeran === r ? "selected" : ""}>${isPengurusStatusPeran(r) ? "👔" : "🎓"} ${esc(r)}</option>`).join("")}
            </select>
          </label>
          <label>Peran di Pondok:
-           <select onchange="app.updatePatientMeta('${esc(p.id)}','pondokRole',this.value)">
-             ${PONDOK_ROLES.map(r => `<option value="${esc(r)}" ${cpptPondokRole === r ? "selected" : ""}>🏛️ ${esc(r)}</option>`).join("")}
+           <select onchange="app.updatePatientMeta('${esc(p.id)}','divisi',this.value)">
+             <option value="" ${!cpptPeranDivisi && !cpptLegacyDivisi ? "selected" : ""}>🏛️ -- Pilih Peran di Pondok --</option>
+             ${cpptLegacyDivisi ? `<option value="${esc(cpptLegacyDivisi)}" selected>🏛️ ${esc(cpptLegacyDivisi)} (lama)</option>` : ""}
+             ${PERAN_PONDOK_DIVISI_OPTIONS.map(d => `<option value="${esc(d)}" ${cpptPeranDivisi === d ? "selected" : ""}>🏛️ ${esc(d)}</option>`).join("")}
            </select>
          </label>
          <label>Hari ke-:
@@ -4918,7 +4926,7 @@ function setRakerUnitGenderFilter(gFlt) {
 
 async function updatePatientMeta(patientId, field, value) {
   if (!canWriteClinical()) return;
-  if (field !== "gender" && field !== "roleType" && field !== "pondokRole" && field !== "currentHariKe") return;
+  if (field !== "gender" && field !== "roleType" && field !== "pondokRole" && field !== "divisi" && field !== "currentHariKe") return;
   try {
     const nowIso = new Date().toISOString();
     const existingLive = state.patients.find(x => x.id === patientId);
@@ -4942,30 +4950,40 @@ async function updatePatientMeta(patientId, field, value) {
           keterangan: `${hNum} hari (manual)`
         };
       }
+    } else if (field === "divisi") {
+      normalizedVal = String(value || "").trim().slice(0, 80);
+      patch.divisi = normalizedVal;
     } else {
       patch[field] = value;
     }
     if (field === "pondokRole") {
-      patch.group = String(value).slice(0, 60);
-      const isPengurusRole = /wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(value);
+      const cleanPr = String(value || "").trim().slice(0, 60);
+      normalizedVal = cleanPr;
+      patch.pondokRole = cleanPr;
+      const isPengurusRole = isPengurusStatusPeran(cleanPr);
       patch.roleType = isPengurusRole ? "pengurus" : "santri";
-      if (value === "Maryam College" || value === "Maryam Kids") patch.gender = "P";
-      else if (value === "Ashqaf" || value === "Ashqaf Junior") patch.gender = "L";
+      // Preserve specific unit group (Maryam College/Ashqaf/Khusnul Khotimah) for general santri statuses,
+      // otherwise sync group directly to the chosen Status Peran
+      const existingGrp = String(existingLive?.group || "").trim();
+      const keepUnitGrp = /^Santri\s+(Belajar|Khidmat|Profesional)$/i.test(cleanPr) &&
+        /^(Maryam College|Maryam Kids|Ashqaf|Ashqaf Junior|Khusnul Khotimah)$/i.test(existingGrp);
+      if (!keepUnitGrp) patch.group = cleanPr;
+      if (cleanPr === "Maryam College" || cleanPr === "Maryam Kids") patch.gender = "P";
+      else if (cleanPr === "Ashqaf" || cleanPr === "Ashqaf Junior") patch.gender = "L";
     }
     if (existingLive) {
       await setDoc(doc(db, "patients", patientId), patch, { merge: true });
-      // Keep today's dailyReports entry hariKe in sync when admin manually corrects currentHariKe
-      if (field === "currentHariKe") {
+      // Keep today's dailyReports entry in sync when admin updates currentHariKe or divisi
+      if (field === "currentHariKe" || field === "divisi" || field === "pondokRole") {
         const targetIso = state.viewDateIso || state.todayIso;
         const rep = state.dailyReports.find(d => d.date === targetIso);
         if (rep?.entries?.[patientId]) {
+          const entryPatch = { ...rep.entries[patientId] };
+          if (field === "currentHariKe") entryPatch.hariKe = normalizedVal;
+          if (field === "divisi") entryPatch.divisi = normalizedVal || entryPatch.divisi || "";
+          if (field === "pondokRole" && patch.group) entryPatch.group = patch.group;
           await setDoc(doc(db, "dailyReports", targetIso), {
-            entries: {
-              [patientId]: {
-                ...rep.entries[patientId],
-                hariKe: normalizedVal
-              }
-            },
+            entries: { [patientId]: entryPatch },
             updatedAt: nowIso
           }, { merge: true });
         }
@@ -4987,7 +5005,7 @@ async function updatePatientMeta(patientId, field, value) {
           key: String(arch.key || "").slice(0, 100),
           name: String(arch.name || "Pasien").slice(0, 100),
           group: String(patch.group || arch.group || "Umum").slice(0, 60),
-          divisi: String(arch.divisi || "").slice(0, 80),
+          divisi: String(patch.divisi !== undefined ? patch.divisi : (arch.divisi || "")).slice(0, 80),
           firstSeen,
           lastSeen,
           triage: triageVal,
@@ -5013,10 +5031,12 @@ async function updatePatientMeta(patientId, field, value) {
     const msg = field === "gender"
       ? `✅ Jenis kelamin diperbarui (${normalizedVal === "L" ? "Laki-laki" : "Perempuan"}) — sinkron ke semua tab!`
       : field === "roleType"
-        ? `✅ Status peran diperbarui (${normalizedVal === "pengurus" ? "Pengurus" : "Santri"}) — sinkron ke semua tab!`
+        ? `✅ Kategori peran diperbarui (${normalizedVal === "pengurus" ? "Pengurus" : "Santri"}) — sinkron ke semua tab!`
         : field === "currentHariKe"
           ? `✅ Durasi sakit diperbarui ke Hari ke-${normalizedVal} — otomatis sinkron ke Lapor WA & CPPT!`
-          : `✅ Peran di pondok diperbarui (${normalizedVal}) — otomatis sinkron ke semua tab!`;
+          : field === "divisi"
+            ? `✅ Peran di pondok diperbarui (${normalizedVal || "-"}) — otomatis sinkron ke semua tab!`
+            : `✅ Status peran diperbarui (${normalizedVal}) — otomatis sinkron ke semua tab!`;
     showToast(msg);
   } catch (err) {
     console.error(err);
@@ -7058,7 +7078,7 @@ function onNewPatientGroupChange() {
   const roleEl = document.getElementById("npRoleType");
   const genderEl = document.getElementById("npGender");
   if (roleEl) {
-    roleEl.value = /wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(grp) ? "pengurus" : "santri";
+    roleEl.value = isPengurusStatusPeran(grp) ? "pengurus" : "santri";
   }
   if (genderEl) {
     if (grp === "Maryam College" || grp === "Maryam Kids") genderEl.value = "P";
@@ -7087,10 +7107,15 @@ function openEditPatientIdentityModal(patientId) {
   const unlockBtn = document.getElementById("btnEpiUnlockName");
   if (unlockBtn) unlockBtn.textContent = "🔓 Ketik manual (jika tamu luar)";
 
-  const roleVal = inferPondokRole(live);
+  const roleVal = inferStatusPeran(live);
   const roleSel = document.getElementById("epiPondokRole");
   if (roleSel && Array.from(roleSel.options).some(o => o.value === roleVal)) roleSel.value = roleVal;
-  document.getElementById("epiDivisi").value = live.divisi || roleVal || "Umum";
+  const divSel = document.getElementById("epiDivisi");
+  const mappedDiv = inferPeranDivisi(live);
+  if (divSel) {
+    if (mappedDiv && Array.from(divSel.options).some(o => o.value === mappedDiv)) divSel.value = mappedDiv;
+    else divSel.value = "";
+  }
   document.getElementById("epiRoleType").value = inferPatientRole(live);
   document.getElementById("epiGender").value = inferPatientGender(live);
   document.getElementById("epiHariKe").value = getEffectiveHariKeForDate(live, viewIso);
@@ -7229,8 +7254,11 @@ function pickEditIdentityRm(targetId, masterId = "") {
   if (unlockBtn) unlockBtn.textContent = "🔒 Terkunci sesuai RM (klik utk ubah manual)";
 
   const roleSel = document.getElementById("epiPondokRole");
-  if (roleSel && Array.from(roleSel.options).some(o => o.value === pondokRole)) roleSel.value = pondokRole;
-  document.getElementById("epiDivisi").value = divisi;
+  const statusPeranPick = inferStatusPeran({ pondokRole, group: pondokRole, divisi, roleType });
+  if (roleSel && Array.from(roleSel.options).some(o => o.value === statusPeranPick)) roleSel.value = statusPeranPick;
+  const divSel = document.getElementById("epiDivisi");
+  const mappedDivPick = inferPeranDivisi({ divisi, group: pondokRole });
+  if (divSel) divSel.value = (mappedDivPick && Array.from(divSel.options).some(o => o.value === mappedDivPick)) ? mappedDivPick : "";
   document.getElementById("epiRoleType").value = roleType;
   document.getElementById("epiGender").value = gender;
 
@@ -7273,7 +7301,7 @@ function onEditIdentityRoleChange() {
   const roleEl = document.getElementById("epiRoleType");
   const genderEl = document.getElementById("epiGender");
   if (roleEl) {
-    roleEl.value = /wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(grp) ? "pengurus" : "santri";
+    roleEl.value = isPengurusStatusPeran(grp) ? "pengurus" : "santri";
   }
   if (genderEl) {
     if (grp === "Maryam College" || grp === "Maryam Kids") genderEl.value = "P";
@@ -7599,12 +7627,14 @@ function pickNewPatientRm(patientId) {
   const linkEl = document.getElementById("npLinkedRmId");
   if (linkEl) linkEl.value = p.id;
   document.getElementById("npName").value = p.name || "";
-  const roleVal = inferPondokRole(p);
+  const roleVal = inferStatusPeran(p);
   const grpEl = document.getElementById("npGroup");
   if (grpEl && Array.from(grpEl.options).some(o => o.value === roleVal)) grpEl.value = roleVal;
   document.getElementById("npGender").value = inferPatientGender(p);
   document.getElementById("npRoleType").value = inferPatientRole(p);
-  document.getElementById("npDivisi").value = p.divisi || roleVal || "Umum";
+  const divEl = document.getElementById("npDivisi");
+  const mappedDiv = inferPeranDivisi(p);
+  if (divEl) divEl.value = (mappedDiv && Array.from(divEl.options).some(o => o.value === mappedDiv)) ? mappedDiv : "";
   const resEl = document.getElementById("npRmResults");
   if (resEl) { resEl.classList.add("hidden"); resEl.innerHTML = ""; }
   const lkEl = document.getElementById("npRmLookup");

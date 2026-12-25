@@ -299,11 +299,48 @@ export function inferPatientGender(p) {
   return "P";
 }
 
-export const PONDOK_ROLES = [
-  "Wakil Pengasuh",
-  "Wakil Wakil Pengasuh",
-  "Ketua Divisi",
+export const STATUS_PERAN_OPTIONS = [
+  "Santri Belajar",
+  "Santri Khidmat",
+  "Santri Profesional",
   "Pengurus",
+  "Ketua Divisi",
+  "Wakil Wakil Pengasuh",
+  "Wakil Pengasuh",
+  "Staff Kepengasuhan",
+  "Auladul Jannah",
+  "Madrasah Baitullah Generation"
+];
+
+export const PERAN_PONDOK_DIVISI_OPTIONS = [
+  "Divisi Tahfidz",
+  "Divisi Maintenance & Engineering",
+  "Divisi Griya Sehat Maryam",
+  "Divisi Advertiser",
+  "Divisi Konten Kreator",
+  "Divisi Dapur",
+  "Divisi Kesantrian",
+  "Divisi Kaderisasi",
+  "Divisi BMA Offline",
+  "Divisi CS Online",
+  "Divisi Maryam Bakery",
+  "Divisi Maryam Kids",
+  "Divisi Baby Tahfidz",
+  "Divisi Transportasi",
+  "Divisi Humas"
+];
+
+export const PONDOK_ROLES = [
+  "Santri Belajar",
+  "Santri Khidmat",
+  "Santri Profesional",
+  "Pengurus",
+  "Ketua Divisi",
+  "Wakil Wakil Pengasuh",
+  "Wakil Pengasuh",
+  "Staff Kepengasuhan",
+  "Auladul Jannah",
+  "Madrasah Baitullah Generation",
   "Maryam College",
   "Maryam Kids",
   "Ashqaf",
@@ -314,36 +351,89 @@ export const PONDOK_ROLES = [
   "Keluarga / Umum"
 ];
 
+export function isPengurusStatusPeran(val) {
+  return /^(pengurus|ketua\s+divisi|wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|staff\s+kepengasuhan|keluarga\s*\/\s*umum)$/i.test(String(val || "").trim());
+}
+
+export function inferStatusPeran(p) {
+  const rawPr = String(p?.pondokRole || "").trim();
+  if (STATUS_PERAN_OPTIONS.includes(rawPr)) return rawPr;
+  const grp = String(p?.group || "").trim();
+  if (STATUS_PERAN_OPTIONS.includes(grp)) return grp;
+  const txt = `${rawPr} ${grp} ${p?.divisi || ""}`.toLowerCase();
+  if (/wakil\s+wakil\s+pengasuh|wwp\b/i.test(txt)) return "Wakil Wakil Pengasuh";
+  if (/wakil\s+pengasuh/i.test(txt)) return "Wakil Pengasuh";
+  if (/staff\s+kepengasuhan|staf\s+kepengasuhan/i.test(txt)) return "Staff Kepengasuhan";
+  if (/ketua\s+divisi/i.test(txt)) return "Ketua Divisi";
+  if (/madrasah\s+baitullah|mbg\b/i.test(txt)) return "Madrasah Baitullah Generation";
+  if (/auladul|aulaadul/i.test(txt)) return "Auladul Jannah";
+  if (/santri\s+profesional/i.test(txt)) return "Santri Profesional";
+  if (/santri\s+khidmat/i.test(txt)) return "Santri Khidmat";
+  if (/santri\s+belajar/i.test(txt)) return "Santri Belajar";
+  if (inferPatientRole(p) === "pengurus") return "Pengurus";
+  return "Santri Belajar";
+}
+
+export function inferPeranDivisi(p) {
+  const raw = String(p?.divisi || "").trim();
+  if (PERAN_PONDOK_DIVISI_OPTIONS.includes(raw)) return raw;
+  const low = raw.toLowerCase();
+  const grpLow = String(p?.group || "").toLowerCase();
+  const hay = low || grpLow;
+  if (!hay) return "";
+  if (/griya\s+sehat|\bgsm\b/i.test(hay)) return "Divisi Griya Sehat Maryam";
+  if (/maintenance|engineering|\bme\b/i.test(hay)) return "Divisi Maintenance & Engineering";
+  if (/advertiser|\bads\b/i.test(hay)) return "Divisi Advertiser";
+  if (/konten\s+kreator|multimedia|content\s+creator/i.test(hay)) return "Divisi Konten Kreator";
+  if (/dapur|konsumsi/i.test(hay)) return "Divisi Dapur";
+  if (/kesantrian/i.test(hay)) return "Divisi Kesantrian";
+  if (/kaderisasi/i.test(hay)) return "Divisi Kaderisasi";
+  if (/bma\s+offline|\bbma\b/i.test(hay)) return "Divisi BMA Offline";
+  if (/cs\s+online|\bcso\b/i.test(hay)) return "Divisi CS Online";
+  if (/bakery/i.test(hay)) return "Divisi Maryam Bakery";
+  if (/maryam\s+kids|\bmk\b/i.test(hay)) return "Divisi Maryam Kids";
+  if (/baby\s+tahfidz|\bbbt\b/i.test(hay)) return "Divisi Baby Tahfidz";
+  if (/tahfidz|tahfizh/i.test(hay)) return "Divisi Tahfidz";
+  if (/transportasi|driver/i.test(hay)) return "Divisi Transportasi";
+  if (/humas/i.test(hay)) return "Divisi Humas";
+  return "";
+}
+
 export function inferPondokRole(p) {
   if (p?.pondokRole && PONDOK_ROLES.includes(p.pondokRole)) return p.pondokRole;
   const grp = String(p?.group || "").trim();
   const explicitSantri = p?.roleType === "santri";
-  if (PONDOK_ROLES.includes(grp) && !(explicitSantri && /pengurus|wakil|ketua\s+divisi/i.test(grp))) return grp;
+  if (PONDOK_ROLES.includes(grp) && !(explicitSantri && /pengurus|wakil|ketua\s+divisi|staff\s+kepengasuhan/i.test(grp))) return grp;
   const txt = `${grp} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
   if (/wakil\s+wakil\s+pengasuh|wwp\b/i.test(txt)) return "Wakil Wakil Pengasuh";
   if (/wakil\s+pengasuh/i.test(txt)) return "Wakil Pengasuh";
+  if (/staff\s+kepengasuhan|staf\s+kepengasuhan/i.test(txt)) return "Staff Kepengasuhan";
   if (/ketua\s+divisi/i.test(txt)) return "Ketua Divisi";
   if (/khusnul|husnul\s*kh[ao]timah|uti\s+|oma\s+|jiddah|lansia|\bbu\s+rini\b/i.test(txt)) return "Khusnul Khotimah";
   if (/keluarga\s+pengurus|keluarga\s*\/\s*umum/i.test(txt)) return "Keluarga / Umum";
   if (inferPatientRole(p) === "pengurus") return "Pengurus";
+  if (/madrasah\s+baitullah|mbg\b/i.test(txt)) return "Madrasah Baitullah Generation";
+  if (/auladul|aulaadul/i.test(txt)) return "Auladul Jannah";
   if (/maryam\s+kids|\bmk\s*akt/i.test(txt)) return "Maryam Kids";
   if (/maryam\s+college/i.test(txt)) return "Maryam College";
   if (/ashqaf\s+junior/i.test(txt)) return "Ashqaf Junior";
   if (/ashqaf/i.test(txt)) return "Ashqaf";
-  if (/auladul|aulaadul|baitullah|\bsd\b/i.test(txt)) return "Auladul Jannah & SD";
+  if (/\bsd\b/i.test(txt)) return "Auladul Jannah & SD";
   if (/baby|bbt/i.test(txt)) return "Baby Tahfidz";
   return inferPatientGender(p) === "L" ? "Ashqaf" : "Maryam College";
 }
 
 export function inferPatientRole(p) {
+  const pr = String(p?.pondokRole || "").trim();
+  if (STATUS_PERAN_OPTIONS.includes(pr)) return isPengurusStatusPeran(pr) ? "pengurus" : "santri";
   if (p?.roleType === "pengurus" || p?.roleType === "santri") return p.roleType;
-  const pr = String(p?.pondokRole || "").toLowerCase();
-  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|pengurus|keluarga/i.test(pr)) return "pengurus";
-  if (/maryam|ashqaf|khusnul|baby|auladul/i.test(pr)) return "santri";
+  const prLow = pr.toLowerCase();
+  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|staff\s+kepengasuhan|pengurus|keluarga/i.test(prLow)) return "pengurus";
+  if (/santri|maryam|ashqaf|khusnul|baby|auladul|madrasah\s+baitullah/i.test(prLow)) return "santri";
   const grp = String(p?.group || "").toLowerCase();
   const div = String(p?.divisi || "").toLowerCase();
   const nm = String(p?.name || "").toLowerCase();
-  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|dewan\s+guru|keluarga\s+pengurus/i.test(`${grp} ${div}`)) {
+  if (/wakil\s+wakil\s+pengasuh|wakil\s+pengasuh|ketua\s+divisi|staff\s+kepengasuhan|dewan\s+guru|keluarga\s+pengurus/i.test(`${grp} ${div}`)) {
     return "pengurus";
   }
   if (/pengurus/i.test(grp)) {
@@ -358,14 +448,19 @@ export function inferPatientRole(p) {
 // Classify patient into 8 Raker Units & Struktur Pondok (without "Pimpinan")
 export function classifyRakerUnit(p) {
   const pr = inferPondokRole(p);
-  if (pr === "Khusnul Khotimah") return "Khusnul Khotimah";
+  const txt = `${p?.group || ""} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
+  if (pr === "Khusnul Khotimah" || /khusnul|husnul\s*kh[ao]timah/i.test(txt)) return "Khusnul Khotimah";
   if (pr === "Wakil Pengasuh") return "Wakil Pengasuh";
   if (pr === "Wakil Wakil Pengasuh") return "Wakil Wakil Pengasuh";
   if (pr === "Ketua Divisi") return "Ketua Divisi";
-  if (pr === "Pengurus" || pr === "Keluarga / Umum") return "Pengurus";
-  if (pr === "Baby Tahfidz" || pr === "Auladul Jannah & SD") return "Baby, Auladul & SD";
+  if (pr === "Pengurus" || pr === "Staff Kepengasuhan" || pr === "Keluarga / Umum") return "Pengurus";
+  if (pr === "Baby Tahfidz" || pr === "Auladul Jannah & SD" || pr === "Auladul Jannah" || pr === "Madrasah Baitullah Generation") return "Baby, Auladul & SD";
   if (pr === "Maryam College" || pr === "Maryam Kids") return "Maryam College";
   if (pr === "Ashqaf" || pr === "Ashqaf Junior") return "Ashqaf Millenial";
+  // For Santri Belajar / Santri Khidmat / Santri Profesional: inspect divisi/group/gender
+  if (/baby\s+tahfidz|\bbbt\b|auladul|madrasah\s+baitullah/i.test(txt)) return "Baby, Auladul & SD";
+  if (/maryam/i.test(txt)) return "Maryam College";
+  if (/ashqaf/i.test(txt)) return "Ashqaf Millenial";
   return inferPatientGender(p) === "L" ? "Ashqaf Millenial" : "Maryam College";
 }
 

@@ -1145,20 +1145,18 @@
             <input type="text" id="npName" required placeholder="Contoh: Fulanah" />
           </div>
           <div class="form-group">
-            <label>Status Peran di Pondok *</label>
+            <label>Status Peran *</label>
             <select id="npGroup" onchange="app.onNewPatientGroupChange()">
-              <option value="Maryam College">Maryam College</option>
-              <option value="Maryam Kids">Maryam Kids</option>
-              <option value="Ashqaf">Ashqaf</option>
-              <option value="Ashqaf Junior">Ashqaf Junior</option>
-              <option value="Khusnul Khotimah">Khusnul Khotimah</option>
-              <option value="Wakil Pengasuh">Wakil Pengasuh</option>
-              <option value="Wakil Wakil Pengasuh">Wakil Wakil Pengasuh</option>
-              <option value="Ketua Divisi">Ketua Divisi</option>
-              <option value="Pengurus">Pengurus</option>
-              <option value="Baby Tahfidz">Baby Tahfidz</option>
-              <option value="Auladul Jannah &amp; SD">Auladul Jannah &amp; SD</option>
-              <option value="Keluarga / Umum">Keluarga / Umum</option>
+              <option value="Santri Belajar">🎓 Santri Belajar</option>
+              <option value="Santri Khidmat">🎓 Santri Khidmat</option>
+              <option value="Santri Profesional">🎓 Santri Profesional</option>
+              <option value="Pengurus">👔 Pengurus</option>
+              <option value="Ketua Divisi">👔 Ketua Divisi</option>
+              <option value="Wakil Wakil Pengasuh">👔 Wakil Wakil Pengasuh</option>
+              <option value="Wakil Pengasuh">👔 Wakil Pengasuh</option>
+              <option value="Staff Kepengasuhan">👔 Staff Kepengasuhan</option>
+              <option value="Auladul Jannah">🎓 Auladul Jannah</option>
+              <option value="Madrasah Baitullah Generation">🎓 Madrasah Baitullah Generation</option>
             </select>
           </div>
         </div>
@@ -1171,7 +1169,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label>Status Peran *</label>
+            <label>Kategori Rekap *</label>
             <select id="npRoleType">
               <option value="santri">🎓 Santri / Santriwati</option>
               <option value="pengurus">👔 Pengurus / Struktur Pondok</option>
@@ -1179,8 +1177,25 @@
           </div>
         </div>
         <div class="form-group">
-          <label>Divisi / Kelas *</label>
-          <input type="text" id="npDivisi" required placeholder="Contoh: Maryam College / BBT" />
+          <label>Peran di Pondok</label>
+          <select id="npDivisi">
+            <option value="">🏛️ -- Pilih Peran di Pondok (Opsional) --</option>
+            <option value="Divisi Tahfidz">🏛️ Divisi Tahfidz</option>
+            <option value="Divisi Maintenance &amp; Engineering">🏛️ Divisi Maintenance &amp; Engineering</option>
+            <option value="Divisi Griya Sehat Maryam">🏛️ Divisi Griya Sehat Maryam</option>
+            <option value="Divisi Advertiser">🏛️ Divisi Advertiser</option>
+            <option value="Divisi Konten Kreator">🏛️ Divisi Konten Kreator</option>
+            <option value="Divisi Dapur">🏛️ Divisi Dapur</option>
+            <option value="Divisi Kesantrian">🏛️ Divisi Kesantrian</option>
+            <option value="Divisi Kaderisasi">🏛️ Divisi Kaderisasi</option>
+            <option value="Divisi BMA Offline">🏛️ Divisi BMA Offline</option>
+            <option value="Divisi CS Online">🏛️ Divisi CS Online</option>
+            <option value="Divisi Maryam Bakery">🏛️ Divisi Maryam Bakery</option>
+            <option value="Divisi Maryam Kids">🏛️ Divisi Maryam Kids</option>
+            <option value="Divisi Baby Tahfidz">🏛️ Divisi Baby Tahfidz</option>
+            <option value="Divisi Transportasi">🏛️ Divisi Transportasi</option>
+            <option value="Divisi Humas">🏛️ Divisi Humas</option>
+          </select>
         </div>
         <div class="two-col">
           <div class="form-group">
@@ -2417,24 +2432,40 @@
 
         <div class="two-col">
           <div class="form-group">
-            <label for="epiPondokRole">Peran / Status di Pondok *</label>
+            <label for="epiPondokRole">Status Peran *</label>
             <select id="epiPondokRole" onchange="app.onEditIdentityRoleChange()">
-              <option value="Maryam College">🏛️ Maryam College</option>
-              <option value="Maryam Kids">🏛️ Maryam Kids</option>
-              <option value="Ashqaf">🏛️ Ashqaf</option>
-              <option value="Ashqaf Junior">🏛️ Ashqaf Junior</option>
-              <option value="Baby Tahfidz">🏛️ Baby Tahfidz</option>
-              <option value="Khusnul Khotimah">🏛️ Khusnul Khotimah</option>
-              <option value="Pengurus">🏛️ Pengurus</option>
-              <option value="Ketua Divisi">🏛️ Ketua Divisi</option>
-              <option value="Wakil Pengasuh">🏛️ Wakil Pengasuh</option>
-              <option value="Wakil Wakil Pengasuh">🏛️ Wakil Wakil Pengasuh</option>
-              <option value="Keluarga / Umum">🏛️ Keluarga / Umum</option>
+              <option value="Santri Belajar">🎓 Santri Belajar</option>
+              <option value="Santri Khidmat">🎓 Santri Khidmat</option>
+              <option value="Santri Profesional">🎓 Santri Profesional</option>
+              <option value="Pengurus">👔 Pengurus</option>
+              <option value="Ketua Divisi">👔 Ketua Divisi</option>
+              <option value="Wakil Wakil Pengasuh">👔 Wakil Wakil Pengasuh</option>
+              <option value="Wakil Pengasuh">👔 Wakil Pengasuh</option>
+              <option value="Staff Kepengasuhan">👔 Staff Kepengasuhan</option>
+              <option value="Auladul Jannah">🎓 Auladul Jannah</option>
+              <option value="Madrasah Baitullah Generation">🎓 Madrasah Baitullah Generation</option>
             </select>
           </div>
           <div class="form-group">
-            <label for="epiDivisi">Divisi / Kelas *</label>
-            <input type="text" id="epiDivisi" required maxlength="80" placeholder="Contoh: Div. BMA Offline / Maryam College (M220-2023)" />
+            <label for="epiDivisi">Peran di Pondok</label>
+            <select id="epiDivisi">
+              <option value="">🏛️ -- Pilih Peran di Pondok --</option>
+              <option value="Divisi Tahfidz">🏛️ Divisi Tahfidz</option>
+              <option value="Divisi Maintenance &amp; Engineering">🏛️ Divisi Maintenance &amp; Engineering</option>
+              <option value="Divisi Griya Sehat Maryam">🏛️ Divisi Griya Sehat Maryam</option>
+              <option value="Divisi Advertiser">🏛️ Divisi Advertiser</option>
+              <option value="Divisi Konten Kreator">🏛️ Divisi Konten Kreator</option>
+              <option value="Divisi Dapur">🏛️ Divisi Dapur</option>
+              <option value="Divisi Kesantrian">🏛️ Divisi Kesantrian</option>
+              <option value="Divisi Kaderisasi">🏛️ Divisi Kaderisasi</option>
+              <option value="Divisi BMA Offline">🏛️ Divisi BMA Offline</option>
+              <option value="Divisi CS Online">🏛️ Divisi CS Online</option>
+              <option value="Divisi Maryam Bakery">🏛️ Divisi Maryam Bakery</option>
+              <option value="Divisi Maryam Kids">🏛️ Divisi Maryam Kids</option>
+              <option value="Divisi Baby Tahfidz">🏛️ Divisi Baby Tahfidz</option>
+              <option value="Divisi Transportasi">🏛️ Divisi Transportasi</option>
+              <option value="Divisi Humas">🏛️ Divisi Humas</option>
+            </select>
           </div>
         </div>
 
@@ -3064,6 +3095,6 @@
   <!-- Local SheetJS library for native offline .xlsx/.xls Excel reading -->
   <script src="vendor/xlsx.full.min.js?v=79" defer></script>
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=81"></script>
+  <script type="module" src="app.js?v=82"></script>
 </body>
 </html>
