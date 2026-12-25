@@ -447,30 +447,54 @@ export function buildParentWaReport(rec, prevRec, sickSummary, formatMode = "bul
 }
 
 /**
- * Parser baris tabel dari Google Sheets / Excel (Copy-Paste TSV/CSV atau Upload File .csv/.tsv):
- * - Auto-detect header kolom (Nama, TD/Tensi, DJ/Nadi, BB, TB, LP, SB/Suhu) bila baris pertama adalah header
- * - Mendukung CSV ber-tanda-kutip RFC-4180 (mis. "51,5") maupun angka desimal koma Indonesia
- * - Fallback urutan standar:
- *   [Nama, TD, DJ, BB, TB, LP, SB] | [No, Nama, TD, DJ, BB, TB, LP, SB] |
- *   [No, Kelompok, Nama, TD, DJ, BB, TB, LP, SB] | [Nama, BB, TB, ...]
+ * Deteksi bulan & tahun dari nama sheet Excel (mis. "DESEMBER 2026", "JAN 2026", "November. Cheng Ho.")
  */
-export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGender = "L") {
-  const lines = String(rawText || "")
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(Boolean);
+export function inferIsoDateFromSheetName(sheetName, fallbackIso = "") {
+  const s = String(sheetName || "").toLowerCase();
+  const months = [
+    ["januari", "jan"], ["februari", "feb"], ["maret", "mar"], ["april", "apr"],
+    ["mei", "may"], ["juni", "jun"], ["juli", "jul"], ["agustus", "agt", "ags", "agts", "aug"],
+    ["september", "sept", "sep"], ["oktober", "okt", "oct"], ["november", "nov"], ["desember", "des", "dec"]
+  ];
+  let mIdx = -1;
+  for (let i = 0; i < months.length; i++) {
+    if (months[i].some(tok => new RegExp(`\\b${tok}\\b`, "i").test(s))) {
+      mIdx = i + 1;
+      break;
+    }
+  }
+  if (mIdx < 1) return fallbackIso;
+  const ym = s.match(/\b(202\d)\b/);
+  const year = ym ? ym[1] : (fallbackIso && fallbackIso.length >= 4 ? fallbackIso.slice(0, 4) : String(new Date().getFullYear()));
+  const mm = String(mIdx).padStart(2, "0");
+  // If fallbackIso is already in the same YYYY-MM, keep its day; otherwise use day 15
+  if (fallbackIso && fallbackIso.startsWith(`${year}-${mm}-`)) return fallbackIso;
+  return `${year}-${mm}-15`;
+}
+
+/**
+ * Parser 2D rows dari Sheet Excel (.xlsx/.xls via SheetJS) maupun CSV/TSV:
+ * Otomatis mengenali kolom:
+ * - No. RM / RM, Nama, Kelompok/Divisi
+ * - TD (Tensi Darah), DJ (Detak Jantung / Nadi), TB (Tinggi Badan), BB (Berat Badan), LP (Lingkar Perut), SB (Suhu Badan)
+ * Otomatis membersihkan satuan ("55,6 Kg", "85 /s", "63 cm", "36,7 c", "35°c") & melewati baris kosong.
+ */
+export function parseImtSheetRows(matrix2D, defaultKelompok = "Ashqaf", defaultGender = "L") {
   const parsed = [];
   const skippedRows = [];
+  const rows2D = Array.isArray(matrix2D) ? matrix2D : [];
 
   const toNum = (v) => {
-    const cleaned = String(v || "").replace(",", ".").replace(/[^0-9.\-]/g, "");
-    if (!cleaned) return null;
-    const n = Number(cleaned);
+    const raw = String(v ?? "").trim();
+    if (!raw || raw === "-" || /^n\/?a$/i.test(raw)) return null;
+    // Extract first numeric token (handles "55,6 Kg", "85 /s", "36,7 c", "35°c", "63 cm")
+    const m = raw.match(/-?\d+(?:[.,]\d+)?/);
+    if (!m) return null;
+    const n = Number(m[0].replace(",", "."));
     return Number.isFinite(n) ? n : null;
   };
   const parseTd = (v) => {
-    const raw = String(v || "").trim();
+    const raw = String(v ?? "").trim();
     if (!raw || raw === "-") return { sistolik: null, diastolik: null, warning: "" };
     const m = raw.match(/(\d{2,3})\s*[/\\-]\s*(\d{2,3})/);
     if (!m) return { sistolik: null, diastolik: null, warning: "" };
@@ -481,66 +505,54 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
     }
     return { sistolik: sVal, diastolik: dVal, warning: "" };
   };
-  const parseCsvLine = (line, delim) => {
-    const out = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-        else inQuotes = !inQuotes;
-      } else if (ch === delim && !inQuotes) {
-        out.push(cur.trim());
-        cur = "";
-      } else {
-        cur += ch;
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  };
-  const splitRowCols = (line) => {
-    if (line.includes("\t")) return line.split("\t").map(c => c.replace(/^"|"$/g, "").trim());
-    if (line.includes(";")) return parseCsvLine(line, ";");
-    return parseCsvLine(line, ",");
-  };
 
-  // Detect optional header row to map arbitrary column order from Google Sheets / Excel
-  let colMap = null;
   const detectHeaderMap = (cols) => {
     const map = {};
     cols.forEach((c, idx) => {
-      const h = String(c || "").toLowerCase().replace(/[^a-z0-9\s/]/g, " ").replace(/\s+/g, " ").trim();
+      const h = String(c ?? "").toLowerCase().replace(/[^a-z0-9\s/.]/g, " ").replace(/\s+/g, " ").trim();
       if (!h) return;
-      if (map.nama == null && /\bnama\b|santri|pasien/.test(h)) map.nama = idx;
-      else if (map.kelompok == null && /kelompok|unit|divisi|kelas/.test(h)) map.kelompok = idx;
-      else if (map.td == null && /\btd\b|tensi|tekanan\s*darah/.test(h)) map.td = idx;
+      if (map.rm == null && /^(no\.?\s*rm|rm|kode\s*rm|id\s*rm)$/.test(h)) map.rm = idx;
+      else if (map.nama == null && (/\bnama\b/.test(h) || /^(santri|pasien)$/.test(h))) map.nama = idx;
+      else if (map.kelompok == null && /kelompok|unit|divisi|kelas|lembar/.test(h)) map.kelompok = idx;
+      else if (map.td == null && (/\btd\b/.test(h) || /tensi|tekanan\s*darah|\bbp\b/.test(h))) map.td = idx;
       else if (map.sistolik == null && /sistol/.test(h)) map.sistolik = idx;
       else if (map.diastolik == null && /diastol/.test(h)) map.diastolik = idx;
-      else if (map.dj == null && /\bdj\b|nadi|detak|jantung|hr\b|bpm/.test(h)) map.dj = idx;
-      else if (map.bb == null && /\bbb\b|berat/.test(h)) map.bb = idx;
-      else if (map.tb == null && /\btb\b|tinggi/.test(h)) map.tb = idx;
-      else if (map.lp == null && /\blp\b|lingkar\s*perut|perut/.test(h)) map.lp = idx;
-      else if (map.sb == null && /\bsb\b|suhu|temp/.test(h)) map.sb = idx;
+      else if (map.dj == null && (/\bdj\b/.test(h) || /detak|jantung|nadi|\bhr\b|bpm/.test(h))) map.dj = idx;
+      else if (map.bb == null && (/\bbb\b/.test(h) || /berat/.test(h))) map.bb = idx;
+      else if (map.tb == null && (/\btb\b/.test(h) || /tinggi/.test(h))) map.tb = idx;
+      else if (map.lp == null && (/\blp\b/.test(h) || /lingkar\s*perut|l\.?\s*perut|\bperut\b/.test(h))) map.lp = idx;
+      else if (map.sb == null && (/\bsb\b/.test(h) || /suhu|temp/.test(h))) map.sb = idx;
     });
-    return (map.nama != null && (map.bb != null || map.tb != null || map.td != null)) ? map : null;
+    const metricCount = ["td", "dj", "bb", "tb", "lp", "sb"].filter(k => map[k] != null).length;
+    return (map.nama != null && metricCount >= 2) ? map : null;
   };
 
-  for (const line of lines) {
-    const cols = splitRowCols(line);
-    const maybeHeader = detectHeaderMap(cols);
-    if (maybeHeader) {
-      colMap = maybeHeader;
-      continue;
+  let colMap = null;
+  let startIdx = 0;
+  for (let i = 0; i < Math.min(20, rows2D.length); i++) {
+    const hm = detectHeaderMap(rows2D[i] || []);
+    if (hm) {
+      colMap = hm;
+      startIdx = i + 1;
+      break;
     }
-    // Skip title / summary lines
-    if (/^(no\b|nama\b|rata|data pemeriksaan|rekapitulasi|catatan|antropometri)/i.test(line)) continue;
-    if (cols.length < 3) {
-      skippedRows.push({ line: line.slice(0, 60), reason: "Kolom kurang dari 3" });
+  }
+
+  for (let rIdx = startIdx; rIdx < rows2D.length; rIdx++) {
+    const rawCols = (rows2D[rIdx] || []).map(c => String(c ?? "").trim());
+    const nonEmptyCount = rawCols.filter(Boolean).length;
+    if (nonEmptyCount < 2) continue;
+
+    // Re-check if another header row appears mid-sheet
+    const midHeader = detectHeaderMap(rawCols);
+    if (midHeader) { colMap = midHeader; continue; }
+
+    const firstJoined = rawCols.slice(0, 3).join(" ").trim();
+    if (/^(no\.?\s*$|nama\b|rata|total\b|jumlah\b|data pemeriksaan|rekapitulasi|laporan data|catatan|antropometri|ringkasan|kategori imt)/i.test(firstJoined)) {
       continue;
     }
 
+    let rmRaw = "";
     let kelompok = defaultKelompok;
     let nama = "";
     let tdRaw = "";
@@ -553,64 +565,68 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
     let sb = null;
 
     if (colMap) {
-      nama = cols[colMap.nama] || "";
-      if (colMap.kelompok != null && cols[colMap.kelompok]) kelompok = cols[colMap.kelompok];
-      if (colMap.td != null) tdRaw = cols[colMap.td] || "";
-      if (colMap.sistolik != null) sisExplicit = toNum(cols[colMap.sistolik]);
-      if (colMap.diastolik != null) diaExplicit = toNum(cols[colMap.diastolik]);
-      if (colMap.dj != null) dj = toNum(cols[colMap.dj]);
-      if (colMap.bb != null) bb = toNum(cols[colMap.bb]);
-      if (colMap.tb != null) tb = toNum(cols[colMap.tb]);
-      if (colMap.lp != null) lp = toNum(cols[colMap.lp]);
-      if (colMap.sb != null) sb = toNum(cols[colMap.sb]);
-    } else if (/^\d+$/.test(cols[0]) && cols.length >= 9 && /\d+\s*\/\s*\d+/.test(cols[3])) {
-      // [No, Kelompok, Nama, TD, DJ, BB, TB, LP, SB]
-      kelompok = cols[1] || defaultKelompok;
-      nama = cols[2];
-      tdRaw = cols[3];
-      dj = toNum(cols[4]);
-      bb = toNum(cols[5]);
-      tb = toNum(cols[6]);
-      lp = toNum(cols[7]);
-      sb = toNum(cols[8]);
-    } else if (/^\d+$/.test(cols[0]) && cols.length >= 6 && /\d+\s*\/\s*\d+/.test(cols[2])) {
-      // [No, Nama, TD, DJ, BB, TB, LP?, SB?]
-      nama = cols[1];
-      tdRaw = cols[2];
-      dj = toNum(cols[3]);
-      bb = toNum(cols[4]);
-      tb = toNum(cols[5]);
-      lp = cols[6] != null ? toNum(cols[6]) : null;
-      sb = cols[7] != null ? toNum(cols[7]) : null;
-    } else if (cols.length >= 5 && /\d+\s*\/\s*\d+/.test(cols[1])) {
-      // [Nama, TD, DJ, BB, TB, LP?, SB?]
-      nama = cols[0];
-      tdRaw = cols[1];
-      dj = toNum(cols[2]);
-      bb = toNum(cols[3]);
-      tb = toNum(cols[4]);
-      lp = cols[5] != null ? toNum(cols[5]) : null;
-      sb = cols[6] != null ? toNum(cols[6]) : null;
+      if (colMap.rm != null) rmRaw = rawCols[colMap.rm] || "";
+      nama = rawCols[colMap.nama] || "";
+      if (colMap.kelompok != null && rawCols[colMap.kelompok]) kelompok = rawCols[colMap.kelompok];
+      if (colMap.td != null) tdRaw = rawCols[colMap.td] || "";
+      if (colMap.sistolik != null) sisExplicit = toNum(rawCols[colMap.sistolik]);
+      if (colMap.diastolik != null) diaExplicit = toNum(rawCols[colMap.diastolik]);
+      if (colMap.dj != null) dj = toNum(rawCols[colMap.dj]);
+      if (colMap.bb != null) bb = toNum(rawCols[colMap.bb]);
+      if (colMap.tb != null) tb = toNum(rawCols[colMap.tb]);
+      if (colMap.lp != null) lp = toNum(rawCols[colMap.lp]);
+      if (colMap.sb != null) sb = toNum(rawCols[colMap.sb]);
+    } else if (/^\d+$/.test(rawCols[0]) && rawCols.length >= 9 && /\d+\s*\/\s*\d+/.test(rawCols[3])) {
+      kelompok = rawCols[1] || defaultKelompok;
+      nama = rawCols[2];
+      tdRaw = rawCols[3];
+      dj = toNum(rawCols[4]);
+      bb = toNum(rawCols[5]);
+      tb = toNum(rawCols[6]);
+      lp = toNum(rawCols[7]);
+      sb = toNum(rawCols[8]);
+    } else if (/^\d+$/.test(rawCols[0]) && rawCols.length >= 6 && /\d+\s*\/\s*\d+/.test(rawCols[2])) {
+      nama = rawCols[1];
+      tdRaw = rawCols[2];
+      dj = toNum(rawCols[3]);
+      bb = toNum(rawCols[4]);
+      tb = toNum(rawCols[5]);
+      lp = rawCols[6] != null ? toNum(rawCols[6]) : null;
+      sb = rawCols[7] != null ? toNum(rawCols[7]) : null;
+    } else if (rawCols.length >= 5 && /\d+\s*\/\s*\d+/.test(rawCols[1])) {
+      nama = rawCols[0];
+      tdRaw = rawCols[1];
+      dj = toNum(rawCols[2]);
+      bb = toNum(rawCols[3]);
+      tb = toNum(rawCols[4]);
+      lp = rawCols[5] != null ? toNum(rawCols[5]) : null;
+      sb = rawCols[6] != null ? toNum(rawCols[6]) : null;
     } else {
-      // Simple [Nama, BB, TB, LP?, TD?, DJ?, SB?]
-      const start = /^\d+$/.test(cols[0]) ? 1 : 0;
-      nama = cols[start];
-      bb = toNum(cols[start + 1]);
-      tb = toNum(cols[start + 2]);
-      lp = cols[start + 3] != null ? toNum(cols[start + 3]) : null;
-      if (cols[start + 4] && /\//.test(cols[start + 4])) tdRaw = cols[start + 4];
-      dj = cols[start + 5] != null ? toNum(cols[start + 5]) : null;
-      sb = cols[start + 6] != null ? toNum(cols[start + 6]) : null;
+      const start = /^\d+$/.test(rawCols[0]) ? 1 : 0;
+      nama = rawCols[start] || "";
+      bb = toNum(rawCols[start + 1]);
+      tb = toNum(rawCols[start + 2]);
+      lp = rawCols[start + 3] != null ? toNum(rawCols[start + 3]) : null;
+      if (rawCols[start + 4] && /\//.test(rawCols[start + 4])) tdRaw = rawCols[start + 4];
+      dj = rawCols[start + 5] != null ? toNum(rawCols[start + 5]) : null;
+      sb = rawCols[start + 6] != null ? toNum(rawCols[start + 6]) : null;
     }
 
-    if (!nama || bb == null || bb < 2 || bb > 300) {
-      skippedRows.push({ line: line.slice(0, 60), reason: "Nama/BB tidak valid (wajib 2–300 kg)" });
+    if (!nama || /^\d+$/.test(nama)) continue;
+
+    // Silently skip unmeasured rows (name listed in Excel roster, but all measurement cells empty!)
+    const hasAnyMetric = Boolean(tdRaw || sisExplicit != null || dj != null || bb != null || tb != null || lp != null || sb != null);
+    if (!hasAnyMetric) continue;
+
+    if (bb == null || bb < 2 || bb > 300) {
+      skippedRows.push({ line: `${nama} (BB: ${bb ?? "kosong"})`, reason: "BB kosong / di luar 2–300 kg" });
       continue;
     }
     if (tb != null && (tb < 40 || tb > 250)) {
-      skippedRows.push({ line: line.slice(0, 60), reason: `TB ${tb} cm di luar rentang 40–250 cm` });
+      skippedRows.push({ line: `${nama} (TB: ${tb})`, reason: `TB ${tb} cm di luar 40–250 cm` });
       continue;
     }
+
     const td = tdRaw
       ? parseTd(tdRaw)
       : (sisExplicit != null && diaExplicit != null
@@ -619,12 +635,13 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
 
     const rowWarnings = [];
     if (td.warning) rowWarnings.push(td.warning);
-    if (lp != null && (lp < 20 || lp > 200)) rowWarnings.push(`LP ${lp} diabaikan (di luar 20–200 cm)`);
-    if (dj != null && (dj < 20 || dj > 250)) rowWarnings.push(`Nadi ${dj} diabaikan (di luar 20–250 bpm)`);
-    if (sb != null && (sb < 30 || sb > 45)) rowWarnings.push(`Suhu ${sb} diabaikan (di luar 30–45°C)`);
+    if (lp != null && (lp < 20 || lp > 200)) rowWarnings.push(`LP ${lp} diabaikan`);
+    if (dj != null && (dj < 20 || dj > 250)) rowWarnings.push(`DJ ${dj} diabaikan`);
+    if (sb != null && (sb < 30 || sb > 45)) rowWarnings.push(`SB ${sb} diabaikan`);
 
     parsed.push({
       kelompok,
+      rawRmId: rmRaw.slice(0, 64),
       rawSpreadsheetName: nama.slice(0, 120),
       patientName: nama.slice(0, 120),
       gender: defaultGender,
@@ -644,25 +661,84 @@ export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGe
 }
 
 /**
- * Pencocokan KETAT nama spreadsheet (termasuk nama panggilan seperti "Fino", "Ikrom", "Alif. Z")
- * terhadap Direktori Rekam Medis (RM) aplikasi.
- * Mengembalikan { status: 'matched' | 'ambiguous' | 'unmatched', confidence: 'exact'|'unique'|'fuzzy'|'none', patient, candidates, matchReason }
+ * Parser teks CSV / TSV copy-paste dari Google Sheets / Excel.
  */
-export function matchPatientStrict(nameOrId, allRmPatients = []) {
+export function parseImtBulkPaste(rawText, defaultKelompok = "Ashqaf", defaultGender = "L") {
+  const lines = String(rawText || "")
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+
+  const parseCsvLine = (line, delim) => {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+        else inQuotes = !inQuotes;
+      } else if (ch === delim && !inQuotes) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const matrix = lines.map(line => {
+    if (line.includes("\t")) return line.split("\t").map(c => c.replace(/^"|"$/g, "").trim());
+    if (line.includes(";")) return parseCsvLine(line, ";");
+    return parseCsvLine(line, ",");
+  });
+
+  return parseImtSheetRows(matrix, defaultKelompok, defaultGender);
+}
+
+/**
+ * Pencocokan OTOMATIS & KETAT nama/No.RM spreadsheet (termasuk nama panggilan & variasi ejaan)
+ * terhadap Direktori Rekam Medis (RM) aplikasi.
+ */
+export function matchPatientStrict(nameOrId, allRmPatients = [], explicitRmId = "") {
   const all = Array.isArray(allRmPatients) ? allRmPatients : [];
+  const rmHint = String(explicitRmId || "").trim().toUpperCase();
+  if (rmHint) {
+    const byExplicitId = all.find(p => String(p.id || "").toUpperCase() === rmHint);
+    if (byExplicitId) {
+      return { status: "matched", confidence: "exact", patient: byExplicitId, candidates: [byExplicitId], matchReason: "Cocok No. RM" };
+    }
+  }
   const raw = String(nameOrId || "").trim();
   if (!raw) return { status: "unmatched", confidence: "none", patient: null, candidates: [], matchReason: "Nama kosong" };
 
-  const byId = all.find(p => p.id === raw);
+  const byId = all.find(p => String(p.id || "").toUpperCase() === raw.toUpperCase());
   if (byId) return { status: "matched", confidence: "exact", patient: byId, candidates: [byId], matchReason: "Cocok No. RM" };
 
   const STOP_TOKENS = new Set([
     "muhammad", "muh", "moh", "mohammad", "moch", "ahmad", "abdul", "nur", "siti", "putri",
-    "kak", "bang", "bg", "ust", "ustadz", "ustadzah", "ummi", "umi", "abi", "ibu", "pak", "bapak", "bin", "binti", "m"
+    "kak", "bang", "bg", "ust", "ustadz", "ustadzah", "ummi", "umi", "abi", "ibu", "pak", "bapak", "bin", "binti", "m", "sy", "h", "hj"
   ]);
   const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
   const normKeepParen = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const tokens = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  // Keep hyphenated/apostrophe words both split AND joined (e.g. "Ar-Rijal" -> "ar", "rijal", "arrijal"; "Sa'ad" -> "saad")
+  const tokens = s => {
+    const cleaned = String(s || "").toLowerCase().replace(/['`’]/g, "").replace(/\([^)]*\)/g, " ");
+    const base = cleaned.replace(/[^a-z0-9-]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    const out = [];
+    base.forEach(w => {
+      if (w.includes("-")) {
+        out.push(w.replace(/-/g, ""));
+        w.split("-").filter(Boolean).forEach(part => out.push(part));
+      } else {
+        out.push(w);
+      }
+    });
+    return out;
+  };
   const extractAliases = s => {
     const out = [];
     const re = /\(([^)]+)\)/g;
@@ -693,7 +769,6 @@ export function matchPatientStrict(nameOrId, allRmPatients = []) {
     return diffs;
   };
 
-  // Build normalized lookup profile per RM patient
   const profiles = all.map(p => {
     const fullStr = `${p.name || ""} ${p.biodata?.namaLengkap || ""} ${p.biodata?.namaKtp || ""} ${(p._aliasNames || []).join(" ")}`;
     const exactKeys = new Set([
@@ -718,7 +793,7 @@ export function matchPatientStrict(nameOrId, allRmPatients = []) {
   const qAliases = extractAliases(raw);
   const qNoHonorific = tokens(raw).filter(t => !["kak", "bang", "bg", "ust", "ustadz", "ustadzah", "pak", "bu", "ibu", "umi", "ummi", "abi"].includes(t)).join("");
 
-  // Stage 1: Exact full name or exact RM nickname in parentheses e.g. "Fino" -> "Alfino Fahriza (Fino)", "Alif. Z" -> "Muh. Alif Zamzami (Alif. Z)"
+  // Stage 1: Exact full name or exact RM nickname in parentheses
   const exactHits = profiles.filter(pr =>
     (nq && pr.exactKeys.has(nq)) ||
     (nqFull && pr.exactKeys.has(nqFull)) ||
@@ -729,48 +804,77 @@ export function matchPatientStrict(nameOrId, allRmPatients = []) {
     return { status: "matched", confidence: "exact", patient: exactHits[0], candidates: exactHits, matchReason: "Cocok Persis / Panggilan RM" };
   }
   if (exactHits.length > 1) {
-    return { status: "ambiguous", confidence: "none", patient: null, candidates: exactHits, matchReason: `Ada ${exactHits.length} pasien RM dengan nama/panggilan sama` };
+    return { status: "ambiguous", confidence: "none", patient: null, candidates: exactHits, matchReason: `Ada ${exactHits.length} pasien RM sama` };
   }
 
-  // Stage 2: Significant token exact match (all non-stopword tokens match RM tokens)
+  // Stage 2: Significant token exact match (plus trailing initial disambiguator e.g. "Alif. Z" -> "Alif Zamzami")
   const tqAll = tokens(raw);
-  const tqSig = tqAll.filter(t => t.length >= 2 && !STOP_TOKENS.has(t));
+  const tqSig = Array.from(new Set(tqAll.filter(t => t.length >= 2 && !STOP_TOKENS.has(t))));
+  const trailingInitials = tqAll.filter(t => t.length === 1 && /^[a-z]$/.test(t));
   if (tqSig.length > 0) {
-    const tokenHits = profiles.filter(pr => tqSig.every(t => pr.tokSet.has(t))).map(pr => pr.p);
+    let tokenHits = profiles.filter(pr => tqSig.every(t => pr.tokSet.has(t))).map(pr => pr.p);
+    if (tokenHits.length > 1 && trailingInitials.length > 0) {
+      const narrowed = tokenHits.filter(p => {
+        const pr = profiles.find(x => x.p === p);
+        return trailingInitials.every(ch => pr.tokList.some(pt => !tqSig.includes(pt) && pt.startsWith(ch)));
+      });
+      if (narrowed.length === 1) {
+        return { status: "matched", confidence: "unique", patient: narrowed[0], candidates: narrowed, matchReason: "Cocok Nama + Inisial RM" };
+      }
+      if (narrowed.length > 1) tokenHits = narrowed;
+    }
     if (tokenHits.length === 1) {
-      return { status: "matched", confidence: "unique", patient: tokenHits[0], candidates: tokenHits, matchReason: "Panggilan → Nama RM" };
+      return { status: "matched", confidence: "unique", patient: tokenHits[0], candidates: tokenHits, matchReason: "Cocok Nama RM" };
     }
     if (tokenHits.length > 1) {
-      return { status: "ambiguous", confidence: "none", patient: null, candidates: tokenHits, matchReason: `Mirip ${tokenHits.length} pasien RM — wajib pilih 1` };
+      return { status: "ambiguous", confidence: "none", patient: null, candidates: tokenHits, matchReason: `Mirip ${tokenHits.length} pasien RM` };
     }
 
-    // Stage 3: Single-word nickname substring inside an RM token (e.g. "Fino" in "Alfino", "Tama" in "Pratama", "Yunus" in "Yunus")
+    // Stage 3: Single/multi nickname substring or fuzzy Levenshtein <= 1 per significant token
     const mainSig = tqSig.filter(t => t.length >= 4);
     if (mainSig.length > 0) {
       const subHits = profiles.filter(pr =>
-        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && (pt.startsWith(t) || pt.endsWith(t) || pt.includes(t))))
+        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && (pt === t || pt.startsWith(t) || pt.endsWith(t) || pt.includes(t))))
       ).map(pr => pr.p);
       if (subHits.length === 1) {
-        return { status: "matched", confidence: "unique", patient: subHits[0], candidates: subHits, matchReason: "Panggilan (penggalan nama RM)" };
+        return { status: "matched", confidence: "unique", patient: subHits[0], candidates: subHits, matchReason: "Panggilan → Nama RM" };
       }
       if (subHits.length > 1) {
-        return { status: "ambiguous", confidence: "none", patient: null, candidates: subHits, matchReason: `Penggalan nama cocok ${subHits.length} pasien RM` };
+        return { status: "ambiguous", confidence: "none", patient: null, candidates: subHits, matchReason: `Mirip ${subHits.length} pasien RM` };
       }
 
-      // Stage 4: Gentle typo / spelling variant (Levenshtein <= 1, e.g. "Ikrom" <-> "Ikram", "Rofik" <-> "Rofiq", "Barka" <-> "Barkah", "Royan" <-> "Royyan")
+      // Stage 4: Gentle typo / spelling variant (e.g. "Ikrom"<->"Ikram", "Rofik"<->"Rofiq")
       const fuzzyHits = profiles.filter(pr =>
-        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && levenshtein1(t, pt) <= 1))
+        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && (pt === t || levenshtein1(t, pt) <= 1)))
       ).map(pr => pr.p);
       if (fuzzyHits.length === 1) {
-        return { status: "matched", confidence: "fuzzy", patient: fuzzyHits[0], candidates: fuzzyHits, matchReason: "Ejaan panggilan mirip (cek ulang)" };
+        return { status: "matched", confidence: "fuzzy", patient: fuzzyHits[0], candidates: fuzzyHits, matchReason: "Ejaan panggilan mirip RM" };
       }
       if (fuzzyHits.length > 1) {
         return { status: "ambiguous", confidence: "none", patient: null, candidates: fuzzyHits, matchReason: `Ejaan mirip ${fuzzyHits.length} pasien RM` };
       }
+
+      // Stage 5: Multi-word strong overlap (e.g. "Nasrel Arizal Sa'ad" -> "Nasrel Ar-Rijal Sa'ad": >=2 distinct tokens match uniquely 1 RM patient!)
+      if (mainSig.length >= 2) {
+        const scored = profiles.map(pr => {
+          const hits = mainSig.filter(t => pr.tokList.some(pt => pt.length >= 4 && (pt === t || levenshtein1(t, pt) <= 1))).length;
+          return { p: pr.p, hits };
+        }).filter(x => x.hits >= 2 && x.hits / mainSig.length >= 0.6);
+        if (scored.length === 1) {
+          return { status: "matched", confidence: "fuzzy", patient: scored[0].p, candidates: [scored[0].p], matchReason: "Nama lengkap mirip RM" };
+        }
+        if (scored.length > 1) {
+          scored.sort((a, b) => b.hits - a.hits);
+          if (scored[0].hits > scored[1].hits) {
+            return { status: "matched", confidence: "fuzzy", patient: scored[0].p, candidates: [scored[0].p], matchReason: "Nama lengkap mirip RM" };
+          }
+          return { status: "ambiguous", confidence: "none", patient: null, candidates: scored.map(s => s.p), matchReason: `Mirip ${scored.length} pasien RM` };
+        }
+      }
     }
   }
 
-  return { status: "unmatched", confidence: "none", patient: null, candidates: [], matchReason: "Tidak ditemukan di Rekam Medis" };
+  return { status: "unmatched", confidence: "none", patient: null, candidates: [], matchReason: "Tidak ada di RM" };
 }
 
 // ==================== CONTROLLER ====================
@@ -2038,31 +2142,162 @@ export function createImtController(deps) {
     }
   }
 
-  // ==================== MODAL: STRICT SPREADSHEET IMPORT (SYNCED TO RM) ====================
+  // ==================== MODAL: NATIVE EXCEL (.xlsx/.xls) & SPREADSHEET AUTO-SORT IMPORT ====================
 
   function openImportModal() {
     if (!canWriteClinical()) return;
     imtState.importDraftRows = [];
     imtState.importSkippedRows = [];
+    imtState.importWorkbook = null;
+    imtState.importSourceName = "";
+    imtState.importLastMatrix = null;
     document.getElementById("imtImportDate").value = getState().todayIso;
     document.getElementById("imtImportPeriod").value = "bulanan";
     const fileEl = document.getElementById("imtImportFile");
     if (fileEl) fileEl.value = "";
-    document.getElementById("imtImportText").value = "";
+    document.getElementById("imtImportSheetWrap")?.classList.add("hidden");
+    const ta = document.getElementById("imtImportText");
+    if (ta) ta.value = "";
     document.getElementById("imtImportPreview").innerHTML = "";
     document.getElementById("btnCommitImtImport").classList.add("hidden");
     document.getElementById("modalImtImport").classList.remove("hidden");
   }
 
+  function processParsedImportRows(rows, sourceLabel = "") {
+    const date = document.getElementById("imtImportDate").value || getState().todayIso;
+    const allRm = getAllRekamMedisPatients();
+    imtState.importSkippedRows = rows.skippedRows || [];
+    imtState.importSourceName = sourceLabel;
+
+    // Auto-match by No. RM first, then by Name/Nickname against RM directory
+    const enriched = rows.map(r => {
+      const m = matchPatientStrict(r.rawSpreadsheetName || r.patientName, allRm, r.rawRmId || "");
+      return buildImportDraftItem(r, date, m.patient, {
+        status: m.status,
+        confidence: m.confidence,
+        matchReason: m.matchReason,
+        candidates: m.candidates,
+        skipRow: m.status !== "matched" // Auto-skip unmatched/ambiguous so Bang Syam doesn't have to manually sort!
+      });
+    });
+
+    // Auto-deduplicate if same RM appears twice in the same sheet (keep the row with more filled metrics)
+    const bestIdxByRm = new Map();
+    const metricScore = (x) => [x.bb, x.tb, x.lp, x.sistolik, x.nadi, x.suhu].filter(v => v != null).length;
+    enriched.forEach((x, idx) => {
+      if (x.skipRow || !x.patientId) return;
+      if (!bestIdxByRm.has(x.patientId)) {
+        bestIdxByRm.set(x.patientId, idx);
+      } else {
+        const prevIdx = bestIdxByRm.get(x.patientId);
+        if (metricScore(x) > metricScore(enriched[prevIdx])) {
+          enriched[prevIdx].skipRow = true;
+          enriched[prevIdx].matchReason = "Duplikat di sheet (pakai baris lebih lengkap)";
+          bestIdxByRm.set(x.patientId, idx);
+        } else {
+          x.skipRow = true;
+          x.matchReason = "Duplikat di sheet (otomatis dilewati)";
+        }
+      }
+    });
+
+    imtState.importDraftRows = enriched;
+    renderImportPreviewTable();
+  }
+
+  function selectImportSheet(sheetName) {
+    const wb = imtState.importWorkbook;
+    if (!wb || !wb.Sheets?.[sheetName]) return;
+    const XLSXLib = window.XLSX;
+    if (!XLSXLib) return;
+
+    const inferredDate = inferIsoDateFromSheetName(sheetName, document.getElementById("imtImportDate").value || getState().todayIso);
+    if (inferredDate) document.getElementById("imtImportDate").value = inferredDate;
+
+    const ws = wb.Sheets[sheetName];
+    const matrix = XLSXLib.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
+    imtState.importLastMatrix = matrix;
+    const rows = parseImtSheetRows(matrix, "Ashqaf", "L");
+    processParsedImportRows(rows, `Sheet "${sheetName}"`);
+  }
+
+  function refreshImportDate() {
+    if (imtState.importLastMatrix) {
+      const rows = parseImtSheetRows(imtState.importLastMatrix, "Ashqaf", "L");
+      processParsedImportRows(rows, imtState.importSourceName);
+    } else if (document.getElementById("imtImportText")?.value?.trim()) {
+      previewImport();
+    }
+  }
+
   function handleImportFile(ev) {
     const file = ev?.target?.files?.[0];
     if (!file) return;
+    const fname = String(file.name || "");
+    const isExcelBinary = /\.(xlsx|xls|xlsm|xlsb|ods)$/i.test(fname);
+
+    if (isExcelBinary) {
+      const XLSXLib = window.XLSX;
+      if (!XLSXLib) {
+        showToast("❌ Pembaca Excel (.xlsx) belum termuat. Silakan refresh halaman lalu coba lagi.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = new Uint8Array(reader.result);
+          const wb = XLSXLib.read(data, { type: "array" });
+          imtState.importWorkbook = wb;
+          const names = wb.SheetNames || [];
+          if (!names.length) throw new Error("File Excel tidak memiliki sheet.");
+
+          // Score sheets to auto-pick the smartest default sheet (prefer Rekap Gabungan or latest sheet with data!)
+          const sheetMeta = names.map(sn => {
+            const ws = wb.Sheets[sn];
+            const mat = XLSXLib.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
+            const parsed = parseImtSheetRows(mat, "Ashqaf", "L");
+            return { name: sn, count: parsed.length };
+          });
+          const dataSheets = sheetMeta.filter(s => s.count > 0);
+          let bestSheet = names[0];
+          const rekapHit = dataSheets.find(s => /rekap|gabungan/i.test(s.name));
+          if (rekapHit) bestSheet = rekapHit.name;
+          else if (dataSheets.length > 0) bestSheet = dataSheets[dataSheets.length - 1].name;
+
+          const wrap = document.getElementById("imtImportSheetWrap");
+          const sel = document.getElementById("imtImportSheetSelect");
+          if (wrap && sel) {
+            if (names.length > 1) {
+              wrap.classList.remove("hidden");
+              sel.innerHTML = sheetMeta.map(s =>
+                `<option value="${esc(s.name)}" ${s.name === bestSheet ? "selected" : ""}>${esc(s.name)} (${s.count} baris data)</option>`
+              ).join("");
+            } else {
+              wrap.classList.add("hidden");
+            }
+          }
+          showToast(`📊 File Excel "${fname}" terbaca — otomatis mensortir ke Rekam Medis...`);
+          selectImportSheet(bestSheet);
+        } catch (err) {
+          console.error("Excel parse error:", err);
+          showToast("❌ Gagal membaca file Excel: " + err.message);
+        }
+      };
+      reader.onerror = () => showToast("❌ Gagal membaca file Excel.");
+      reader.readAsArrayBuffer(file);
+      return;
+    }
+
+    // CSV / TSV / TXT file
+    imtState.importWorkbook = null;
+    imtState.importLastMatrix = null;
+    document.getElementById("imtImportSheetWrap")?.classList.add("hidden");
     const reader = new FileReader();
     reader.onload = () => {
       const txt = String(reader.result || "");
       const ta = document.getElementById("imtImportText");
       if (ta) ta.value = txt;
-      showToast(`📄 File "${file.name}" terbaca — memverifikasi ke Rekam Medis...`);
+      showToast(`📄 File "${fname}" terbaca — otomatis mensortir ke Rekam Medis...`);
       previewImport();
     };
     reader.onerror = () => showToast("❌ Gagal membaca file spreadsheet.");
@@ -2108,43 +2343,18 @@ export function createImtController(deps) {
   }
 
   function previewImport() {
+    imtState.importLastMatrix = null;
     const raw = document.getElementById("imtImportText").value;
-    const date = document.getElementById("imtImportDate").value || getState().todayIso;
     const rows = parseImtBulkPaste(raw, "Ashqaf", "L");
-    const allRm = getAllRekamMedisPatients();
-
-    imtState.importSkippedRows = rows.skippedRows || [];
-    imtState.importDraftRows = rows.map(r => {
-      const m = matchPatientStrict(r.rawSpreadsheetName || r.patientName, allRm);
-      return buildImportDraftItem(r, date, m.patient, {
-        status: m.status,
-        confidence: m.confidence,
-        matchReason: m.matchReason,
-        candidates: m.candidates,
-        skipRow: false
-      });
-    });
-
-    renderImportPreviewTable();
+    processParsedImportRows(rows, "Teks Paste");
   }
 
   function assignImportRm(idx, patientId) {
     const row = imtState.importDraftRows[idx];
     if (!row) return;
     const date = document.getElementById("imtImportDate").value || getState().todayIso;
-    if (patientId === "__SKIP__") {
+    if (patientId === "__SKIP__" || !patientId) {
       imtState.importDraftRows[idx] = { ...row, skipRow: true };
-      renderImportPreviewTable();
-      return;
-    }
-    if (!patientId) {
-      imtState.importDraftRows[idx] = buildImportDraftItem(row, date, null, {
-        status: "unmatched",
-        confidence: "none",
-        matchReason: "Belum dipilih dari RM",
-        candidates: row.candidates || [],
-        skipRow: false
-      });
       renderImportPreviewTable();
       return;
     }
@@ -2171,127 +2381,121 @@ export function createImtController(deps) {
     const box = document.getElementById("imtImportPreview");
     const btn = document.getElementById("btnCommitImtImport");
     const rows = imtState.importDraftRows || [];
-    const skipped = imtState.importSkippedRows || [];
+    const skippedFormat = imtState.importSkippedRows || [];
 
     if (rows.length === 0) {
-      box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada baris valid yang terbaca.${skipped.length ? ` (${skipped.length} baris dilewati karena format/rentang tidak valid)` : ""} Pastikan data minimal memiliki kolom <strong>Nama, BB, TB</strong> atau format <strong>Nama | TD | DJ | BB | TB | LP | SB</strong>.</div>`;
+      box.innerHTML = `<div class="wa-cc-block is-warn">Belum ada data pengukuran valid pada ${esc(imtState.importSourceName || "file ini")}.${skippedFormat.length ? ` (${skippedFormat.length} baris tidak punya angka BB valid)` : ""} Coba pilih sheet lain di atas atau pastikan ada kolom <strong>Nama, TD, DJ, TB, BB, LP, SB</strong>.</div>`;
       btn.classList.add("hidden");
       return;
     }
 
     const allRmSorted = [...getAllRekamMedisPatients()].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-    // Detect duplicate RM IDs within the same spreadsheet batch (strict accuracy guard!)
-    const idCountMap = new Map();
-    rows.forEach(r => {
-      if (!r.skipRow && r.patientId) {
-        idCountMap.set(r.patientId, (idCountMap.get(r.patientId) || 0) + 1);
-      }
+    const matchedRows = [];
+    const skippedUnmatchedRows = [];
+    rows.forEach((x, idx) => {
+      if (!x.skipRow && x.patientId) matchedRows.push({ x, idx });
+      else skippedUnmatchedRows.push({ x, idx });
     });
 
-    const activeRows = rows.filter(r => !r.skipRow);
-    const readyRows = activeRows.filter(r => r.patientId && (idCountMap.get(r.patientId) || 0) === 1);
-    const unresolvedRows = activeRows.filter(r => !r.patientId);
-    const dupRmRows = activeRows.filter(r => r.patientId && (idCountMap.get(r.patientId) || 0) > 1);
-    const fuzzyRows = activeRows.filter(r => r.matchConfidence === "fuzzy");
-    const skippedByUser = rows.filter(r => r.skipRow).length;
-
-    const blockedCount = unresolvedRows.length + dupRmRows.length;
-    const canCommit = readyRows.length > 0 && blockedCount === 0;
+    const canCommit = matchedRows.length > 0;
 
     box.innerHTML = `
       <div class="wa-cc-block ${canCommit ? "is-ok" : "is-warn"}" style="margin-bottom:8px;">
         ${canCommit
-          ? `✅ <strong>${readyRows.length} baris 100% terverifikasi ke Rekam Medis!</strong>${skippedByUser ? ` (${skippedByUser} baris dilewati)` : ""}${fuzzyRows.length ? ` • <em>${fuzzyRows.length} cocok ejaan mirip — silakan sekilas pastikan sudah tepat.</em>` : ""}`
-          : `🛑 <strong>Validasi Ketat RM:</strong> ${readyRows.length} siap simpan • ${unresolvedRows.length ? `<strong>${unresolvedRows.length} belum cocok/ambigu</strong>` : ""}${dupRmRows.length ? ` • <strong>${dupRmRows.length} duplikat RM di file ini</strong>` : ""}. Pilih pasien RM yang tepat atau tandai <strong>Lewati</strong> sebelum menyimpan.`
+          ? `✅ <strong>Sortir Otomatis Selesai!</strong> Ditemukan <strong>${matchedRows.length} santri cocok dengan Rekam Medis (RM)</strong> dan siap langsung disimpan.${skippedUnmatchedRows.length ? ` <em>(${skippedUnmatchedRows.length} baris lain tidak ditemukan/ambigu di RM → otomatis dilewati agar data tetap bersih.)</em>` : ""}`
+          : `⚠️ Tidak ada baris pada ${esc(imtState.importSourceName || "sheet ini")} yang cocok otomatis dengan Direktori RM (${skippedUnmatchedRows.length} baris dilewati). Anda bisa memilih sheet lain atau menautkan manual di bawah.`
         }
       </div>
-      ${skipped.length ? `<div class="wa-cc-block is-warn" style="margin-bottom:8px;">⚠️ <strong>${skipped.length} baris dilewati otomatis</strong> karena angka/format di luar batas: ${skipped.slice(0, 3).map(s => `<code>${esc(s.line)}</code> (${esc(s.reason)})`).join("; ")}${skipped.length > 3 ? " ..." : ""}</div>` : ""}
-      <div style="max-height:310px;overflow:auto;border:1px solid #E2E8F0;border-radius:10px;">
-        <table class="fin-table" style="font-size:11.5px;min-width:620px;">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Nama di Spreadsheet</th>
-              <th style="min-width:230px;">Verifikasi Data RM (Wajib Cocok)</th>
-              <th>TD / DJ / Suhu</th>
-              <th>BB / TB / LP</th>
-              <th>IMT</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.map((x, i) => {
-              const isDup = !x.skipRow && x.patientId && (idCountMap.get(x.patientId) || 0) > 1;
-              const candIds = new Set((x.candidates || []).map(c => c.id));
-              const badgeHtml = x.skipRow
-                ? `<span class="badge-soft" style="background:#E2E8F0;color:#475569;font-size:10px;">⛔ Dilewati</span>`
-                : isDup
-                  ? `<span class="badge-soft" style="background:#FEE2E2;color:#B91C1C;font-size:10px;">⚠️ Duplikat RM di tabel</span>`
-                  : x.patientId
-                    ? (x.matchConfidence === "fuzzy"
-                        ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">🟡 ${esc(x.matchReason)}</span>`
-                        : `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:10px;">✅ ${esc(x.matchReason)}</span>`)
-                    : (x.matchStatus === "ambiguous"
-                        ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">⚠️ ${esc(x.matchReason)}</span>`
-                        : `<span class="badge-soft" style="background:#FEE2E2;color:#B91C1C;font-size:10px;">❌ ${esc(x.matchReason)}</span>`);
 
-              const selectVal = x.skipRow ? "__SKIP__" : (x.patientId || "");
-              const tdStr = (x.sistolik && x.diastolik) ? `${x.sistolik}/${x.diastolik}` : "-";
+      ${matchedRows.length > 0 ? `
+        <div style="max-height:280px;overflow:auto;border:1px solid #BBF7D0;border-radius:10px;margin-bottom:10px;">
+          <table class="fin-table" style="font-size:11.5px;min-width:600px;">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Nama File → Data Resmi RM</th>
+                <th>TD / DJ</th>
+                <th>TB / BB / LP</th>
+                <th>SB</th>
+                <th>IMT</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${matchedRows.map(({ x, idx }, n) => {
+                const tdStr = (x.sistolik && x.diastolik) ? `${x.sistolik}/${x.diastolik}` : "-";
+                return `
+                  <tr>
+                    <td>${n + 1}</td>
+                    <td>
+                      <div style="font-size:11px;color:#64748B;">File: ${esc(x.rawSpreadsheetName)}</div>
+                      <div><strong>${esc(x.patientName)}</strong> <span class="rm-id-tag">${esc(x.patientId)}</span></div>
+                      <div style="font-size:10.5px;color:#059669;">✅ ${esc(x.matchReason)} • ${x.gender === "P" ? "P" : "L"}${x.ageYears != null ? ` • ${x.ageYears} thn` : ""}${x.existsSameDate ? " • 🔄 Update tgl sama" : ""}</div>
+                    </td>
+                    <td class="mono" style="font-size:11px;">TD ${tdStr}<br/>DJ ${x.nadi ?? "-"}</td>
+                    <td class="mono" style="font-size:11px;">TB ${x.tb ?? "-"}<br/>BB <strong>${fmtNumId(x.bb)}</strong> • LP ${x.lp ?? "-"}</td>
+                    <td class="mono" style="font-size:11px;">${x.suhu != null ? `${fmtNumId(x.suhu)}°` : "-"}</td>
+                    <td><strong>${x.imt != null ? fmtNumId(x.imt) : "-"}</strong><div style="font-size:10px;color:#475569;">${esc(x.imtCategory)}</div></td>
+                    <td><button type="button" class="btn-sm" style="padding:2px 6px;font-size:10.5px;" onclick="app.toggleSkipImtImportRow(${idx})" title="Batalkan baris ini">×</button></td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : ""}
 
-              return `
-                <tr style="${x.skipRow ? "opacity:0.5;background:#F8FAFC;" : (!x.patientId || isDup ? "background:#FEF2F2;" : "")}">
-                  <td>${i + 1}</td>
-                  <td>
-                    <strong>${esc(x.rawSpreadsheetName || x.patientName)}</strong>
-                    ${x.existsSameDate && !x.skipRow ? `<div style="font-size:10px;color:#0369A1;">🔄 Update data tgl sama</div>` : ""}
-                    ${(x.rowWarnings || []).length ? `<div style="font-size:10px;color:#B45309;">⚠️ ${esc(x.rowWarnings.join("; "))}</div>` : ""}
-                  </td>
-                  <td>
-                    <div style="margin-bottom:4px;">${badgeHtml}</div>
-                    <select class="select-input" style="font-size:11.5px;padding:5px 7px;width:100%;" onchange="app.assignImtImportRm(${i}, this.value)">
-                      <option value="">-- Pilih Pasien dari Rekam Medis --</option>
-                      <option value="__SKIP__" ${selectVal === "__SKIP__" ? "selected" : ""}>⛔ Lewati baris ini (jangan impor)</option>
-                      ${(x.candidates || []).length > 0 ? `
-                        <optgroup label="⭐ Kandidat Paling Mirip">
-                          ${x.candidates.map(c => `<option value="${esc(c.id)}" ${selectVal === c.id ? "selected" : ""}>${esc(c.name)} (${esc(c.id)})</option>`).join("")}
-                        </optgroup>
-                      ` : ""}
-                      <optgroup label="📋 Semua Direktori Rekam Medis">
-                        ${allRmSorted.filter(c => !candIds.has(c.id)).map(c => `<option value="${esc(c.id)}" ${selectVal === c.id ? "selected" : ""}>${esc(c.name)} (${esc(c.id)})</option>`).join("")}
-                      </optgroup>
-                    </select>
-                    ${x.patientId && !x.skipRow ? `<div class="muted-sm" style="font-size:10.5px;margin-top:2px;">${esc(x.patientId)} • ${x.gender === "P" ? "P" : "L"}${x.ageYears != null ? ` • ${x.ageYears} thn` : " • Usia belum di RM"} • ${esc(x.kelompok)}</div>` : ""}
-                  </td>
-                  <td class="mono" style="font-size:11px;">${tdStr}<br/>DJ ${x.nadi ?? "-"} • ${x.suhu != null ? `${fmtNumId(x.suhu)}°` : "-"}</td>
-                  <td class="mono" style="font-size:11px;">BB ${fmtNumId(x.bb)}<br/>TB ${x.tb ?? "-"} • LP ${x.lp ?? "-"}</td>
-                  <td><strong>${x.imt != null ? fmtNumId(x.imt) : "-"}</strong><div style="font-size:10px;color:#475569;">${esc(x.imtCategory)}</div></td>
-                </tr>
-              `;
-            }).join("")}
-          </tbody>
-        </table>
-      </div>
+      ${skippedUnmatchedRows.length > 0 ? `
+        <details style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 10px;">
+          <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#475569;">
+            ⏭️ ${skippedUnmatchedRows.length} baris otomatis dilewati (tidak ditemukan di RM / nama ganda) — klik jika ingin tautkan manual
+          </summary>
+          <div style="max-height:220px;overflow:auto;margin-top:8px;">
+            <table class="fin-table" style="font-size:11.5px;min-width:560px;">
+              <thead><tr><th>Nama di File</th><th>Alasan</th><th>Tautkan ke RM (Opsional)</th><th>BB / TB</th></tr></thead>
+              <tbody>
+                ${skippedUnmatchedRows.map(({ x, idx }) => {
+                  const candIds = new Set((x.candidates || []).map(c => c.id));
+                  return `
+                    <tr>
+                      <td><strong>${esc(x.rawSpreadsheetName)}</strong></td>
+                      <td><span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">${esc(x.matchReason || "Dilewati")}</span></td>
+                      <td>
+                        <select class="select-input" style="font-size:11px;padding:4px 6px;width:100%;" onchange="app.assignImtImportRm(${idx}, this.value)">
+                          <option value="__SKIP__">⛔ Tetap Lewati</option>
+                          ${(x.candidates || []).length > 0 ? `
+                            <optgroup label="⭐ Kandidat Mirip">
+                              ${x.candidates.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>`).join("")}
+                            </optgroup>
+                          ` : ""}
+                          <optgroup label="📋 Semua Direktori RM">
+                            ${allRmSorted.filter(c => !candIds.has(c.id)).map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>`).join("")}
+                          </optgroup>
+                        </select>
+                      </td>
+                      <td class="mono" style="font-size:11px;">${fmtNumId(x.bb)} / ${x.tb ?? "-"}</td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ` : ""}
     `;
 
     btn.classList.remove("hidden");
     btn.disabled = !canCommit;
     btn.textContent = canCommit
-      ? `☁️ Simpan ${readyRows.length} Data Antropometri ke Cloud`
-      : `🔒 Selesaikan ${blockedCount} Baris RM Dulu`;
+      ? `☁️ Simpan ${matchedRows.length} Santri Cocok RM ke Cloud`
+      : `Tidak Ada Data Cocok RM`;
   }
 
   async function commitImport() {
     if (!canWriteClinical() || imtState.importDraftRows.length === 0) return;
-    const activeRows = imtState.importDraftRows.filter(r => !r.skipRow);
+    const activeRows = imtState.importDraftRows.filter(r => !r.skipRow && r.patientId);
     if (activeRows.length === 0) {
-      showToast("⚠️ Semua baris ditandai lewati — tidak ada data untuk disimpan.");
-      return;
-    }
-    const idCounts = new Map();
-    activeRows.forEach(r => { if (r.patientId) idCounts.set(r.patientId, (idCounts.get(r.patientId) || 0) + 1); });
-    const hasInvalid = activeRows.some(r => !r.patientId || (idCounts.get(r.patientId) || 0) > 1);
-    if (hasInvalid) {
-      showToast("🛑 Masih ada baris yang belum cocok RM atau duplikat. Verifikasi dulu sebelum simpan.");
-      renderImportPreviewTable();
+      showToast("⚠️ Tidak ada baris cocok RM untuk disimpan.");
       return;
     }
 
@@ -2306,7 +2510,6 @@ export function createImtController(deps) {
       const nowIso = new Date().toISOString();
       const cloudById = new Map(imtState.cloudRecords.map(r => [r.id, r]));
 
-      // Chunk writes at 400 ops (Firestore max 500) & use deterministic date+RM ID so re-importing never creates duplicates!
       for (let i = 0; i < activeRows.length; i += 400) {
         const chunk = activeRows.slice(i, i + 400);
         const batch = writeBatch(db);
@@ -2346,7 +2549,7 @@ export function createImtController(deps) {
           entity: "imt",
           docId: `import-${date}`,
           action: "import",
-          summary: `Impor ketat Spreadsheet Antropometri (${date}): ${total} santri terverifikasi RM`,
+          summary: `Impor otomatis Spreadsheet Antropometri (${date}): ${total} santri cocok RM`,
           before: null,
           after: { count: total, date, periodType }
         });
@@ -2355,9 +2558,11 @@ export function createImtController(deps) {
       imtState.monthAutoPicked = true;
       imtState.importDraftRows = [];
       imtState.importSkippedRows = [];
+      imtState.importWorkbook = null;
+      imtState.importLastMatrix = null;
       closeModal("modalImtImport");
       render();
-      showToast(`✅ ${total} data Antropometri terverifikasi RM berhasil disimpan ke Cloud!`);
+      showToast(`✅ ${total} data Antropometri cocok RM berhasil disimpan ke Cloud!`);
     } catch (err) {
       console.error("Bulk Antropometri commit error:", err);
       showToast("❌ Gagal menyimpan impor Antropometri: " + err.message);
@@ -2401,6 +2606,8 @@ export function createImtController(deps) {
     exportCsv,
     openImportModal,
     handleImportFile,
+    selectImportSheet,
+    refreshImportDate,
     assignImportRm,
     toggleSkipImportRow,
     previewImport,

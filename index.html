@@ -2294,13 +2294,13 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: IMPOR SPREADSHEET ANTROPOMETRI KETAT KE RM ==================== -->
+  <!-- ==================== MODAL: IMPOR SPREADSHEET ANTROPOMETRI OTOMATIS SORTIR RM ==================== -->
   <div id="modalImtImport" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalImtImport')">
-    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:780px;">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:820px;">
       <div class="modal-header">
         <div>
-          <h3>📥 Impor Antropometri dari Spreadsheet</h3>
-          <div class="muted-sm">Upload CSV/TSV atau copy-paste Google Sheets / Excel — verifikasi ketat nama panggilan ke Rekam Medis (RM)</div>
+          <h3>📥 Impor Antropometri dari Excel / Spreadsheet</h3>
+          <div class="muted-sm">Upload langsung file <strong>.xlsx / .xls / .csv</strong> atau copy-paste — aplikasi otomatis membaca TD, DJ, TB, BB, LP, SB &amp; mensortir ke Rekam Medis (RM)</div>
         </div>
         <button class="close-x" onclick="app.closeModal('modalImtImport')">×</button>
       </div>
@@ -2308,7 +2308,7 @@
         <div class="two-col">
           <div class="form-group">
             <label>Tanggal Cek *</label>
-            <input type="date" id="imtImportDate" onchange="if(document.getElementById('imtImportText').value.trim()) app.previewImtImport()" />
+            <input type="date" id="imtImportDate" onchange="app.refreshImtImportDate()" />
           </div>
           <div class="form-group">
             <label>Jenis Pemeriksaan</label>
@@ -2318,22 +2318,26 @@
             </select>
           </div>
         </div>
-        <div class="form-group" style="background:#F8FAFC;padding:10px;border-radius:10px;border:1px dashed #CBD5E1;">
-          <label>📂 Opsi 1 — Upload File dari Google Sheets / Excel (.csv / .tsv)</label>
-          <input type="file" id="imtImportFile" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" onchange="app.handleImtImportFile(event)" />
-          <div class="muted-sm" style="margin-top:4px;">Di Google Sheets: <strong>File → Download → Comma Separated Values (.csv)</strong> atau langsung copy-paste tabel di bawah.</div>
+        <div class="form-group" style="background:#ECFDF5;padding:11px;border-radius:10px;border:1.5px dashed #34D399;">
+          <label style="color:#065F46;">📂 Upload Langsung File Excel / Spreadsheet (.xlsx, .xls, .csv, .tsv)</label>
+          <input type="file" id="imtImportFile" accept=".xlsx,.xls,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" onchange="app.handleImtImportFile(event)" />
+          <div id="imtImportSheetWrap" class="hidden" style="margin-top:8px;">
+            <label style="font-size:12px;color:#065F46;">📑 Pilih Sheet Excel:</label>
+            <select id="imtImportSheetSelect" class="select-input" style="font-size:12.5px;padding:6px 10px;" onchange="app.selectImtImportSheet(this.value)"></select>
+          </div>
+          <div class="muted-sm" style="margin-top:4px;">Otomatis mengenali kolom: <strong>RM / Nama, TD (Tensi Darah), DJ (Detak Jantung), TB (Tinggi Badan), BB (Berat Badan), LP (Lingkar Perut), SB (Suhu Badan)</strong>.</div>
         </div>
-        <div class="form-group">
-          <label>📋 Opsi 2 — Copy-Paste Langsung dari Spreadsheet (Nama | TD | DJ | BB | TB | LP | SB):</label>
-          <textarea id="imtImportText" class="wa-quick-textarea" rows="6" placeholder="Contoh copy-paste dari Google Sheets / Excel (boleh pakai header atau langsung baris data):&#10;Nama&#9;TD&#9;DJ&#9;BB&#9;TB&#9;LP&#9;SB&#10;Fino&#9;155/65&#9;65&#9;40&#9;148,5&#9;68&#9;36,6&#10;Alif. Z&#9;119/66&#9;96&#9;46&#9;158&#9;68,9&#9;35,9"></textarea>
-        </div>
-        <div style="margin-bottom:10px;">
-          <button type="button" class="btn-secondary" onclick="app.previewImtImport()">🔎 Cek &amp; Verifikasi Ketat ke Data RM</button>
-        </div>
+        <details style="margin-bottom:10px;">
+          <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:#475569;padding:4px 0;">📋 Atau Copy-Paste Manual Baris Tabel (Opsional)</summary>
+          <div class="form-group" style="margin-top:6px;">
+            <textarea id="imtImportText" class="wa-quick-textarea" rows="5" placeholder="Tempel baris dari Google Sheets / Excel di sini...&#10;Nama&#9;TD&#9;DJ&#9;TB&#9;BB&#9;LP&#9;SB&#10;Fino&#9;155/65&#9;65&#9;148,5&#9;40&#9;68&#9;36,6"></textarea>
+          </div>
+          <button type="button" class="btn-secondary" onclick="app.previewImtImport()">🔎 Baca &amp; Sortir Teks Paste ke RM</button>
+        </details>
         <div id="imtImportPreview"></div>
         <div class="modal-footer" style="margin-top:12px;">
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalImtImport')">Batal</button>
-          <button type="button" id="btnCommitImtImport" class="btn-primary hidden" onclick="app.commitImtImport()">☁️ Simpan Data Antropometri</button>
+          <button type="button" id="btnCommitImtImport" class="btn-primary hidden" onclick="app.commitImtImport()">☁️ Simpan Data Cocok RM ke Cloud</button>
         </div>
       </div>
     </div>
@@ -3057,7 +3061,9 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <!-- Local SheetJS library for native offline .xlsx/.xls Excel reading -->
+  <script src="vendor/xlsx.full.min.js?v=79" defer></script>
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=78"></script>
+  <script type="module" src="app.js?v=79"></script>
 </body>
 </html>
