@@ -65,7 +65,7 @@ import {
   buildDailyAppDoctorSbar,
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
-} from "./clinical-rs.js?v=69";
+} from "./clinical-rs.js?v=78";
 import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
@@ -2700,7 +2700,9 @@ function renderCppt() {
         if (c.kesadaran && c.kesadaran !== "Sadar") vList.push(`Kesadaran: <strong style="color:#DC2626">${esc(c.kesadaran)}</strong>`);
         if (c.nyeri != null && c.nyeri > 0) vList.push(`Nyeri: <strong>${c.nyeri}/10</strong>`);
         const objStr = vList.length ? vList.join(" • ") : '<span style="color:#B45309">TTV tidak tercatat pada shift ini</span>';
-        const cTags = inferTindakanTags(c.penanganan || "", c.tindakanTags);
+        const cTags = Array.isArray(c.tindakanTags)
+          ? c.tindakanTags
+          : inferTindakanTags(c.penanganan || "", []);
         const tagBadges = cTags.length
           ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${cTags.map(tid => {
               const meta = getTindakanCategoryMeta(tid);
@@ -6474,8 +6476,8 @@ function restoreCiFromPrev(which) {
     showToast("📋 Keluhan disalin dari shift sebelumnya");
   } else if (which === "penanganan") {
     const el = document.getElementById("ciPenanganan");
-    if (el) el.value = src.penanganan || "";
-    state.ciSelectedTindakanTags = inferTindakanTags(src.penanganan || "", src.tindakanTags);
+    if (el) el.value = (src.penanganan && src.penanganan !== "-") ? src.penanganan : "";
+    state.ciSelectedTindakanTags = Array.isArray(src.tindakanTags) ? [...src.tindakanTags] : [];
     renderCheckinQuickChips();
     showToast("📋 Penanganan disalin dari shift sebelumnya");
   }
@@ -6533,27 +6535,29 @@ function setCheckinModalShift(shift) {
   document.getElementById("ciNyeri").value = existing?.nyeri ?? "";
 
   const cleanPrevKel = (carrySource?.keluhan && carrySource.keluhan !== "-") ? carrySource.keluhan : "";
-  const cleanPrevPen = (carrySource?.penanganan && carrySource.penanganan !== "-") ? carrySource.penanganan : "";
+  const existingPen = (existing?.penanganan && existing.penanganan !== "-") ? existing.penanganan : "";
   document.getElementById("ciKeluhan").value = existing ? (existing.keluhan || "") : cleanPrevKel;
-  document.getElementById("ciPenanganan").value = existing ? (existing.penanganan || "") : cleanPrevPen;
-  document.getElementById("ciHasilBerobat").value = existing?.hasilBerobat || carrySource?.hasilBerobat || p.latestCheckin?.hasilBerobat || "";
+  // Penanganan & kategori tindakan TIDAK auto-isi dari shift sebelumnya — hanya sesuai fakta tindakan pada shift ini!
+  // (Referensi penanganan sebelumnya tetap tampil di bawah input & bisa disalin 1-klik lewat tombol "Sama Sblmnya".)
+  document.getElementById("ciPenanganan").value = existing ? existingPen : "";
+  document.getElementById("ciHasilBerobat").value = existing ? (existing.hasilBerobat || "") : (carrySource?.hasilBerobat || p.latestCheckin?.hasilBerobat || "");
   document.getElementById("ciPerkembangan").value = existing?.perkembangan || "";
-  document.getElementById("ciCatatan").value = existing?.catatan || carrySource?.catatan || "";
+  document.getElementById("ciCatatan").value = existing ? (existing.catatan || "") : (carrySource?.catatan || "");
   const locEl = document.getElementById("ciLocationNote");
-  if (locEl) locEl.value = existing?.locationNote || carrySource?.locationNote || p.latestCheckin?.locationNote || "";
+  if (locEl) locEl.value = existing ? (existing.locationNote || "") : (carrySource?.locationNote || p.latestCheckin?.locationNote || "");
 
   const carryBanner = document.getElementById("ciCarryBanner");
   if (carryBanner) {
-    if (isCarryForward) {
+    if (isCarryForward && cleanPrevKel) {
       carryBanner.classList.remove("hidden");
-      carryBanner.innerHTML = `✨ <strong>Terisi otomatis dari ${esc(carrySource.label)}</strong> — tinggal <strong>hapus keluhan yang sudah hilang</strong> atau tambah keluhan baru (otomatis mendeteksi pengurangan keluhan).`;
+      carryBanner.innerHTML = `✨ <strong>Keluhan terisi dari ${esc(carrySource.label)}</strong> — tinggal hapus keluhan yang hilang atau tambah keluhan baru. <em>(Kolom Penanganan dikosongkan otomatis agar sesuai fakta tindakan shift ini.)</em>`;
     } else {
       carryBanner.classList.add("hidden");
     }
   }
 
-  const txForTags = existing ? existing.penanganan : cleanPrevPen;
-  state.ciSelectedTindakanTags = txForTags ? inferTindakanTags(txForTags, existing?.tindakanTags || carrySource?.tindakanTags) : [];
+  // Strictly restore ONLY tags explicitly saved on THIS existing shift (never hallucinate tags from text or prior shifts!)
+  state.ciSelectedTindakanTags = (existing && Array.isArray(existing.tindakanTags)) ? [...existing.tindakanTags] : [];
   state.ciSelectedKeluhanTags = existing?.keluhanTags ? [...existing.keluhanTags] : [];
   renderCheckinQuickChips();
   evaluateLiveFormFlags();
@@ -6697,14 +6701,15 @@ async function submitCheckin(e) {
     const keluhan = (cleanMedicalText(document.getElementById("ciKeluhan").value) || "-").slice(0, 500);
     const perkembangan = cleanMedicalText(document.getElementById("ciPerkembangan").value).slice(0, 400);
     const penanganan = (cleanMedicalText(document.getElementById("ciPenanganan").value) || "-").slice(0, 500);
-    const hasilBerobat = cleanMedicalText(document.getElementById("ciHasilBerobat")?.value || p.latestCheckin?.hasilBerobat || "").slice(0, 500);
+    const hasilBerobat = cleanMedicalText(document.getElementById("ciHasilBerobat")?.value || "").slice(0, 500);
     const catatan = cleanMedicalText(document.getElementById("ciCatatan").value).slice(0, 400);
     const locationNote = (document.getElementById("ciLocationNote")?.value || "").trim().slice(0, 120);
     const trend = document.getElementById("ciTrend").value;
     const triage = document.getElementById("ciTriage").value;
 
     const ews = computeEwsNews2({ suhu, sistolik, diastolik, nadi, rr, spo2, kesadaran, nyeri });
-    const tindakanTags = inferTindakanTags(`${penanganan} ${hasilBerobat}`, state.ciSelectedTindakanTags).slice(0, 10);
+    // Save ONLY the treatment categories explicitly selected by petugas for THIS shift (never re-add deleted tags!)
+    const tindakanTags = Array.from(new Set(state.ciSelectedTindakanTags.filter(Boolean))).slice(0, 10);
     const keluhanTags = state.ciSelectedKeluhanTags.slice(0, 15);
 
     const targetIso = state.viewDateIso || state.todayIso;

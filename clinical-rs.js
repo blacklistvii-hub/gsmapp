@@ -301,7 +301,10 @@ export function inferTindakanTags(penangananText = "", existingTags = []) {
     ) {
       set.add("rs_klinik");
     }
-    if (/mak\s*nur/i.test(t)) set.add("mak_nur");
+    // "Susu kambing Mak Nur" is an herbal product, NOT a Mak Nur therapy visit (unless terapi/pijat/ke/di Mak Nur is mentioned!)
+    const hasMakNurTherapy = /terapi\s*(di\s*)?mak\s*nur|pijat\s*(di\s*)?mak\s*nur|(ke|di)\s*mak\s*nur/i.test(t) ||
+      (/mak\s*nur/i.test(t) && !/susu\s*kambing\s*mak\s*nur/i.test(t));
+    if (hasMakNurTherapy) set.add("mak_nur");
     else if (!set.has("mak_nur") && /pak\s*marlan|rumah\s+sehat|munzalan/i.test(t)) set.add("terapi_luar");
 
     if (/terapi\s*(di\s*|oleh\s*)?sazkia/i.test(t)) set.add("terapi_sazkia");
@@ -918,18 +921,31 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
     const txChunks = [];
     const tagSet = new Set();
 
+    const addTagsFromRecord = (penText, explicitTags) => {
+      if (Array.isArray(explicitTags)) {
+        explicitTags.filter(Boolean).forEach(t => tagSet.add(t));
+        // Only infer from free text if record had NO explicit tags AND isn't empty/dash (supports legacy WA records)
+        if (explicitTags.length === 0 && penText && penText !== "-") {
+          // If explicitTags was saved as [] (user intentionally selected 0 categories), do NOT force-infer tags!
+          return;
+        }
+      } else if (penText && penText !== "-") {
+        inferTindakanTags(penText, []).forEach(t => tagSet.add(t));
+      }
+    };
+
     if (r.pagi || r.malam) {
       [r.pagi, r.malam].forEach(sh => {
         if (!sh) return;
-        if (sh.penanganan) txChunks.push(sh.penanganan);
-        inferTindakanTags(sh.penanganan || "", sh.tindakanTags).forEach(t => tagSet.add(t));
+        if (sh.penanganan && sh.penanganan !== "-") txChunks.push(sh.penanganan);
+        addTagsFromRecord(sh.penanganan || "", sh.tindakanTags);
       });
     }
-    if (r.penanganan) {
+    if (r.penanganan && r.penanganan !== "-") {
       txChunks.push(r.penanganan);
-      inferTindakanTags(r.penanganan, r.tindakanTags).forEach(t => tagSet.add(t));
+      addTagsFromRecord(r.penanganan, r.tindakanTags);
     }
-    if (r.hasilBerobat) {
+    if (!r.pagi && !r.malam && !Array.isArray(r.tindakanTags) && r.hasilBerobat) {
       inferTindakanTags(r.hasilBerobat, []).forEach(t => tagSet.add(t));
     }
 
@@ -964,7 +980,10 @@ export function computeTreatmentAndReferralStats(records = [], { monthPrefix = "
       }
     }
     const fullTxHay = `${joined} ${r.hasilBerobat || ""} ${r.catatan || ""}`;
-    if (tagSet.has("mak_nur") || /mak\s*nur/i.test(fullTxHay)) {
+    const hasMakNurMention = tagSet.has("mak_nur") ||
+      /terapi\s*(di\s*)?mak\s*nur|pijat\s*(di\s*)?mak\s*nur|(ke|di)\s*mak\s*nur/i.test(fullTxHay) ||
+      (/mak\s*nur/i.test(fullTxHay) && !/susu\s*kambing\s*mak\s*nur/i.test(fullTxHay));
+    if (hasMakNurMention) {
       const mk = `${dt}|${(r.patientId || pname).toLowerCase()}`;
       if (!seenMakNurKey.has(mk)) {
         seenMakNurKey.add(mk);
