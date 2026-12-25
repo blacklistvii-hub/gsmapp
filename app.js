@@ -69,8 +69,8 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=80";
-import { createRehabController } from "./rehab-ui.js?v=77";
+import { createImtController } from "./imt-ui.js?v=81";
+import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
@@ -2280,7 +2280,84 @@ function getAllRekamMedisPatients() {
     });
   }
 
-  return result.sort((a, b) => {
+  // Final strict biological identity deduplication pass (16-digit NIK -> Normalized Name + Tanggal Lahir)
+  // Guarantees zero duplicate RM entries for the same person across Cloud, Archive, Masyarakat RM, & Rehab!
+  const deduped = [];
+  const byBioKey = new Map();
+  const normBioName = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+  const getNik16 = x => {
+    const n = String(x?.biodata?.nik || "").replace(/\D/g, "");
+    return n.length === 16 ? n : "";
+  };
+  const mergePair = (a, b) => {
+    const primary = scoreRec(b) > scoreRec(a) ? b : a;
+    const secondary = primary === b ? a : b;
+    const mergedIds = Array.from(new Set([
+      ...(primary._mergedIds || [primary.id]),
+      ...(secondary._mergedIds || [secondary.id]),
+      primary.id,
+      secondary.id
+    ].filter(Boolean)));
+    const aliasSet = new Set([...(primary._aliasNames || []), ...(secondary._aliasNames || [])]);
+    if (secondary._sickName && secondary._sickName.toLowerCase() !== primary.name.toLowerCase()) aliasSet.add(secondary._sickName);
+    if (secondary.name && secondary.name.toLowerCase() !== primary.name.toLowerCase()) aliasSet.add(secondary.name);
+    const mergedBio = { ...(secondary.biodata || {}), ...(primary.biodata || {}) };
+    for (const [bk, bv] of Object.entries(secondary.biodata || {})) {
+      if ((!mergedBio[bk] || String(mergedBio[bk]).trim() === "") && bv) mergedBio[bk] = bv;
+    }
+    return {
+      ...primary,
+      firstSeen: (primary.firstSeen && secondary.firstSeen)
+        ? (primary.firstSeen < secondary.firstSeen ? primary.firstSeen : secondary.firstSeen)
+        : (primary.firstSeen || secondary.firstSeen),
+      alergi: primary.alergi || secondary.alergi || "",
+      riwayatKronis: primary.riwayatKronis || secondary.riwayatKronis || "",
+      pantangan: primary.pantangan || secondary.pantangan || "",
+      golDarah: primary.golDarah || secondary.golDarah || "",
+      biodata: mergedBio,
+      _mergedIds: mergedIds,
+      _aliasNames: Array.from(aliasSet).filter(Boolean)
+    };
+  };
+
+  for (const item of result) {
+    const nik16 = getNik16(item);
+    const nmKey = normBioName(item.name);
+    const dob = String(item.biodata?.tanggalLahir || "").slice(0, 10);
+    const nikKey = nik16 ? `nik:${nik16}` : "";
+    const nameDobKey = (nmKey && dob) ? `nd:${nmKey}|${dob}` : "";
+    const nameOnlyKey = nmKey ? `nm:${nmKey}` : "";
+
+    let matchIdx = -1;
+    if (nikKey && byBioKey.has(nikKey)) matchIdx = byBioKey.get(nikKey);
+    else if (nameDobKey && byBioKey.has(nameDobKey)) matchIdx = byBioKey.get(nameDobKey);
+    else if (nameOnlyKey && byBioKey.has(nameOnlyKey)) {
+      const existing = deduped[byBioKey.get(nameOnlyKey)];
+      const exNik = getNik16(existing);
+      const exDob = String(existing.biodata?.tanggalLahir || "").slice(0, 10);
+      // Merge exact same full name only if neither NIK nor DOB contradicts each other!
+      const nikConflict = Boolean(nik16 && exNik && nik16 !== exNik);
+      const dobConflict = Boolean(dob && exDob && dob !== exDob);
+      if (!nikConflict && !dobConflict) matchIdx = byBioKey.get(nameOnlyKey);
+    }
+
+    if (matchIdx >= 0) {
+      deduped[matchIdx] = mergePair(deduped[matchIdx], item);
+      const mNik = getNik16(deduped[matchIdx]);
+      const mDob = String(deduped[matchIdx].biodata?.tanggalLahir || "").slice(0, 10);
+      if (mNik) byBioKey.set(`nik:${mNik}`, matchIdx);
+      if (nmKey && mDob) byBioKey.set(`nd:${nmKey}|${mDob}`, matchIdx);
+      if (nmKey) byBioKey.set(`nm:${nmKey}`, matchIdx);
+    } else {
+      const idx = deduped.length;
+      deduped.push(item);
+      if (nikKey) byBioKey.set(nikKey, idx);
+      if (nameDobKey) byBioKey.set(nameDobKey, idx);
+      if (nameOnlyKey && !byBioKey.has(nameOnlyKey)) byBioKey.set(nameOnlyKey, idx);
+    }
+  }
+
+  return deduped.sort((a, b) => {
     const rankOf = x => (!x._fromArchive2026 && !x._fromMasyarakatRm && x.status === "aktif") ? 0 : (!x._fromArchive2026 && !x._fromMasyarakatRm ? 1 : (x._fromArchive2026 ? 2 : 3));
     const ra = rankOf(a), rb = rankOf(b);
     if (ra !== rb) return ra - rb;
@@ -8384,6 +8461,7 @@ window.app = {
   openImtQuick,
   openImtModalForPatient: (pid) => imtCtrl.openModalForPatient(pid),
   seedImtNovember: () => imtCtrl.seedNovemberExcel(),
+  repairImtStaleRmCloud: () => imtCtrl.repairStaleRmInCloud(),
   selectImtMonth: (m) => imtCtrl.selectMonth(m),
   setImtKelompokFilter: (k) => imtCtrl.setKelompokFilter(k),
   setImtCategoryFilter: (c) => imtCtrl.setCategoryFilter(c),

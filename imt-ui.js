@@ -662,6 +662,23 @@ export function parseImtSheetRows(matrix2D, defaultKelompok = "Ashqaf", defaultG
   }
 
   parsed.skippedRows = skippedRows;
+  if (colMap) {
+    const colLetter = (i) => {
+      let n = i + 1, s = "";
+      while (n > 0) { const rem = (n - 1) % 26; s = String.fromCharCode(65 + rem) + s; n = Math.floor((n - 1) / 26); }
+      return s;
+    };
+    const labels = [
+      ["rm", "No.RM"], ["nama", "Nama"], ["td", "TD"], ["dj", "DJ"],
+      ["tb", "TB"], ["bb", "BB"], ["lp", "LP"], ["sb", "SB"]
+    ];
+    parsed.detectedColumns = labels
+      .filter(([k]) => colMap[k] != null)
+      .map(([k, lbl]) => `${lbl} (${colLetter(colMap[k])})`)
+      .join(" • ");
+  } else {
+    parsed.detectedColumns = "Mode tanpa header (urutan standar)";
+  }
   return parsed;
 }
 
@@ -970,8 +987,45 @@ export function createImtController(deps) {
     return s;
   }
 
-  function enrichWithLiveRm(rawRec, rmById) {
-    const rm = rawRec.patientId ? rmById.get(rawRec.patientId) : null;
+  function isRmNameCompatible(rm, rawName) {
+    if (!rm || !rawName) return false;
+    const norm = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const tok = s => String(s || "").toLowerCase().replace(/['`’]/g, "").replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    const STOP = new Set(["muhammad", "muh", "moh", "ahmad", "abdul", "nur", "siti", "putri", "kak", "bang", "bg", "ust", "m", "bin", "binti"]);
+    const rn = norm(rawName);
+    const rmNames = [
+      norm(rm.name),
+      norm(rm.biodata?.namaLengkap),
+      norm(rm.biodata?.namaKtp),
+      ...(rm._aliasNames || []).map(norm)
+    ].filter(Boolean);
+    if (rn && rmNames.some(x => x === rn || (rn.length >= 4 && x.includes(rn)) || (x.length >= 4 && rn.includes(x)))) {
+      return true;
+    }
+    const rToks = tok(rawName).filter(t => t.length >= 3 && !STOP.has(t));
+    const pToks = new Set(tok(`${rm.name || ""} ${rm.biodata?.namaLengkap || ""} ${(rm._aliasNames || []).join(" ")}`));
+    if (rToks.length > 0 && rToks.some(t => pToks.has(t))) return true;
+    return false;
+  }
+
+  function resolveCanonicalRmForImt(rawRec, allRm, rmById) {
+    const rawPid = String(rawRec.patientId || "").trim();
+    const directRm = rawPid ? rmById.get(rawPid) : null;
+    // 1. Trust patientId ONLY if it still exists in the official RM directory AND actually matches this person!
+    if (directRm && isRmNameCompatible(directRm, rawRec.patientName)) {
+      return { rm: directRm, remapped: directRm.id !== rawPid };
+    }
+    // 2. Otherwise (missing/stale RM ID like GSM-RM-071, or collided stale ID like GSM-RM-062!), re-resolve strictly by Name/Nickname/NIK against official RM!
+    const strict = matchPatientStrict(rawRec.patientName, allRm, "");
+    if (strict.status === "matched" && strict.patient) {
+      return { rm: strict.patient, remapped: strict.patient.id !== rawPid };
+    }
+    // 3. Stale/wrong patientId that points to nobody or a different student -> unlink it cleanly
+    return { rm: null, remapped: Boolean(rawPid) };
+  }
+
+  function enrichWithLiveRm(rawRec, allRm, rmById) {
+    const { rm, remapped } = resolveCanonicalRmForImt(rawRec, allRm, rmById);
     const kelompok = rm
       ? inferPondokRole(rm)
       : normalizeLegacyKelompok(rawRec.kelompok);
@@ -979,15 +1033,17 @@ export function createImtController(deps) {
     const waliHp = (rawRec.waliHp && rawRec.waliHp.trim())
       ? rawRec.waliHp.trim()
       : (rm?.biodata?.waliHp || "");
+    const canonicalPatientId = rm ? rm.id : "";
     const patientName = (rm?.name && rm.name.trim()) ? rm.name.trim() : rawRec.patientName;
     const gender = (rm?.gender === "P" || rm?.gender === "L") ? rm.gender : (rawRec.gender || "L");
-    const resolvedAge = rawRec.ageYears != null ? rawRec.ageYears : (rm ? resolvePatientAgeYears(rm, rawRec.date) : null);
+    const rmNik = String(rm?.biodata?.nik || "").replace(/\D/g, "");
+    const rmDob = String(rm?.biodata?.tanggalLahir || decodeNikDob(rmNik)?.dob || "").slice(0, 10);
+    const resolvedAge = rm ? (resolvePatientAgeYears(rm, rawRec.date) ?? rawRec.ageYears ?? null) : (rawRec.ageYears ?? null);
 
     let imt = rawRec.imt;
     let imtCategory = rawRec.imtCategory;
     let standardUsed = rawRec.standardUsed;
-    // Re-classify IMT automatically if RM supplied missing ageYears (e.g. fixes "Usia Belum Diisi" -> "IMT/U (5-18 thn)")
-    if (rawRec.bb != null && rawRec.tb != null && (rawRec.ageYears == null && resolvedAge != null)) {
+    if (rawRec.bb != null && rawRec.tb != null && (resolvedAge !== rawRec.ageYears || rawRec.imtCategory === "Usia Belum Diisi")) {
       const cls = classifyImt({ bb: rawRec.bb, tb: rawRec.tb, gender, ageYears: resolvedAge, kelompok });
       imt = cls.imt;
       imtCategory = cls.category;
@@ -995,6 +1051,7 @@ export function createImtController(deps) {
     }
     return {
       ...rawRec,
+      patientId: canonicalPatientId,
       patientName,
       gender,
       ageYears: resolvedAge,
@@ -1003,7 +1060,10 @@ export function createImtController(deps) {
       standardUsed,
       kelompok,
       rmDivisi,
-      waliHp
+      waliHp,
+      _rmNik16: rmNik.length === 16 ? rmNik : "",
+      _rmDob: rmDob,
+      _staleRmFixed: remapped
     };
   }
 
@@ -1016,31 +1076,46 @@ export function createImtController(deps) {
     });
     imtState.cloudRecords.forEach(r => byId.set(r.id, { ...r, _fromArchive: false }));
 
-    const rmById = new Map((getAllRekamMedisPatients() || []).map(p => [p.id, p]));
-    const enriched = Array.from(byId.values()).map(r => enrichWithLiveRm(r, rmById));
+    const allRm = getAllRekamMedisPatients() || [];
+    const rmById = new Map();
+    allRm.forEach(p => {
+      rmById.set(p.id, p);
+      (p._mergedIds || []).forEach(mid => { if (mid && !rmById.has(mid)) rmById.set(mid, p); });
+    });
 
-    // Deduplicate same person (patientId or normalized name) on the EXACT SAME DATE!
-    // Prevents legacy archive/seed IDs (e.g. imt-2611-01) and new deterministic IDs (imt-20261115-gsm-rm-126) from showing twice!
+    const enriched = Array.from(byId.values()).map(r => enrichWithLiveRm(r, allRm, rmById));
+
+    // Canonical Biological Identity + Date Deduplication:
+    // Priority: 16-digit NIK -> Canonical RM ID -> Normalized Name + DOB
+    // Prevents ANY person (e.g. Miqdad GSM-RM-071 vs GSM-RM-132) from ever showing twice on the same date!
     const normKey = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
     const byPersonDate = new Map();
+    let cloudRepairNeeded = 0;
+
     for (const r of enriched) {
-      const pKey = r.patientId ? `rm:${r.patientId}` : `nm:${normKey(r.patientName)}`;
-      const compositeKey = `${r.date || ""}|${pKey}`;
+      if (!r._fromArchive && r._staleRmFixed) cloudRepairNeeded += 1;
+      const personBioKey = r._rmNik16
+        ? `nik:${r._rmNik16}`
+        : (r.patientId ? `rm:${r.patientId}` : `nm:${normKey(r.patientName)}${r._rmDob ? `|${r._rmDob}` : ""}`);
+      const compositeKey = `${r.date || ""}|${personBioKey}`;
       if (!byPersonDate.has(compositeKey)) {
-        byPersonDate.set(compositeKey, { ...r, _dupIds: [r.id] });
+        byPersonDate.set(compositeKey, { ...r, _dupIds: [r.id], _dupCloudIds: r._fromArchive ? [] : [r.id] });
       } else {
         const cur = byPersonDate.get(compositeKey);
         const dupIds = Array.from(new Set([...(cur._dupIds || [cur.id]), r.id]));
-        // Pick winner: Live Cloud beats Archive; between two Cloud docs, newer updatedAt wins
+        const dupCloudIds = Array.from(new Set([...(cur._dupCloudIds || []), ...(r._fromArchive ? [] : [r.id])]));
+        if (dupCloudIds.length > 1) cloudRepairNeeded += 1;
+        // Winner: Live Cloud beats Archive; between two Cloud docs, newer updatedAt wins
         const rIsNewerCloud = !r._fromArchive && (
           cur._fromArchive ||
           String(r.updatedAt || "").localeCompare(String(cur.updatedAt || "")) > 0
         );
         const winner = rIsNewerCloud ? r : cur;
-        byPersonDate.set(compositeKey, { ...winner, _dupIds: dupIds });
+        byPersonDate.set(compositeKey, { ...winner, _dupIds: dupIds, _dupCloudIds: dupCloudIds });
       }
     }
 
+    imtState.cloudRepairCount = cloudRepairNeeded;
     imtState.records = Array.from(byPersonDate.values())
       .sort((a, b) =>
         (b.date || "").localeCompare(a.date || "") ||
@@ -1098,6 +1173,8 @@ export function createImtController(deps) {
 
   function getRecordsForPatient(patient) {
     if (!patient) return [];
+    const pNik = String(patient.biodata?.nik || "").replace(/\D/g, "");
+    const pNik16 = pNik.length === 16 ? pNik : "";
     const idSet = new Set([
       patient.id,
       ...(patient._dupIds || []),
@@ -1114,6 +1191,7 @@ export function createImtController(deps) {
     ].filter(k => k.length >= 4));
     return imtState.records
       .filter(r => {
+        if (pNik16 && r._rmNik16 && r._rmNik16 === pNik16) return true;
         if (r.patientId && idSet.has(r.patientId)) return true;
         if (!r.patientId && nameKeys.size) {
           const rn = norm(r.patientName);
@@ -1172,6 +1250,7 @@ export function createImtController(deps) {
     const recKey = cleanKey(rec.patientName);
     return imtState.records
       .filter(r => {
+        if (rec._rmNik16 && r._rmNik16) return rec._rmNik16 === r._rmNik16;
         if (rec.patientId && r.patientId) return r.patientId === rec.patientId;
         return cleanKey(r.patientName) === recKey;
       })
@@ -1402,9 +1481,20 @@ export function createImtController(deps) {
       </div>
     ` : "";
 
+    const repairBannerHtml = (isAdmin() && (imtState.cloudRepairCount || 0) > 0) ? `
+      <div class="info-strip-soap" style="margin-bottom:12px;background:#FFFBEB;border-color:#FDE68A;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <strong>🧹 Ditemukan ${imtState.cloudRepairCount} data Cloud lama dengan No. RM lawas / duplikat tanggal sama</strong>
+          <div class="muted-sm">Di layar sudah otomatis disatukan berdasarkan Nama, NIK &amp; Tgl Lahir RM. Klik tombol untuk merapikan permanen di Cloud Firestore.</div>
+        </div>
+        <button type="button" class="btn-primary" style="white-space:nowrap;" onclick="app.repairImtStaleRmCloud()">⚡ Rapikan Permanen di Cloud</button>
+      </div>
+    ` : "";
+
     const bodyHtml = renderImtDataCards(rows, writable);
 
     container.innerHTML = `
+      ${repairBannerHtml}
       ${seedBannerHtml}
 
       <div class="card-block" style="margin-bottom:12px;">
@@ -2220,6 +2310,7 @@ export function createImtController(deps) {
     const allRm = getAllRekamMedisPatients();
     imtState.importSkippedRows = rows.skippedRows || [];
     imtState.importSourceName = sourceLabel;
+    imtState.importDetectedColumns = rows.detectedColumns || "";
 
     // Auto-match by No. RM first, then by Name/Nickname against RM directory
     const enriched = rows.map(r => {
@@ -2454,7 +2545,7 @@ export function createImtController(deps) {
     box.innerHTML = `
       <div class="wa-cc-block ${canCommit ? "is-ok" : "is-warn"}" style="margin-bottom:8px;">
         ${canCommit
-          ? `✅ <strong>Sortir Otomatis Selesai!</strong> Ditemukan <strong>${matchedRows.length} santri cocok dengan Rekam Medis (RM)</strong> dan siap langsung disimpan.${skippedUnmatchedRows.length ? ` <em>(${skippedUnmatchedRows.length} baris lain tidak ditemukan/ambigu di RM → otomatis dilewati agar data tetap bersih.)</em>` : ""}`
+          ? `✅ <strong>Sortir Otomatis Selesai!</strong> Ditemukan <strong>${matchedRows.length} santri cocok dengan Rekam Medis (RM)</strong> dan siap langsung disimpan.${skippedUnmatchedRows.length ? ` <em>(${skippedUnmatchedRows.length} baris lain tidak ditemukan/ambigu di RM → otomatis dilewati.)</em>` : ""}${imtState.importDetectedColumns ? `<div style="font-size:11px;margin-top:4px;color:#065F46;">📌 Kolom Excel terbaca: <strong>${esc(imtState.importDetectedColumns)}</strong></div>` : ""}`
           : `⚠️ Tidak ada baris pada ${esc(imtState.importSourceName || "sheet ini")} yang cocok otomatis dengan Direktori RM (${skippedUnmatchedRows.length} baris dilewati). Anda bisa memilih sheet lain atau menautkan manual di bawah.`
         }
       </div>
@@ -2625,6 +2716,82 @@ export function createImtController(deps) {
     }
   }
 
+  async function repairStaleRmInCloud() {
+    if (!isAdmin()) return;
+    if (!confirm("Rapikan permanen seluruh data Antropometri di Cloud agar No. RM, Nama, Usia NIK, dan duplikat tanggal sama 100% sinkron dengan Rekam Medis resmi?")) return;
+    const email = getState().profile?.email || "admin@gsm";
+    const nowIso = new Date().toISOString();
+    let updated = 0;
+    let deleted = 0;
+    try {
+      rebuildMergedRecords();
+      const cloudMap = new Map(imtState.cloudRecords.map(c => [c.id, c]));
+      const ops = [];
+      for (const rec of imtState.records) {
+        if (rec._fromArchive) continue;
+        const dupCloud = rec._dupCloudIds || [rec.id];
+        // Update winner doc if its RM ID/name/age changed
+        const rawCloud = cloudMap.get(rec.id);
+        if (rawCloud && (rawCloud.patientId !== rec.patientId || rawCloud.patientName !== rec.patientName || rawCloud.ageYears !== rec.ageYears)) {
+          const sis = rec.sistolik != null ? Math.round(Number(rec.sistolik)) : null;
+          const dia = rec.diastolik != null ? Math.round(Number(rec.diastolik)) : null;
+          const validBp = sis != null && dia != null && sis >= 40 && sis <= 300 && dia >= 20 && dia <= 200 && sis > dia;
+          const cleanPayload = {
+            id: rec.id,
+            date: rec.date,
+            monthId: rec.monthId || rec.date.slice(0, 7),
+            periodType: rec.periodType === "pekanan" ? "pekanan" : "bulanan",
+            kelompok: String(rec.kelompok || "Ashqaf").slice(0, 80),
+            patientId: String(rec.patientId || "").slice(0, 64),
+            patientName: String(rec.patientName || "").slice(0, 120),
+            gender: rec.gender === "P" ? "P" : "L",
+            ageYears: rec.ageYears != null && Number.isFinite(Number(rec.ageYears)) ? Math.max(0, Math.min(120, Math.round(Number(rec.ageYears)))) : null,
+            bb: Number(rec.bb),
+            tb: rec.tb != null ? Number(rec.tb) : null,
+            lp: rec.lp != null ? Number(rec.lp) : null,
+            sistolik: validBp ? sis : null,
+            diastolik: validBp ? dia : null,
+            nadi: rec.nadi != null && Number.isFinite(Number(rec.nadi)) ? Math.round(Number(rec.nadi)) : null,
+            suhu: rec.suhu != null ? Number(rec.suhu) : null,
+            imt: rec.imt != null ? Number(rec.imt) : null,
+            imtCategory: String(rec.imtCategory || "-").slice(0, 60),
+            standardUsed: ["IMT/U (5-18 thn)", "IMT/U (0-4 thn)", "IMT Dewasa", "Menunggu Usia"].includes(rec.standardUsed) ? rec.standardUsed : "IMT Dewasa",
+            flags: Array.isArray(rec.flags) ? rec.flags.slice(0, 15) : [],
+            note: String(rec.note || "").slice(0, 400),
+            waliHp: String(rec.waliHp || "").slice(0, 30),
+            createdBy: rawCloud.createdBy || email,
+            updatedAt: nowIso,
+            updatedBy: email
+          };
+          ops.push({ type: "set", id: rec.id, data: cleanPayload });
+          updated++;
+        }
+        // Delete redundant twin Cloud docs on the exact same person+date
+        for (const cid of dupCloud) {
+          if (cid !== rec.id) {
+            ops.push({ type: "del", id: cid });
+            markImtArchiveDeleted(cid);
+            deleted++;
+          }
+        }
+      }
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 400).forEach(op => {
+          if (op.type === "set") batch.set(doc(db, "imtRecords", op.id), op.data);
+          else batch.delete(doc(db, "imtRecords", op.id));
+        });
+        await batch.commit();
+      }
+      showToast(`✅ Selesai! ${updated} data RM diperbarui & ${deleted} duplikat Cloud dibersihkan.`);
+      rebuildMergedRecords();
+      render();
+    } catch (err) {
+      console.error("Repair RM Cloud error:", err);
+      showToast("❌ Gagal merapikan Cloud: " + err.message);
+    }
+  }
+
   return {
     startListeners,
     cleanup,
@@ -2634,6 +2801,7 @@ export function createImtController(deps) {
     getPeriodSummary,
     openModalForPatient,
     seedNovemberExcel,
+    repairStaleRmInCloud,
     selectMonth: (m) => { imtState.selectedMonth = m; imtState.monthAutoPicked = true; render(); },
     setKelompokFilter: (k) => { imtState.filterKelompok = k; render(); },
     setCategoryFilter: (c) => { imtState.filterCategory = c; render(); },

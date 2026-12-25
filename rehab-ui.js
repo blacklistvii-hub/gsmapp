@@ -851,6 +851,15 @@ export function createRehabController(deps) {
 
   function getDataForPatient(patient) {
     if (!patient) return { programs: [], logs: [] };
+    const cleanNik = s => String(s || "").replace(/\D/g, "");
+    const targetNik = cleanNik(patient.biodata?.nik);
+    const allRm = (typeof getAllRekamMedisPatients === "function" ? getAllRekamMedisPatients() : []) || [];
+    const rmById = new Map();
+    allRm.forEach(p => {
+      rmById.set(p.id, p);
+      (p._mergedIds || []).forEach(mid => { if (mid && !rmById.has(mid)) rmById.set(mid, p); });
+    });
+
     const idSet = new Set([
       patient.id,
       ...(patient._dupIds || []),
@@ -862,17 +871,44 @@ export function createRehabController(deps) {
     const nameKeys = new Set([
       norm(patient.name),
       norm(patient.biodata?.namaLengkap),
+      norm(patient.biodata?.namaKtp),
       ...(patient._aliasNames || []).map(norm)
     ].filter(k => k.length >= 4));
+    const tokSet = s => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(t => t.length >= 3 && !["kak", "bg", "bang", "pak", "bu", "ibu", "ummi", "ust", "ustadz", "ustadzah", "mas", "mbak", "dr", "hj"].includes(t));
+    const targetToks = tokSet(patient.name);
+
+    const namesCompatible = (a, b) => {
+      const na = norm(a);
+      const nb = norm(b);
+      if (!na || !nb) return true;
+      if (na === nb) return true;
+      const ta = tokSet(a);
+      const tb = tokSet(b);
+      if (ta.length === 0 || tb.length === 0) return true;
+      return ta.some(t => tb.some(tt => tt === t || (t.length >= 4 && tt.startsWith(t)) || (tt.length >= 4 && t.startsWith(tt))));
+    };
 
     const programs = rState.programs.filter(pr => {
-      if (pr.patientId && idSet.has(pr.patientId)) return true;
-      if (pr.id === patient.id) return true;
+      // 1. Canonical 16-digit NIK match via live RM directory (ONLY if stored patientName matches linked RM!)
+      if (targetNik.length === 16 && pr.patientId) {
+        const linkedRm = rmById.get(pr.patientId);
+        if (linkedRm && namesCompatible(pr.patientName, linkedRm.name)) {
+          const prNik = cleanNik(linkedRm.biodata?.nik);
+          if (prNik.length === 16) return prNik === targetNik;
+        }
+      }
+      // 2. RM ID match guarded against stale collided RM IDs
+      if ((pr.patientId && idSet.has(pr.patientId)) || pr.id === patient.id) {
+        const pn = norm(pr.patientName);
+        if (!pn || nameKeys.has(pn)) return true;
+        return namesCompatible(pr.patientName, patient.name);
+      }
+      // 3. Exact normalized name/alias match
       const pn = norm(pr.patientName);
       return Boolean(pn && nameKeys.has(pn));
     });
     const progIdSet = new Set(programs.map(pr => pr.id));
-    const logs = rState.logs.filter(l => progIdSet.has(l.programId) || (l.patientId && idSet.has(l.patientId)));
+    const logs = rState.logs.filter(l => progIdSet.has(l.programId) || (l.patientId && idSet.has(l.patientId) && (!l.patientName || nameKeys.has(norm(l.patientName)))));
     const todayIso = getState().todayIso || getLocalTodayIsoRehab();
     return {
       programs: programs.map(pr => ({
