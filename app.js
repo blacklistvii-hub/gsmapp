@@ -71,7 +71,7 @@ import {
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
 } from "./clinical-rs.js?v=78";
-import { createFinanceController } from "./finance-ui.js?v=67";
+import { createFinanceController } from "./finance-ui.js?v=84";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=83";
@@ -8467,6 +8467,10 @@ window.app = {
   openTelegramCopyModal: () => financeCtrl.openTelegramCopyModal(),
   renderTelegramCopyPreview: () => financeCtrl.renderTelegramCopyPreview(),
   copyTelegramReport: () => financeCtrl.copyTelegramReport(),
+  openFinanceExcelImportModal: () => financeCtrl.openExcelImportModal(),
+  handleFinanceExcelFile: (e) => financeCtrl.handleExcelFile(e),
+  toggleFinanceExcelMonth: (m, v) => financeCtrl.toggleExcelMonth(m, v),
+  commitFinanceExcelImport: () => financeCtrl.commitExcelImport(),
   openFinanceCatalogModal: () => financeCtrl.openCatalogModal(),
   setFinanceCatalogSearch: (v) => financeCtrl.setCatalogSearch(v),
   setFinanceCatalogFilter: (f) => financeCtrl.setCatalogFilter(f),

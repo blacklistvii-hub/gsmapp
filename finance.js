@@ -138,8 +138,15 @@ export function mergeCatalogWithOverrides(cloudCatalogDocs = []) {
  * - Bagi Hasil 3 Bagian = Math.round(Profit Bersih / 3) each (Pengelola, Koperasi, Pondok)
  */
 export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId = "") {
-  const mSales = monthId ? sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === monthId) : sales;
-  const mExpenses = monthId ? expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === monthId) : expenses;
+  const isFullYear = /^\d{4}-ALL$/.test(String(monthId || ""));
+  const yearPrefix = isFullYear ? `${String(monthId).slice(0, 4)}-` : "";
+  const matchPeriod = (item) => {
+    if (!monthId) return true;
+    const m = item.monthId || (item.date || "").slice(0, 7);
+    return isFullYear ? m.startsWith(yearPrefix) : m === monthId;
+  };
+  const mSales = sales.filter(matchPeriod);
+  const mExpenses = expenses.filter(matchPeriod);
 
   let totalOmzet = 0;
   let totalModalJasa = 0;
@@ -740,4 +747,299 @@ export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all"
   lines.push(["", "", "TOTAL PENGELUARAN OPERASIONAL", "", summary.pengeluaranOperasional].map(csvEsc).join(","));
 
   return "\uFEFF" + lines.join("\r\n");
+}
+
+// ==================== SMART RAKER EXCEL WORKBOOK PARSER (2026) ====================
+
+const RAKER_MONTH_PATTERNS = [
+  [/januari|\bjan\b/i, 1], [/februari|\bfeb\b/i, 2], [/maret|\bmar\b/i, 3],
+  [/april|\bapr\b/i, 4], [/\bmei\b/i, 5], [/juni|\bjun\b/i, 6],
+  [/juli|\bjul\b/i, 7], [/agustus|\bagt\b|\bagu\b/i, 8], [/september|\bsept?\b/i, 9],
+  [/oktober|\bokt\b/i, 10], [/november|\bnov\b/i, 11], [/desember|\bdes\b/i, 12]
+];
+
+function rakerExcelSerialToIso(v, fallbackYear = 2026, fallbackMonth = 1) {
+  if (typeof v === "number" && v > 40000 && v < 55000) {
+    return new Date(Math.round((v - 25569) * 86400 * 1000)).toISOString().slice(0, 10);
+  }
+  const s = String(v || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (dmy) {
+    const yy = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    return `${yy}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  return `${fallbackYear}-${String(fallbackMonth).padStart(2, "0")}-01`;
+}
+
+function detectRakerSheetMonthYear(sheetName, rows) {
+  const r3 = String(rows[2]?.[0] || "");
+  const yrMatch = `${sheetName} ${r3}`.match(/\b(20\d{2})\b/);
+  const year = yrMatch ? Number(yrMatch[1]) : 2026;
+  let month = 0;
+  for (const [re, m] of RAKER_MONTH_PATTERNS) {
+    if (re.test(sheetName)) { month = m; break; }
+  }
+  if (!month) {
+    for (const [re, m] of RAKER_MONTH_PATTERNS) {
+      if (re.test(r3)) { month = m; break; }
+    }
+  }
+  return { year, month };
+}
+
+function classifyRakerSaleItem(itemName, rawKat, gcuInJasa = false) {
+  const low = String(itemName || "").toLowerCase().trim();
+  const isGcu = /\bgcu\b|gula\s*darah|asam\s*urat|kolestrol|kolesterol/i.test(low);
+  const isJasaByName = isGcu || /terapi|bekam|topung|yomeho|yumeiho|akupresur|akupuntur|sinar|infaq|donasi|sewa\s*lapak|ongkir|baksos|cek\s*kesehatan|fisioterapi|profit\s*aplikasi/i.test(low);
+  const category = rawKat ? (/jasa/i.test(String(rawKat)) ? "Jasa" : "Produk") : (isJasaByName ? "Jasa" : "Produk");
+  const modalBucket = (category === "Jasa" && (!isGcu || gcuInJasa)) ? "jasa" : "produk";
+  let telegramPos = 3;
+  if (/infaq\s*umum|donasi|sewa\s*lapak|ongkir|baksos/i.test(low)) telegramPos = 1;
+  else if (isGcu) telegramPos = 8;
+  else if (category === "Jasa") telegramPos = 2;
+  else if (/^hni[-\s]|pgh\s/i.test(low)) telegramPos = 5;
+  else if (/sr12/i.test(low)) telegramPos = 4;
+  return { category, modalBucket, telegramPos, isGcu };
+}
+
+function parseSingleRakerSheet(ws, sheetName, XLSX) {
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+  const { year, month } = detectRakerSheetMonthYear(sheetName, rows);
+  if (!month) return null;
+  const monthId = `${year}-${String(month).padStart(2, "0")}`;
+  const isRev = /^\s*rev\b/i.test(sheetName);
+  const r5 = rows[4] || [];
+  const hasKat = String(r5[2] || "").toLowerCase().includes("kategori");
+
+  // Read Excel's own Modal Jasa / Modal Produk reference box (cols O..AA, rows 1..10) to match exact GCU bucket convention
+  let excelModalJasa = null;
+  let excelModalProduk = null;
+  for (let rr = 0; rr < 10; rr++) {
+    for (let cc = 14; cc < 28; cc++) {
+      const addr = XLSX.utils.encode_cell({ r: rr, c: cc });
+      const label = String(ws[addr]?.v || "").trim();
+      if (/modal\s*jasa/i.test(label) && excelModalJasa === null) {
+        const c1 = ws[XLSX.utils.encode_cell({ r: rr, c: cc + 1 })]?.v;
+        const c2 = ws[XLSX.utils.encode_cell({ r: rr, c: cc + 2 })]?.v;
+        const num = typeof c1 === "number" ? c1 : (typeof c2 === "number" ? c2 : null);
+        if (num != null) excelModalJasa = Math.round(num);
+      }
+      if (/modal\s*produk/i.test(label) && excelModalProduk === null) {
+        const c1 = ws[XLSX.utils.encode_cell({ r: rr, c: cc + 1 })]?.v;
+        const c2 = ws[XLSX.utils.encode_cell({ r: rr, c: cc + 2 })]?.v;
+        const num = typeof c1 === "number" ? c1 : (typeof c2 === "number" ? c2 : null);
+        if (num != null) excelModalProduk = Math.round(num);
+      }
+    }
+  }
+
+  // Extract raw sales first to determine whether GCU belongs in Modal Jasa (Jan–Jun) or Modal Produk (Jul–Okt)
+  const colDate = 1;
+  const colKat = hasKat ? 2 : -1;
+  const colName = hasKat ? 3 : 2;
+  const colOmz = hasKat ? 4 : 3;
+  const colQty = hasKat ? 5 : 4;
+  const colMU = hasKat ? 6 : 5;
+  const colMT = hasKat ? 7 : 6;
+
+  const rawSales = [];
+  for (let i = 5; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const nm = String(r[colName] || "").trim();
+    if (!nm || /^total/i.test(nm) || /^total/i.test(String(r[0] || "")) || /^total/i.test(String(r[1] || ""))) continue;
+    const omz = Math.round(Number(r[colOmz]) || 0);
+    const rawQty = Number(r[colQty]);
+    const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
+    const mu = Math.max(0, Math.round(Number(r[colMU]) || 0));
+    const mt = Math.max(0, Math.round(Number(r[colMT]) || 0));
+    if (!r[colDate] && omz === 0) continue;
+    rawSales.push({
+      date: rakerExcelSerialToIso(r[colDate], year, month),
+      rawKat: colKat >= 0 ? String(r[colKat] || "").trim() : "",
+      itemName: nm.slice(0, 140),
+      qty,
+      omzet: Math.max(0, omz),
+      modalUnit: mu,
+      totalModal: mt,
+      profitKotor: Math.max(0, omz) - mt
+    });
+  }
+
+  let jasaNonGcuSum = 0;
+  let gcuModalSum = 0;
+  rawSales.forEach(rs => {
+    const c = classifyRakerSaleItem(rs.itemName, rs.rawKat, false);
+    if (c.isGcu) gcuModalSum += rs.totalModal;
+    else if (c.modalBucket === "jasa") jasaNonGcuSum += rs.totalModal;
+  });
+  const gcuInJasa = excelModalJasa != null && gcuModalSum > 0
+    ? Math.abs((jasaNonGcuSum + gcuModalSum) - excelModalJasa) < Math.abs(jasaNonGcuSum - excelModalJasa)
+    : (month <= 6);
+
+  const sales = rawSales.map((rs, idx) => {
+    const { category, modalBucket, telegramPos } = classifyRakerSaleItem(rs.itemName, rs.rawKat, gcuInJasa);
+    return {
+      id: `raker26-${monthId}-s${String(idx + 1).padStart(3, "0")}`,
+      date: rs.date,
+      monthId,
+      category,
+      modalBucket,
+      telegramPos,
+      itemName: rs.itemName,
+      qty: rs.qty,
+      omzet: rs.omzet,
+      modalUnit: rs.modalUnit,
+      totalModal: rs.totalModal,
+      profitKotor: rs.profitKotor,
+      note: `Impor Excel Raker (${sheetName})`.slice(0, 300),
+      source: "import"
+    };
+  });
+
+  // Extract expenses: ONLY first Jasa/BHP table & ONLY first Operasional table (prevents duplicate col AF in Agu/Sep!)
+  const expenses = [];
+  const r1 = rows[0] || [];
+  let foundJasa = false;
+  let foundOpr = false;
+  for (let c = 15; c < Math.max(r1.length, 36); c++) {
+    const title = String(r1[c] || "").trim();
+    if (!/pengeluaran/i.test(title)) continue;
+    const isJasaTbl = /jasa|bhp/i.test(title);
+    if (isJasaTbl && foundJasa) continue;
+    if (!isJasaTbl && foundOpr) continue;
+
+    let hRow = -1;
+    let tCol = c;
+    for (let hr = 3; hr <= 11; hr++) {
+      for (let tc = Math.max(15, c - 1); tc <= c + 2; tc++) {
+        if (/^tanggal$/i.test(String((rows[hr] || [])[tc] || "").trim())) {
+          hRow = hr;
+          tCol = tc;
+          break;
+        }
+      }
+      if (hRow >= 0) break;
+    }
+    if (hRow < 0) continue;
+    const hdr = rows[hRow] || [];
+    let descCol = tCol + 1;
+    let notaCol = -1;
+    let amtCol = -1;
+    for (let kc = tCol + 1; kc <= tCol + 5; kc++) {
+      const h = String(hdr[kc] || "").toLowerCase();
+      if (/nota/i.test(h)) notaCol = kc;
+      else if (/nominal|jumlah|biaya|harga|total/i.test(h)) amtCol = kc;
+      else if (/kategori|ket|uraian|item|pengeluaran/i.test(h)) descCol = kc;
+    }
+    if (amtCol < 0) amtCol = notaCol >= 0 ? notaCol + 1 : tCol + 2;
+    if (isJasaTbl) foundJasa = true;
+    else foundOpr = true;
+
+    let idx = 0;
+    for (let i = hRow + 1; i < rows.length; i++) {
+      const rr = rows[i] || [];
+      const desc = String(rr[descCol] || "").trim();
+      const amt = Math.max(0, Math.round(Number(rr[amtCol]) || 0));
+      if ((!desc && amt === 0) || /^total/i.test(desc) || /^total/i.test(String(rr[tCol] || ""))) continue;
+      if (!desc) continue;
+      idx++;
+      const expDate = rakerExcelSerialToIso(rr[tCol], year, month);
+      const expObj = {
+        id: `raker26-${monthId}-${isJasaTbl ? "bhp" : "opr"}${String(idx).padStart(3, "0")}`,
+        date: expDate,
+        monthId,
+        type: isJasaTbl ? "jasa_bhp" : "operasional",
+        description: desc.slice(0, 200),
+        hasNota: Boolean(notaCol >= 0 && (rr[notaCol] === true || /^true|ada|ya|1$/i.test(String(rr[notaCol] || "")))),
+        amount: amt,
+        note: `Impor Excel Raker (${sheetName})`.slice(0, 300)
+      };
+      if (!isJasaTbl) expObj.subCategory = classifyOprSubCategory(expObj);
+      expenses.push(expObj);
+    }
+  }
+
+  // Quality diagnostics: detect copied/wrong-month expenses (e.g. Rev PENJUALAN MEI has June expenses; PENJUALAN NOV has Oct expenses)
+  const expSameMonthCount = expenses.filter(e => e.date.startsWith(monthId)).length;
+  const expWrongMonthCount = expenses.length - expSameMonthCount;
+  const hasWrongMonthExpenses = expenses.length > 0 && expWrongMonthCount > expSameMonthCount;
+  const isDraftTemplate = (sales.length <= 2 && hasWrongMonthExpenses) || (sales.length === 0 && expenses.length === 0);
+
+  const summary = computeMonthlyFinanceSummary(sales, expenses, monthId);
+  return {
+    sheetName,
+    monthId,
+    year,
+    month,
+    isRev,
+    sales,
+    expenses,
+    summary,
+    excelModalJasa,
+    excelModalProduk,
+    hasWrongMonthExpenses,
+    isDraftTemplate
+  };
+}
+
+/**
+ * Smart multi-sheet Raker Finance workbook parser:
+ * - Deduplicates `PENJUALAN <BLN>` vs `Rev PENJUALAN <BLN>` intelligently
+ * - Chooses official Pimpinan `Rev` report when valid (Jun–Okt)
+ * - Auto-rejects broken/unaligned `Rev` copies (e.g. Rev Mei with June expenses -> uses real Mei)
+ * - Flags incomplete template drafts (e.g. Nov with Oct expenses) so existing Cloud data stays safe
+ */
+export function parseRakerFinanceWorkbook(wb, XLSX) {
+  const byMonth = new Map();
+  const ignoredSheets = [];
+
+  for (const name of wb.SheetNames || []) {
+    if (/^\s*(master|report|legenda|template)\s*$/i.test(name)) {
+      ignoredSheets.push({ name, reason: "Sheet referensi/rekap (bukan transaksi bulanan)" });
+      continue;
+    }
+    const parsed = parseSingleRakerSheet(wb.Sheets[name], name, XLSX);
+    if (!parsed) {
+      ignoredSheets.push({ name, reason: "Bukan sheet laporan bulanan" });
+      continue;
+    }
+    if (!byMonth.has(parsed.monthId)) byMonth.set(parsed.monthId, []);
+    byMonth.get(parsed.monthId).push(parsed);
+  }
+
+  const months = [];
+  const sortedMonthIds = Array.from(byMonth.keys()).sort();
+
+  for (const monthId of sortedMonthIds) {
+    const candidates = byMonth.get(monthId);
+    let chosen = candidates[0];
+    let reason = `Sheet tunggal (${chosen.sheetName})`;
+
+    if (candidates.length > 1) {
+      const revCand = candidates.find(c => c.isRev);
+      const rawCand = candidates.find(c => !c.isRev) || candidates[0];
+      if (revCand && !revCand.hasWrongMonthExpenses && !revCand.isDraftTemplate) {
+        chosen = revCand;
+        reason = `Dipakai versi Laporan Pimpinan (${revCand.sheetName}); duplikat ${rawCand.sheetName} otomatis dilewati`;
+        ignoredSheets.push({ name: rawCand.sheetName, reason: `Duplikat ${revCand.sheetName} (sudah terwakili versi Rev Pimpinan)` });
+      } else {
+        chosen = rawCand;
+        reason = revCand?.hasWrongMonthExpenses
+          ? `Dipakai ${rawCand.sheetName}; ${revCand.sheetName} dilewati karena tanggal pengeluarannya bukan bulan ini`
+          : `Dipakai ${rawCand.sheetName}`;
+        if (revCand) ignoredSheets.push({ name: revCand.sheetName, reason: "Pengeluaran masih salinan bulan lain / belum selesai" });
+      }
+    } else if (chosen.isDraftTemplate) {
+      reason = `⚠️ Draft template (${chosen.sales.length} penjualan, pengeluaran masih copas bulan lain) — dilewati default`;
+    }
+
+    months.push({
+      ...chosen,
+      reason,
+      selected: !chosen.isDraftTemplate
+    });
+  }
+
+  return { months, ignoredSheets };
 }

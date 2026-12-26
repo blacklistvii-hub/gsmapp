@@ -19,8 +19,9 @@ import {
   buildCashflowSlideText,
   buildTelegramDailyReport,
   parseTelegramFinanceText,
-  buildFinanceCsv
-} from "./finance.js?v=67";
+  buildFinanceCsv,
+  parseRakerFinanceWorkbook
+} from "./finance.js?v=84";
 
 function esc(str) {
   return String(str ?? "")
@@ -36,6 +37,9 @@ function slugId(prefix) {
 }
 
 function formatMonthLabel(monthId) {
+  if (/^\d{4}-ALL$/.test(String(monthId || ""))) {
+    return `Setahun ${String(monthId).slice(0, 4)} (Jan–Des)`;
+  }
   if (!monthId || monthId.length !== 7) return monthId || "-";
   const months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
   const [y, m] = monthId.split("-").map(Number);
@@ -60,6 +64,8 @@ export function createFinanceController(deps) {
     searchQuery: "",
     telegramPreviewRows: [],
     telegramReportsMeta: [],
+    excelImportPlan: null,
+    excelImportFileName: "",
     catalogFilter: "all",
     catalogSearch: "",
     editingSaleId: null,
@@ -80,8 +86,9 @@ export function createFinanceController(deps) {
 
   function getDefaultDateForSelectedMonth() {
     const today = getState().todayIso;
-    if (!fin.selectedMonth || fin.selectedMonth === today.slice(0, 7)) return today;
+    if (!fin.selectedMonth || /^\d{4}-ALL$/.test(fin.selectedMonth) || fin.selectedMonth === today.slice(0, 7)) return today;
     const [y, m] = fin.selectedMonth.split("-").map(Number);
+    if (!y || !m) return today;
     const lastDay = new Date(y, m, 0).getDate();
     return `${fin.selectedMonth}-${String(lastDay).padStart(2, "0")}`;
   }
@@ -140,9 +147,18 @@ export function createFinanceController(deps) {
 
   function getAvailableMonths() {
     const set = new Set([getState().todayIso.slice(0, 7), "2026-12", "2026-11", "2026-10"]);
-    fin.sales.forEach(s => { if (s.monthId) set.add(s.monthId); else if (s.date) set.add(s.date.slice(0, 7)); });
-    fin.expenses.forEach(e => { if (e.monthId) set.add(e.monthId); else if (e.date) set.add(e.date.slice(0, 7)); });
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
+    const years = new Set([getState().todayIso.slice(0, 4), "2026"]);
+    fin.sales.forEach(s => {
+      const m = s.monthId || (s.date || "").slice(0, 7);
+      if (m && m.length === 7) { set.add(m); years.add(m.slice(0, 4)); }
+    });
+    fin.expenses.forEach(e => {
+      const m = e.monthId || (e.date || "").slice(0, 7);
+      if (m && m.length === 7) { set.add(m); years.add(m.slice(0, 4)); }
+    });
+    const sortedMonths = Array.from(set).sort((a, b) => b.localeCompare(a));
+    const yearAllOpts = Array.from(years).sort((a, b) => b.localeCompare(a)).map(y => `${y}-ALL`);
+    return [...yearAllOpts, ...sortedMonths];
   }
 
   function selectMonth(monthId) {
@@ -197,6 +213,7 @@ export function createFinanceController(deps) {
     show("btnFinAddSale", writer);
     show("btnFinPasteTg", writer);
     show("btnFinCopyTg", writer);
+    show("btnFinImportExcel", admin);
     show("btnFinCatalog", admin);
     show("btnFinPrintDash", viewer);
     show("btnFinCsvDash", viewer);
@@ -210,8 +227,16 @@ export function createFinanceController(deps) {
     show("finTabJasaBtn", viewer);
     show("finTabOprBtn", viewer);
 
-    const monthSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === fin.selectedMonth);
-    const monthExpenses = fin.expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === fin.selectedMonth);
+    const isYearAll = /^\d{4}-ALL$/.test(fin.selectedMonth);
+    const yrPrefix = isYearAll ? `${fin.selectedMonth.slice(0, 4)}-` : "";
+    const monthSales = fin.sales.filter(s => {
+      const m = s.monthId || (s.date || "").slice(0, 7);
+      return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+    });
+    const monthExpenses = fin.expenses.filter(e => {
+      const m = e.monthId || (e.date || "").slice(0, 7);
+      return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+    });
     const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
 
     // Render Executive Summary & Bagi Hasil 1/3 (Admin & Pimpinan only)
@@ -770,8 +795,16 @@ export function createFinanceController(deps) {
 
   function copyCashflowText() {
     if (!isFinanceViewer()) return;
-    const monthSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === fin.selectedMonth);
-    const monthExpenses = fin.expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === fin.selectedMonth);
+    const isYearAll = /^\d{4}-ALL$/.test(fin.selectedMonth);
+    const yrPrefix = isYearAll ? `${fin.selectedMonth.slice(0, 4)}-` : "";
+    const monthSales = fin.sales.filter(s => {
+      const m = s.monthId || (s.date || "").slice(0, 7);
+      return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+    });
+    const monthExpenses = fin.expenses.filter(e => {
+      const m = e.monthId || (e.date || "").slice(0, 7);
+      return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+    });
     const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
     const txt = buildCashflowSlideText(formatMonthLabel(fin.selectedMonth), summary.cashflowGroups);
     navigator.clipboard.writeText(txt)
@@ -1302,8 +1335,16 @@ export function createFinanceController(deps) {
   // ==================== EXPORT CSV & PRINT PDF (PER BAGIAN / SEMUA) ====================
   function exportCsv(scope = "all") {
     if (!isFinanceViewer()) return;
-    const monthSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === fin.selectedMonth);
-    const monthExpenses = fin.expenses.filter(e => (e.monthId || (e.date || "").slice(0, 7)) === fin.selectedMonth);
+    const isYearAll = /^\d{4}-ALL$/.test(fin.selectedMonth);
+    const yrPrefix = isYearAll ? `${fin.selectedMonth.slice(0, 4)}-` : "";
+    const monthSales = fin.sales.filter(s => {
+      const m = s.monthId || (s.date || "").slice(0, 7);
+      return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+    });
+    const monthExpenses = fin.expenses.filter(e => {
+      const m = e.monthId || (e.date || "").slice(0, 7);
+      return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+    });
     const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
     const csv = buildFinanceCsv(fin.selectedMonth, monthSales, monthExpenses, summary, scope);
 
@@ -1357,6 +1398,271 @@ export function createFinanceController(deps) {
     setTimeout(cleanupPrint, 2500);
   }
 
+  // ==================== SMART EXCEL RAKER WORKBOOK IMPORT (ADMIN) ====================
+  function openExcelImportModal() {
+    if (!isAdmin()) return;
+    fin.excelImportPlan = null;
+    fin.excelImportFileName = "";
+    const fileEl = document.getElementById("finExcelImportFile");
+    if (fileEl) fileEl.value = "";
+    const prevEl = document.getElementById("finExcelPreviewBox");
+    if (prevEl) {
+      prevEl.innerHTML = `<div class="muted-sm" style="padding:14px;text-align:center;">Pilih file <strong>BERKAS RAKER-Laporan Penjualan GSM 2026.xlsx</strong> — sistem otomatis memilih sheet resmi Pimpinan (<code>Rev</code>), melewati duplikat, &amp; menampilkan tabel audit Omzet, Pengeluaran, dan Bagi 3 sebelum disimpan.</div>`;
+    }
+    const btn = document.getElementById("btnCommitFinExcel");
+    if (btn) btn.classList.add("hidden");
+    document.getElementById("modalFinanceExcelImport")?.classList.remove("hidden");
+  }
+
+  function handleExcelFile(e) {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    const XLSXLib = window.XLSX;
+    if (!XLSXLib) {
+      showToast("❌ Modul pembaca Excel belum siap. Muat ulang halaman (Ctrl+F5).");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const wb = XLSXLib.read(new Uint8Array(reader.result), { type: "array", cellDates: false });
+        const plan = parseRakerFinanceWorkbook(wb, XLSXLib);
+        // Cross-check against existing Cloud months so Bang Syam sees which months already have Cloud data
+        plan.months.forEach(m => {
+          const exSales = fin.sales.filter(s => (s.monthId || (s.date || "").slice(0, 7)) === m.monthId).length;
+          const exExp = fin.expenses.filter(x => (x.monthId || (x.date || "").slice(0, 7)) === m.monthId).length;
+          m.existingCloudSales = exSales;
+          m.existingCloudExp = exExp;
+        });
+        fin.excelImportPlan = plan;
+        fin.excelImportFileName = file.name;
+        renderExcelImportPreview();
+      } catch (err) {
+        console.error("Finance Excel parse error:", err);
+        showToast("❌ Gagal membaca file Excel: " + err.message);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function toggleExcelMonth(monthId, checked) {
+    if (!fin.excelImportPlan) return;
+    const m = fin.excelImportPlan.months.find(x => x.monthId === monthId);
+    if (m) m.selected = Boolean(checked);
+    renderExcelImportPreview();
+  }
+
+  function renderExcelImportPreview() {
+    const prevEl = document.getElementById("finExcelPreviewBox");
+    const btn = document.getElementById("btnCommitFinExcel");
+    if (!prevEl || !fin.excelImportPlan) return;
+
+    const { months, ignoredSheets } = fin.excelImportPlan;
+    const chosen = months.filter(m => m.selected);
+    const totalSalesRows = chosen.reduce((a, m) => a + m.sales.length, 0);
+    const totalExpRows = chosen.reduce((a, m) => a + m.expenses.length, 0);
+    const grandOmz = chosen.reduce((a, m) => a + m.summary.totalOmzet, 0);
+    const grandBhp = chosen.reduce((a, m) => a + m.summary.pengeluaranJasa, 0);
+    const grandOpr = chosen.reduce((a, m) => a + m.summary.pengeluaranOperasional, 0);
+    const grandNet = chosen.reduce((a, m) => a + m.summary.profitBersih, 0);
+    const grandBagi = Math.round(grandNet / 3);
+
+    prevEl.innerHTML = `
+      <div class="info-strip-soap" style="margin-bottom:10px;background:#ECFDF5;border-color:#A7F3D0;">
+        <strong>📊 File Terbaca: ${esc(fin.excelImportFileName)}</strong>
+        <div class="muted-sm" style="margin-top:3px;">
+          Terpilih <strong>${chosen.length} bulan</strong> (${totalSalesRows} penjualan + ${totalExpRows} pengeluaran) •
+          Total Omzet: <strong>${formatRpFinance(grandOmz)}</strong> • Profit Bersih: <strong>${formatRpFinance(grandNet)}</strong> • Bagi 3: <strong>${formatRpFinance(grandBagi)}/pihak</strong>
+        </div>
+      </div>
+
+      <div class="table-scroll" style="max-height:340px;">
+        <table class="raker-table" style="min-width:780px;font-size:11.5px;">
+          <thead>
+            <tr>
+              <th style="width:32px;">Pilih</th>
+              <th>Bulan &amp; Sheet Dipakai</th>
+              <th class="num">Omzet</th>
+              <th class="num">Modal (Jasa/Prd)</th>
+              <th class="num">BHP</th>
+              <th class="num">Operasional</th>
+              <th class="num">Profit Bersih</th>
+              <th class="num">Bagi 3 / Pihak</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${months.map(m => {
+              const s = m.summary;
+              const cloudTag = (m.existingCloudSales > 0 || m.existingCloudExp > 0)
+                ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;margin-left:4px;">Cloud: ${m.existingCloudSales} jual, ${m.existingCloudExp} keluar (akan diperbarui rapi)</span>`
+                : `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:10px;margin-left:4px;">Baru</span>`;
+              return `
+                <tr style="${m.selected ? "" : "opacity:0.55;background:#F8FAFC;"}">
+                  <td style="text-align:center;">
+                    <input type="checkbox" ${m.selected ? "checked" : ""} onchange="app.toggleFinanceExcelMonth('${esc(m.monthId)}', this.checked)" />
+                  </td>
+                  <td>
+                    <strong>${esc(formatMonthLabel(m.monthId))}</strong> <span class="mono muted-sm">(${esc(m.sheetName)})</span>${cloudTag}
+                    <div class="muted-sm" style="font-size:10.5px;">${esc(m.reason)} • ${m.sales.length} jual, ${m.expenses.length} keluar</div>
+                  </td>
+                  <td class="num mono">${formatRpFinance(s.totalOmzet)}</td>
+                  <td class="num mono">${formatRpFinance(s.totalModalJasa)} / ${formatRpFinance(s.totalModalProduk)}</td>
+                  <td class="num mono">${formatRpFinance(s.pengeluaranJasa)}</td>
+                  <td class="num mono">${formatRpFinance(s.pengeluaranOperasional)}</td>
+                  <td class="num mono"><strong>${formatRpFinance(s.profitBersih)}</strong></td>
+                  <td class="num mono" style="color:#059669;font-weight:700;">${formatRpFinance(s.bagiPengelola)}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+          <tfoot>
+            <tr style="background:#F0FDF4;font-weight:800;">
+              <td></td>
+              <td>TOTAL TERPILIH (${chosen.length} bulan)</td>
+              <td class="num mono">${formatRpFinance(grandOmz)}</td>
+              <td class="num mono">-</td>
+              <td class="num mono">${formatRpFinance(grandBhp)}</td>
+              <td class="num mono">${formatRpFinance(grandOpr)}</td>
+              <td class="num mono">${formatRpFinance(grandNet)}</td>
+              <td class="num mono" style="color:#059669;">${formatRpFinance(grandBagi)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      ${ignoredSheets.length ? `
+        <details style="margin-top:8px;">
+          <summary class="muted-sm" style="cursor:pointer;font-weight:600;">🧹 ${ignoredSheets.length} sheet duplikat / referensi otomatis dilewati (klik untuk rincian)</summary>
+          <ul class="muted-sm" style="margin:6px 0 0 18px;font-size:11px;">
+            ${ignoredSheets.map(ig => `<li><strong>${esc(ig.name)}</strong>: ${esc(ig.reason)}</li>`).join("")}
+          </ul>
+        </details>
+      ` : ""}
+    `;
+
+    if (btn) {
+      btn.classList.toggle("hidden", chosen.length === 0);
+      btn.textContent = `💾 Simpan ${chosen.length} Bulan (${totalSalesRows} Jual + ${totalExpRows} Keluar) ke Cloud`;
+    }
+  }
+
+  async function commitExcelImport() {
+    if (!isAdmin() || !fin.excelImportPlan) return;
+    const chosen = fin.excelImportPlan.months.filter(m => m.selected);
+    if (!chosen.length) {
+      showToast("⚠️ Centang minimal 1 bulan untuk disimpan.");
+      return;
+    }
+    const replaceMonths = chosen.filter(m => m.existingCloudSales > 0 || m.existingCloudExp > 0);
+    const confirmMsg = replaceMonths.length > 0
+      ? `Simpan ${chosen.length} bulan terpilih ke Cloud?\n\nBulan yang sudah ada data di Cloud (${replaceMonths.map(m => formatMonthLabel(m.monthId)).join(", ")}) akan diganti bersih agar tidak ada transaksi ganda. Bulan lain (seperti November/Desember) TIDAK tersentuh.`
+      : `Simpan ${chosen.length} bulan laporan keuangan ke Cloud Firestore?`;
+    if (!confirm(confirmMsg)) return;
+
+    const btn = document.getElementById("btnCommitFinExcel");
+    if (btn) { btn.disabled = true; btn.textContent = "Menyimpan ke Cloud..."; }
+
+    try {
+      const email = getState().profile?.email || "admin@gsm";
+      const nowIso = new Date().toISOString();
+      const chosenIds = new Set(chosen.map(m => m.monthId));
+      const ops = [];
+
+      // 1. Clean existing docs ONLY for the explicitly selected months (prevents ANY duplication)
+      fin.sales.forEach(s => {
+        const m = s.monthId || (s.date || "").slice(0, 7);
+        if (chosenIds.has(m)) ops.push({ type: "del", col: "financeSales", id: s.id });
+      });
+      fin.expenses.forEach(x => {
+        const m = x.monthId || (x.date || "").slice(0, 7);
+        if (chosenIds.has(m)) ops.push({ type: "del", col: "financeExpenses", id: x.id });
+      });
+
+      // 2. Write verified sales & expenses
+      let totalSales = 0;
+      let totalExp = 0;
+      for (const m of chosen) {
+        for (const s of m.sales) {
+          ops.push({
+            type: "set",
+            col: "financeSales",
+            id: s.id,
+            data: {
+              id: s.id,
+              date: s.date,
+              monthId: s.monthId,
+              category: s.category,
+              modalBucket: s.modalBucket,
+              telegramPos: s.telegramPos,
+              itemName: s.itemName,
+              qty: s.qty,
+              omzet: s.omzet,
+              modalUnit: s.modalUnit,
+              totalModal: s.totalModal,
+              profitKotor: s.profitKotor,
+              note: s.note || "",
+              source: "import",
+              createdBy: email,
+              updatedAt: nowIso,
+              updatedBy: email
+            }
+          });
+          totalSales++;
+        }
+        for (const x of m.expenses) {
+          const payload = {
+            id: x.id,
+            date: x.date,
+            monthId: x.monthId,
+            type: x.type,
+            description: x.description,
+            hasNota: Boolean(x.hasNota),
+            amount: x.amount,
+            note: x.note || "",
+            createdBy: email,
+            updatedAt: nowIso,
+            updatedBy: email
+          };
+          if (x.type === "operasional" && x.subCategory) payload.subCategory = x.subCategory;
+          ops.push({ type: "set", col: "financeExpenses", id: x.id, data: payload });
+          totalExp++;
+        }
+      }
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 400).forEach(op => {
+          const ref = doc(db, op.col, op.id);
+          if (op.type === "del") batch.delete(ref);
+          else batch.set(ref, op.data);
+        });
+        await batch.commit();
+      }
+
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "finance",
+          docId: `excel-raker-${chosen[0].year}`,
+          action: "import",
+          summary: `Impor Excel Raker ${fin.excelImportFileName}: ${chosen.length} bulan (${totalSales} penjualan, ${totalExp} pengeluaran)`,
+          before: null,
+          after: { months: chosen.map(m => m.monthId), totalSales, totalExp }
+        });
+      }
+
+      fin.selectedMonth = `${chosen[0].year}-ALL`;
+      fin.excelImportPlan = null;
+      closeModal("modalFinanceExcelImport");
+      render();
+      showToast(`✅ Berhasil impor ${chosen.length} bulan (${totalSales} penjualan + ${totalExp} pengeluaran) ke Cloud!`);
+    } catch (err) {
+      console.error("Commit Finance Excel error:", err);
+      showToast("❌ Gagal menyimpan ke Cloud: " + err.message);
+    } finally {
+      if (btn) { btn.disabled = false; }
+    }
+  }
+
   return {
     startListeners,
     cleanup,
@@ -1390,6 +1696,10 @@ export function createFinanceController(deps) {
     openTelegramCopyModal,
     renderTelegramCopyPreview,
     copyTelegramReport,
+    openExcelImportModal,
+    handleExcelFile,
+    toggleExcelMonth,
+    commitExcelImport,
     openCatalogModal,
     setCatalogSearch,
     setCatalogFilter,
