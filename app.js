@@ -74,7 +74,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=83";
+import { createImtController } from "./imt-ui.js?v=87";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
@@ -8563,6 +8563,8 @@ window.app = {
   openImtImportModal: () => imtCtrl.openImportModal(),
   handleImtImportFile: (e) => imtCtrl.handleImportFile(e),
   selectImtImportSheet: (s) => imtCtrl.selectImportSheet(s),
+  setImtImportMode: (m) => imtCtrl.setImportMode(m),
+  setImtImportRange: (s, e) => imtCtrl.setImportRange(s, e),
   refreshImtImportDate: () => imtCtrl.refreshImportDate(),
   assignImtImportRm: (idx, pid) => imtCtrl.assignImportRm(idx, pid),
   toggleSkipImtImportRow: (idx) => imtCtrl.toggleSkipImportRow(idx),

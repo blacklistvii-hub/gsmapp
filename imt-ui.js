@@ -861,11 +861,15 @@ export function matchPatientStrict(nameOrId, allRmPatients = [], explicitRmId = 
       return { status: "ambiguous", confidence: "none", patient: null, candidates: tokenHits, matchReason: `Mirip ${tokenHits.length} pasien RM` };
     }
 
-    // Stage 3: Single/multi nickname substring or fuzzy Levenshtein <= 1 per significant token
+    // Stage 3: Single/multi nickname substring match (require exact token for short single tokens < 6 chars so "Sy. Fahri" never falsely matches "Alfino Fahriza"!)
     const mainSig = tqSig.filter(t => t.length >= 4);
     if (mainSig.length > 0) {
       const subHits = profiles.filter(pr =>
-        mainSig.every(t => pr.tokList.some(pt => pt.length >= 4 && (pt === t || pt.startsWith(t) || pt.endsWith(t) || pt.includes(t))))
+        mainSig.every(t => pr.tokList.some(pt => {
+          if (pt === t) return true;
+          if (mainSig.length === 1 && t.length < 6) return false;
+          return pt.length >= 4 && (pt.startsWith(t) || pt.endsWith(t) || pt.includes(t));
+        }))
       ).map(pr => pr.p);
       if (subHits.length === 1) {
         return { status: "matched", confidence: "unique", patient: subHits[0], candidates: subHits, matchReason: "Panggilan → Nama RM" };
@@ -902,10 +906,155 @@ export function matchPatientStrict(nameOrId, allRmPatients = [], explicitRmId = 
           return { status: "ambiguous", confidence: "none", patient: null, candidates: scored.map(s => s.p), matchReason: `Mirip ${scored.length} pasien RM` };
         }
       }
+
+      // Stage 6: Indonesian phonetic spelling equivalence (e.g. "Varel Farera" -> "Farel Varrera", "Jaya Aditya" -> "Jaya Adita")
+      const phoneticTok = s => String(s || "").toLowerCase()
+        .replace(/v/g, "f").replace(/dh/g, "d").replace(/th/g, "t").replace(/gh/g, "g").replace(/kh/g, "k").replace(/sy/g, "s")
+        .replace(/(.)\1+/g, "$1");
+      const qPhon = mainSig.map(phoneticTok).filter(t => t.length >= 4);
+      if (qPhon.length >= 2) {
+        const phonHits = profiles.filter(pr => {
+          const pPhon = pr.tokList.map(phoneticTok).filter(t => t.length >= 4);
+          const matchedCnt = qPhon.filter(qt => pPhon.some(pt => pt === qt || levenshtein1(qt, pt) <= 1)).length;
+          return matchedCnt >= 2 && matchedCnt >= qPhon.length - 1;
+        }).map(pr => pr.p);
+        if (phonHits.length === 1) {
+          return { status: "matched", confidence: "fuzzy", patient: phonHits[0], candidates: phonHits, matchReason: "Ejaan fonetik cocok RM" };
+        }
+      }
     }
   }
 
   return { status: "unmatched", confidence: "none", patient: null, candidates: [], matchReason: "Tidak ada di RM" };
+}
+
+/**
+ * Multi-Month Strict IMT Workbook Parser (e.g. Ashqaf Millenial 2026 Jan–Agu):
+ * - Selects ONLY sheets inside [startMonth..endMonth]
+ * - Drops empty sheets & no-data rows
+ * - Drops 100% cloned months (e.g. FEB 2026 == JAN 2026)
+ * - Drops 100% cloned cross-month rows (identical TTV+TB+BB+LP as previous month)
+ * - Strictly verifies every row against official Rekam Medis (Nama + NIK + Tgl Lahir)
+ */
+export function parseImtMultiMonthWorkbook(wb, XLSX, allRm = [], startMonth = "2026-01", endMonth = "2026-08") {
+  const MONTH_RE = [
+    [/januari|\bjan\b/i, "01"], [/februari|\bfeb\b/i, "02"], [/maret|\bmar\b/i, "03"],
+    [/april|\bapr\b/i, "04"], [/\bmei\b|may/i, "05"], [/juni|\bjun\b/i, "06"],
+    [/juli|\bjul\b/i, "07"], [/agustus|\bags\b|\bagt\b|\bagu\b|aug/i, "08"],
+    [/september|\bsept?\b/i, "09"], [/oktober|\bokt\b|oct/i, "10"], [/november|\bnov\b/i, "11"], [/desember|\bdes\b|dec/i, "12"]
+  ];
+  const lo = startMonth <= endMonth ? startMonth : endMonth;
+  const hi = startMonth <= endMonth ? endMonth : startMonth;
+
+  const targetSheets = [];
+  for (const sn of wb.SheetNames || []) {
+    const yrM = sn.match(/\b(20\d{2})\b/);
+    if (!yrM) continue;
+    let mm = "";
+    for (const [re, code] of MONTH_RE) { if (re.test(sn)) { mm = code; break; } }
+    if (!mm) continue;
+    const monthId = `${yrM[1]}-${mm}`;
+    if (monthId >= lo && monthId <= hi) {
+      targetSheets.push({ sn, monthId, dateIso: `${monthId}-15` });
+    }
+  }
+  targetSheets.sort((a, b) => a.monthId.localeCompare(b.monthId));
+
+  const prevMonthFp = new Map();
+  const lastPersonSig = new Map();
+  const monthSummaries = [];
+  const cleanRecords = [];
+  const clonedDetails = [];
+  const nonRmNames = new Map();
+  let totalRawNamed = 0;
+  let totalNoData = 0;
+
+  for (const { sn, monthId, dateIso } of targetSheets) {
+    const matrix = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: "" });
+    const parsed = parseImtSheetRows(matrix, "Ashqaf", "L");
+
+    // Count named rows with no data
+    let hdrIdx = -1, nameCol = 1;
+    for (let r = 0; r < Math.min(10, matrix.length); r++) {
+      const low = (matrix[r] || []).map(c => String(c || "").toLowerCase().trim());
+      const ni = low.findIndex(c => c === "nama" || c === "nama lengkap" || c === "nama santri");
+      if (ni >= 0) { hdrIdx = r; nameCol = ni; break; }
+    }
+    let rawNamed = 0;
+    let noDataCnt = 0;
+    if (hdrIdx >= 0) {
+      for (let r = hdrIdx + 1; r < matrix.length; r++) {
+        const row = matrix[r] || [];
+        const nm = String(row[nameCol] || "").trim();
+        if (!nm || /^ket|^kader|^keluar|^pindah|^libur|^total|^jumlah/i.test(nm)) continue;
+        rawNamed++;
+        const hasAnyMetric = row.slice(nameCol + 2, nameCol + 9).some(v => {
+          const s = String(v || "").trim();
+          return s && s !== "-" && /\d/.test(s);
+        });
+        if (!hasAnyMetric) noDataCnt++;
+      }
+    }
+    totalRawNamed += rawNamed;
+    totalNoData += noDataCnt;
+
+    if (parsed.length === 0) {
+      monthSummaries.push({ sn, monthId, status: "kosong", note: `Tidak ada data (${rawNamed} nama kosong)`, kept: 0, noData: rawNamed, cloned: 0, nonRm: 0 });
+      continue;
+    }
+
+    const sheetFp = parsed.map(r => `${r.patientName}|${r.sistolik ?? ""}/${r.diastolik ?? ""}|${r.nadi ?? ""}|${r.tb ?? ""}|${r.bb ?? ""}|${r.lp ?? ""}|${r.suhu ?? ""}`).sort().join("||");
+    if (prevMonthFp.has(sheetFp)) {
+      const srcSheet = prevMonthFp.get(sheetFp);
+      clonedDetails.push(`${sn}: Seluruh sheet (${parsed.length} baris) 100% kembar identik dengan ${srcSheet} — dilewati`);
+      monthSummaries.push({ sn, monthId, status: "kembar_sheet", note: `Kembar 100% dgn ${srcSheet}`, kept: 0, noData: noDataCnt, cloned: parsed.length, nonRm: 0 });
+      continue;
+    }
+    prevMonthFp.set(sheetFp, sn);
+
+    let kept = 0, cloned = 0, nonRm = 0;
+    const seenRmInMonth = new Set();
+    for (const r of parsed) {
+      const m = matchPatientStrict(r.rawSpreadsheetName || r.patientName, allRm, r.rawRmId || "");
+      if (m.status !== "matched" || !m.patient) {
+        nonRm++;
+        const k = r.rawSpreadsheetName || r.patientName;
+        nonRmNames.set(k, (nonRmNames.get(k) || 0) + 1);
+        continue;
+      }
+      const rm = m.patient;
+      if (seenRmInMonth.has(rm.id)) {
+        cloned++;
+        clonedDetails.push(`${sn}: Duplikat dalam sheet — ${rm.name} (${rm.id})`);
+        continue;
+      }
+      seenRmInMonth.add(rm.id);
+
+      const metricSig = `${r.sistolik ?? ""}/${r.diastolik ?? ""}|${r.nadi ?? ""}|${r.tb ?? ""}|${r.bb ?? ""}|${r.lp ?? ""}|${r.suhu ?? ""}`;
+      if (lastPersonSig.get(rm.id) === metricSig) {
+        cloned++;
+        clonedDetails.push(`${sn}: Salinan identik bulan sebelumnya — ${rm.name} (${rm.id}, BB ${r.bb} kg, TD ${r.sistolik || "-"}/${r.diastolik || "-"})`);
+        continue;
+      }
+      lastPersonSig.set(rm.id, metricSig);
+      cleanRecords.push({ monthId, date: dateIso, sheetName: sn, rm, rawRow: r, matchReason: m.matchReason });
+      kept++;
+    }
+    monthSummaries.push({ sn, monthId, status: "ok", note: `${kept} santri RM valid`, kept, noData: noDataCnt, cloned, nonRm });
+  }
+
+  return {
+    startMonth: lo,
+    endMonth: hi,
+    targetMonths: targetSheets.map(x => x.monthId),
+    monthSummaries,
+    cleanRecords,
+    clonedDetails,
+    nonRmNames: Array.from(nonRmNames.entries()).sort((a, b) => b[1] - a[1]),
+    totalRawNamed,
+    totalNoData,
+    uniqueRmCount: new Set(cleanRecords.map(x => x.rm.id)).size
+  };
 }
 
 // ==================== CONTROLLER ====================
@@ -977,6 +1126,10 @@ export function createImtController(deps) {
     editingId: null,
     previewRecordId: null,
     importDraftRows: [],
+    importMode: "single",        // 'single' | 'multi' (Multi-Bulan Rentang Jan-Agu)
+    importMultiStart: "2026-01",
+    importMultiEnd: "2026-08",
+    importMultiPlan: null,
     saving: false,
     unsub: null
   };
@@ -2503,6 +2656,10 @@ export function createImtController(deps) {
     imtState.importWorkbook = null;
     imtState.importSourceName = "";
     imtState.importLastMatrix = null;
+    imtState.importMode = "single";
+    imtState.importMultiStart = "2026-01";
+    imtState.importMultiEnd = "2026-08";
+    imtState.importMultiPlan = null;
     document.getElementById("imtImportDate").value = getState().todayIso;
     document.getElementById("imtImportPeriod").value = "bulanan";
     const fileEl = document.getElementById("imtImportFile");
@@ -2513,6 +2670,110 @@ export function createImtController(deps) {
     document.getElementById("imtImportPreview").innerHTML = "";
     document.getElementById("btnCommitImtImport").classList.add("hidden");
     document.getElementById("modalImtImport").classList.remove("hidden");
+  }
+
+  function setImportMode(mode) {
+    imtState.importMode = mode === "multi" ? "multi" : "single";
+    if (imtState.importMode === "multi") {
+      runMultiMonthPreview();
+    } else if (imtState.importWorkbook) {
+      const sel = document.getElementById("imtImportSheetSelect");
+      selectImportSheet(sel?.value || imtState.importWorkbook.SheetNames[0]);
+    }
+  }
+
+  function setImportRange(startM, endM) {
+    imtState.importMultiStart = startM || "2026-01";
+    imtState.importMultiEnd = endM || "2026-08";
+    runMultiMonthPreview();
+  }
+
+  function runMultiMonthPreview() {
+    const wb = imtState.importWorkbook;
+    const XLSXLib = window.XLSX;
+    const box = document.getElementById("imtImportPreview");
+    const btn = document.getElementById("btnCommitImtImport");
+    if (!wb || !XLSXLib || !box) return;
+
+    const allRm = getAllRekamMedisPatients();
+    const plan = parseImtMultiMonthWorkbook(wb, XLSXLib, allRm, imtState.importMultiStart, imtState.importMultiEnd);
+    imtState.importMultiPlan = plan;
+
+    const totalCloned = plan.monthSummaries.reduce((a, m) => a + m.cloned, 0);
+    const totalNonRm = plan.monthSummaries.reduce((a, m) => a + m.nonRm, 0);
+    const monthOpts = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, "0")}`);
+
+    box.innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;">
+        <button type="button" class="chip active" onclick="app.setImtImportMode('multi')">📚 Impor Multi-Bulan (Sortir Kembar &amp; RM Ketat)</button>
+        <button type="button" class="chip" onclick="app.setImtImportMode('single')">📄 Pilih 1 Sheet Saja</button>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 10px;">
+        <strong style="font-size:12px;">📅 Rentang Bulan:</strong>
+        <select class="select-input" style="width:auto;" onchange="app.setImtImportRange(this.value, '${esc(plan.endMonth)}')">
+          ${monthOpts.map(m => `<option value="${m}" ${m === plan.startMonth ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`).join("")}
+        </select>
+        <span class="muted-sm"><strong>s/d</strong></span>
+        <select class="select-input" style="width:auto;" onchange="app.setImtImportRange('${esc(plan.startMonth)}', this.value)">
+          ${monthOpts.map(m => `<option value="${m}" ${m === plan.endMonth ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`).join("")}
+        </select>
+      </div>
+
+      <div class="info-strip-soap" style="margin-bottom:10px;background:#ECFDF5;border-color:#A7F3D0;">
+        <strong>✅ Hasil Sortir Ketat (${esc(fmtRangeLabel(plan.startMonth, plan.endMonth))}):</strong>
+        <div class="muted-sm" style="margin-top:3px;">
+          <strong>${plan.cleanRecords.length} pemeriksaan bersih</strong> (${plan.uniqueRmCount} santri cocok RM resmi) •
+          Dibuang: <strong>${plan.totalNoData}</strong> tanpa data • <strong>${totalCloned}</strong> kembar/copas • <strong>${totalNonRm}</strong> tidak ada di RM resmi
+        </div>
+      </div>
+
+      <div class="table-scroll" style="max-height:260px;">
+        <table class="raker-table" style="min-width:560px;font-size:11.5px;">
+          <thead>
+            <tr><th>Sheet</th><th>Status Sortir</th><th class="num">Masuk RM</th><th class="num">Tanpa Data</th><th class="num">Kembar</th><th class="num">Non-RM</th></tr>
+          </thead>
+          <tbody>
+            ${plan.monthSummaries.map(m => `
+              <tr style="${m.kept > 0 ? "" : "opacity:0.6;background:#F8FAFC;"}">
+                <td><strong>${esc(m.sn)}</strong></td>
+                <td>${esc(m.note)}</td>
+                <td class="num mono"><strong style="color:${m.kept > 0 ? "#059669" : "#64748B"};">${m.kept}</strong></td>
+                <td class="num mono">${m.noData}</td>
+                <td class="num mono" style="color:${m.cloned > 0 ? "#B45309" : "#64748B"};">${m.cloned}</td>
+                <td class="num mono" style="color:${m.nonRm > 0 ? "#DC2626" : "#64748B"};">${m.nonRm}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+
+      ${plan.clonedDetails.length ? `
+        <details style="margin-top:8px;">
+          <summary class="muted-sm" style="cursor:pointer;font-weight:600;color:#92400E;">🧹 ${plan.clonedDetails.length} data kembar/salinan identik otomatis dibuang (klik rincian)</summary>
+          <ul class="muted-sm" style="margin:4px 0 0 18px;font-size:11px;">
+            ${plan.clonedDetails.map(d => `<li>${esc(d)}</li>`).join("")}
+          </ul>
+        </details>
+      ` : ""}
+
+      ${plan.nonRmNames.length ? `
+        <details style="margin-top:6px;">
+          <summary class="muted-sm" style="cursor:pointer;font-weight:600;color:#991B1B;">⚠️ ${plan.nonRmNames.length} nama tidak terdaftar di Rekam Medis resmi (dilewati otomatis)</summary>
+          <ul class="muted-sm" style="margin:4px 0 0 18px;font-size:11px;">
+            ${plan.nonRmNames.map(([nm, cnt]) => `<li><strong>${esc(nm)}</strong> (${cnt} bulan)</li>`).join("")}
+          </ul>
+        </details>
+      ` : ""}
+    `;
+
+    if (btn) {
+      btn.classList.remove("hidden");
+      btn.disabled = plan.cleanRecords.length === 0;
+      btn.textContent = plan.cleanRecords.length > 0
+        ? `☁️ Simpan ${plan.cleanRecords.length} Data Bersih (${esc(fmtRangeLabel(plan.startMonth, plan.endMonth))}) ke Cloud`
+        : "Tidak Ada Data Cocok RM";
+    }
   }
 
   function processParsedImportRows(rows, sourceLabel = "") {
@@ -2629,8 +2890,18 @@ export function createImtController(deps) {
               wrap.classList.add("hidden");
             }
           }
-          showToast(`📊 File Excel "${fname}" terbaca — otomatis mensortir ke Rekam Medis...`);
-          selectImportSheet(bestSheet);
+          const multi2026Count = names.filter(n => /2026/.test(n)).length;
+          if (multi2026Count >= 3) {
+            imtState.importMode = "multi";
+            imtState.importMultiStart = "2026-01";
+            imtState.importMultiEnd = "2026-08";
+            showToast(`📊 File multi-bulan "${fname}" terbaca — otomatis sortir Jan–Agu 2026, buang kembar & cocokkan RM!`);
+            runMultiMonthPreview();
+          } else {
+            imtState.importMode = "single";
+            showToast(`📊 File Excel "${fname}" terbaca — otomatis mensortir ke Rekam Medis...`);
+            selectImportSheet(bestSheet);
+          }
         } catch (err) {
           console.error("Excel parse error:", err);
           showToast("❌ Gagal membaca file Excel: " + err.message);
@@ -2845,7 +3116,123 @@ export function createImtController(deps) {
   }
 
   async function commitImport() {
-    if (!canWriteClinical() || imtState.importDraftRows.length === 0) return;
+    if (!canWriteClinical()) return;
+    if (imtState.importMode === "multi" && imtState.importMultiPlan) {
+      const plan = imtState.importMultiPlan;
+      if (!plan.cleanRecords.length) {
+        showToast("⚠️ Tidak ada data cocok RM untuk disimpan.");
+        return;
+      }
+      const btn = document.getElementById("btnCommitImtImport");
+      btn.disabled = true;
+      try {
+        const email = getState().profile?.email || "petugas@gsm";
+        const nowIso = new Date().toISOString();
+        const ops = [];
+
+        // Build canonical new records first so we know exact IDs and preserve createdBy on updates!
+        const cloudById = new Map(imtState.cloudRecords.map(r => [r.id, r]));
+        const newIdSet = new Set();
+        const setOps = [];
+
+        for (const item of plan.cleanRecords) {
+          const { rm, rawRow, date, monthId } = item;
+          const g = rm.gender === "P" ? "P" : "L";
+          const age = resolvePatientAgeYears(rm, date);
+          const rmRole = inferPondokRole(rm);
+          const cls = rawRow.tb != null
+            ? classifyImt({ bb: rawRow.bb, tb: rawRow.tb, gender: g, ageYears: age, kelompok: rmRole })
+            : { imt: null, category: "Menunggu TB", standardUsed: "IMT Dewasa" };
+          const flags = evaluateImtFlags({ ...rawRow, gender: g, ageYears: age });
+          const id = buildDeterministicImtId(date, rm.id, rm.name);
+          const prevCloud = cloudById.get(id);
+          newIdSet.add(id);
+          setOps.push({
+            type: "set",
+            id,
+            data: {
+              id, date, monthId, periodType: "bulanan",
+              kelompok: rmRole,
+              patientId: rm.id,
+              patientName: rm.name.slice(0, 120),
+              gender: g,
+              ageYears: age ?? null,
+              bb: rawRow.bb,
+              tb: rawRow.tb ?? null,
+              lp: rawRow.lp ?? null,
+              sistolik: rawRow.sistolik ?? null,
+              diastolik: rawRow.diastolik ?? null,
+              nadi: rawRow.nadi ?? null,
+              suhu: rawRow.suhu ?? null,
+              imt: cls.imt ?? null,
+              imtCategory: cls.category,
+              standardUsed: cls.standardUsed,
+              flags,
+              note: `Impor bersih ${item.sheetName}`,
+              waliHp: rm.biodata?.waliHp || prevCloud?.waliHp || "",
+              createdBy: prevCloud?.createdBy || email,
+              updatedAt: nowIso,
+              updatedBy: email
+            }
+          });
+        }
+
+        // Clean any old/cloned Cloud & Archive records inside [startMonth..endMonth] that are NOT in newIdSet (e.g. old cloned Feb 2026 or stale IDs!)
+        const targetMonthsSet = new Set(plan.targetMonths);
+        const importedRmIds = new Set(plan.cleanRecords.map(x => x.rm.id));
+        if (isAdmin()) {
+          imtState.cloudRecords.forEach(c => {
+            if (newIdSet.has(c.id)) return;
+            const cm = c.monthId || (c.date || "").slice(0, 7);
+            if (!targetMonthsSet.has(cm)) return;
+            if (importedRmIds.has(c.patientId) || /^imt-260[1-8]-/i.test(c.id)) {
+              ops.push({ type: "del", id: c.id });
+            }
+          });
+        }
+        (window.GSM_IMT_ARCHIVE_2026?.records || []).forEach(a => {
+          const am = a.monthId || (a.date || "").slice(0, 7);
+          if (targetMonthsSet.has(am)) markImtArchiveDeleted(a.id);
+        });
+        ops.push(...setOps);
+
+        for (let i = 0; i < ops.length; i += 400) {
+          const batch = writeBatch(db);
+          ops.slice(i, i + 400).forEach(op => {
+            if (op.type === "del") batch.delete(doc(db, "imtRecords", op.id));
+            else batch.set(doc(db, "imtRecords", op.id), op.data);
+          });
+          await batch.commit();
+        }
+        if (typeof writeAuditLog === "function") {
+          writeAuditLog({
+            entity: "imt",
+            docId: `import-multi-${plan.startMonth}-${plan.endMonth}`,
+            action: "import",
+            summary: `Impor Multi-Bulan Antropometri (${plan.startMonth}..${plan.endMonth}): ${plan.cleanRecords.length} catatan bersih (${plan.uniqueRmCount} santri RM)`,
+            before: null,
+            after: { count: plan.cleanRecords.length, uniqueRm: plan.uniqueRmCount, startMonth: plan.startMonth, endMonth: plan.endMonth }
+          });
+        }
+        imtState.startMonth = plan.startMonth;
+        imtState.endMonth = plan.endMonth;
+        imtState.selectedMonth = plan.endMonth;
+        imtState.monthAutoPicked = true;
+        imtState.importMultiPlan = null;
+        imtState.importWorkbook = null;
+        closeModal("modalImtImport");
+        rebuildMergedRecords();
+        render();
+        showToast(`✅ ${plan.cleanRecords.length} data bersih (${plan.uniqueRmCount} santri RM, ${fmtRangeLabel(plan.startMonth, plan.endMonth)}) tersimpan ke Cloud!`);
+      } catch (err) {
+        console.error("Multi-month Antropometri commit error:", err);
+        showToast("❌ Gagal menyimpan impor multi-bulan: " + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (imtState.importDraftRows.length === 0) return;
     const activeRows = imtState.importDraftRows.filter(r => !r.skipRow && r.patientId);
     if (activeRows.length === 0) {
       showToast("⚠️ Tidak ada baris cocok RM untuk disimpan.");
@@ -3068,6 +3455,8 @@ export function createImtController(deps) {
     openImportModal,
     handleImportFile,
     selectImportSheet,
+    setImportMode,
+    setImportRange,
     refreshImportDate,
     assignImportRm,
     toggleSkipImportRow,
