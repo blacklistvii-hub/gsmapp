@@ -45,7 +45,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=82";
+} from "./raker.js?v=89";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -74,7 +74,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=87";
+import { createImtController } from "./imt-ui.js?v=89";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
@@ -5058,10 +5058,10 @@ async function updatePatientMeta(patientId, field, value) {
       // otherwise sync group directly to the chosen Status Peran
       const existingGrp = String(existingLive?.group || "").trim();
       const keepUnitGrp = /^Santri\s+(Belajar|Khidmat|Profesional)$/i.test(cleanPr) &&
-        /^(Maryam College|Maryam Kids|Ashqaf|Ashqaf Junior|Khusnul Khotimah)$/i.test(existingGrp);
+        /^(Maryam College|Maryam Kids|Ashqaf|Ashqaf Millenial|Ashqaf Cheng Ho|Ashqaf Junior|Khusnul Khotimah)$/i.test(existingGrp);
       if (!keepUnitGrp) patch.group = cleanPr;
       if (cleanPr === "Maryam College" || cleanPr === "Maryam Kids") patch.gender = "P";
-      else if (cleanPr === "Ashqaf" || cleanPr === "Ashqaf Junior") patch.gender = "L";
+      else if (cleanPr === "Ashqaf" || cleanPr === "Ashqaf Millenial" || cleanPr === "Ashqaf Cheng Ho" || cleanPr === "Ashqaf Junior") patch.gender = "L";
     }
     if (existingLive) {
       await setDoc(doc(db, "patients", patientId), patch, { merge: true });
@@ -7296,7 +7296,7 @@ function onNewPatientGroupChange() {
   }
   if (genderEl) {
     if (grp === "Maryam College" || grp === "Maryam Kids") genderEl.value = "P";
-    else if (grp === "Ashqaf" || grp === "Ashqaf Junior") genderEl.value = "L";
+    else if (grp === "Ashqaf" || grp === "Ashqaf Millenial" || grp === "Ashqaf Cheng Ho" || grp === "Ashqaf Junior") genderEl.value = "L";
   }
 }
 
@@ -7519,7 +7519,7 @@ function onEditIdentityRoleChange() {
   }
   if (genderEl) {
     if (grp === "Maryam College" || grp === "Maryam Kids") genderEl.value = "P";
-    else if (grp === "Ashqaf" || grp === "Ashqaf Junior") genderEl.value = "L";
+    else if (grp === "Ashqaf" || grp === "Ashqaf Millenial" || grp === "Ashqaf Cheng Ho" || grp === "Ashqaf Junior") genderEl.value = "L";
   }
 }
 

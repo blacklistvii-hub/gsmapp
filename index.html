@@ -2372,8 +2372,8 @@
             <label>Kelompok / Unit *</label>
             <input type="text" id="imtKelompok" list="imtKelompokDatalist" required maxlength="80" placeholder="Contoh: Cheng Ho / Maryam College" oninput="app.updateImtLivePreview()" />
             <datalist id="imtKelompokDatalist">
-              <option value="Ashqaf"></option>
-              <option value="Ashqaf Junior"></option>
+              <option value="Ashqaf Millenial"></option>
+              <option value="Ashqaf Cheng Ho"></option>
               <option value="Maryam College"></option>
               <option value="Maryam Kids"></option>
               <option value="Baby Tahfidz"></option>
@@ -2491,7 +2491,7 @@
         <button class="close-x" onclick="app.closeModal('modalImtImport')">×</button>
       </div>
       <div class="modal-body">
-        <div class="two-col">
+        <div class="three-col">
           <div class="form-group">
             <label>Tanggal Cek *</label>
             <input type="date" id="imtImportDate" onchange="app.refreshImtImportDate()" />
@@ -2501,6 +2501,18 @@
             <select id="imtImportPeriod">
               <option value="bulanan">📅 Cek Bulanan</option>
               <option value="pekanan">📆 Cek Pekanan</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Cabang / Unit Default</label>
+            <select id="imtImportUnit">
+              <option value="Ashqaf Cheng Ho">🏛️ Ashqaf Cheng Ho</option>
+              <option value="Ashqaf Millenial">🏛️ Ashqaf Millenial</option>
+              <option value="Maryam College">🏛️ Maryam College</option>
+              <option value="Maryam Kids">🏛️ Maryam Kids</option>
+              <option value="Baby Tahfidz">🏛️ Baby Tahfidz</option>
+              <option value="Khusnul Khotimah">🏛️ Khusnul Khotimah</option>
+              <option value="Pengurus">👔 Pengurus</option>
             </select>
           </div>
         </div>
@@ -3310,6 +3322,6 @@
   <!-- Local SheetJS library for native offline .xlsx/.xls Excel reading -->
   <script src="vendor/xlsx.full.min.js?v=79" defer></script>
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=88"></script>
+  <script type="module" src="app.js?v=89"></script>
 </body>
 </html>

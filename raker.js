@@ -330,6 +330,44 @@ export const PERAN_PONDOK_DIVISI_OPTIONS = [
   "Divisi Humas"
 ];
 
+export const ASHQAF_CHENG_HO_RM_IDS = new Set([
+  "GSM-RM-089", // Anton Sulistio
+  "GSM-RM-109", // Reno Asbullah
+  "GSM-RM-110", // Nasrel Ar-Rijal Sa'ad
+  "GSM-RM-112", // Andi Muhammad Ghalib
+  "GSM-RM-114", // Zulkhairi Pratama (Tama)
+  "GSM-RM-116", // M. Abidzar Al-Ghifari
+  "GSM-RM-121", // M. Syawal Ikram
+  "GSM-RM-125", // Muhammad Rezaldy
+  "GSM-RM-126", // Gavin Aprilio Adestra
+  "GSM-RM-127", // Nurul Hidayat (Dayat)
+  "GSM-RM-128", // Alfino Fahriza
+  "GSM-RM-129", // Muhammad Fikri Ali
+  "GSM-RM-130", // Rangga Kurniawan
+  "GSM-RM-131", // Ilham Maulana
+  "GSM-RM-132", // Miqdad Ghaffari
+  "GSM-RM-133", // Abdul Yunus Ya'Pendi
+  "GSM-RM-134", // Abang Muhammad Bradja Kusuma Negara
+  "GSM-RM-135", // Muh. Alif Zamzami
+  "GSM-RM-137", // Andika Pratama
+  "GSM-RM-138", // Muhammad Nabhan Zulfadhli
+  "GSM-RM-139", // Rafa Royyan Ramadhan
+  "GSM-RM-140", // Habibi Fara Pratama
+  "GSM-RM-141", // Muhammad Fauzan Adhim
+  "GSM-RM-142", // Muhammad Nabil Hunaifi
+  "GSM-RM-143", // Muhammad Daffa
+  "GSM-RM-144", // Barkah Fajar Sya'ban
+  "GSM-RM-145", // Arsyad Assidiq
+  "GSM-RM-146", // Supianto
+  "GSM-RM-147", // Hendrawan
+  "GSM-2601-02" // Muhammad Al Fatih
+]);
+
+export const ASHQAF_MILLENIAL_OVERRIDE_RM_IDS = new Set([
+  "GSM-RM-113", // Nur Hisyam Ar-rofiq (terdata di Ashqaf Millenial)
+  "GSM-RM-118"  // M. Surya Alamsyah (terdata di Ashqaf Millenial)
+]);
+
 export const PONDOK_ROLES = [
   "Santri Belajar",
   "Santri Khidmat",
@@ -343,8 +381,8 @@ export const PONDOK_ROLES = [
   "Madrasah Baitullah Generation",
   "Maryam College",
   "Maryam Kids",
-  "Ashqaf",
-  "Ashqaf Junior",
+  "Ashqaf Millenial",
+  "Ashqaf Cheng Ho",
   "Khusnul Khotimah",
   "Baby Tahfidz",
   "Auladul Jannah & SD",
@@ -399,12 +437,31 @@ export function inferPeranDivisi(p) {
   return "";
 }
 
+export function inferAshqafUnit(p) {
+  const pid = String(p?.id || "").trim();
+  if (ASHQAF_MILLENIAL_OVERRIDE_RM_IDS.has(pid)) return "Ashqaf Millenial";
+  if (ASHQAF_CHENG_HO_RM_IDS.has(pid)) return "Ashqaf Cheng Ho";
+  const merged = Array.isArray(p?._mergedIds) ? p._mergedIds : [];
+  if (merged.some(id => ASHQAF_MILLENIAL_OVERRIDE_RM_IDS.has(id))) return "Ashqaf Millenial";
+  if (merged.some(id => ASHQAF_CHENG_HO_RM_IDS.has(id))) return "Ashqaf Cheng Ho";
+  const txt = `${p?.pondokRole || ""} ${p?.group || ""} ${p?.divisi || ""}`.toLowerCase();
+  if (/cheng\s*ho|ashqaf\s+junior|lembar\s*2/i.test(txt)) return "Ashqaf Cheng Ho";
+  if (/ashqaf/i.test(txt)) return "Ashqaf Millenial";
+  return "";
+}
+
 export function inferPondokRole(p) {
-  if (p?.pondokRole && PONDOK_ROLES.includes(p.pondokRole)) return p.pondokRole;
+  const pid = String(p?.id || "").trim();
+  const rawPr = String(p?.pondokRole || "").trim();
+  if (rawPr && PONDOK_ROLES.includes(rawPr) && rawPr !== "Ashqaf Millenial" && rawPr !== "Ashqaf Cheng Ho") {
+    return rawPr;
+  }
+  const ashqafBranch = inferAshqafUnit(p);
+  if (ashqafBranch) return ashqafBranch;
   const grp = String(p?.group || "").trim();
   const explicitSantri = p?.roleType === "santri";
   if (PONDOK_ROLES.includes(grp) && !(explicitSantri && /pengurus|wakil|ketua\s+divisi|staff\s+kepengasuhan/i.test(grp))) return grp;
-  const txt = `${grp} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
+  const txt = `${rawPr} ${grp} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
   if (/wakil\s+wakil\s+pengasuh|wwp\b/i.test(txt)) return "Wakil Wakil Pengasuh";
   if (/wakil\s+pengasuh/i.test(txt)) return "Wakil Pengasuh";
   if (/staff\s+kepengasuhan|staf\s+kepengasuhan/i.test(txt)) return "Staff Kepengasuhan";
@@ -416,11 +473,11 @@ export function inferPondokRole(p) {
   if (/auladul|aulaadul/i.test(txt)) return "Auladul Jannah";
   if (/maryam\s+kids|\bmk\s*akt/i.test(txt)) return "Maryam Kids";
   if (/maryam\s+college/i.test(txt)) return "Maryam College";
-  if (/ashqaf\s+junior/i.test(txt)) return "Ashqaf Junior";
-  if (/ashqaf/i.test(txt)) return "Ashqaf";
+  if (/cheng\s*ho|ashqaf\s+junior/i.test(txt)) return "Ashqaf Cheng Ho";
+  if (/ashqaf/i.test(txt)) return "Ashqaf Millenial";
   if (/\bsd\b/i.test(txt)) return "Auladul Jannah & SD";
   if (/baby|bbt/i.test(txt)) return "Baby Tahfidz";
-  return inferPatientGender(p) === "L" ? "Ashqaf" : "Maryam College";
+  return inferPatientGender(p) === "L" ? "Ashqaf Millenial" : "Maryam College";
 }
 
 export function inferPatientRole(p) {
@@ -456,7 +513,7 @@ export function classifyRakerUnit(p) {
   if (pr === "Pengurus" || pr === "Staff Kepengasuhan" || pr === "Keluarga / Umum") return "Pengurus";
   if (pr === "Baby Tahfidz" || pr === "Auladul Jannah & SD" || pr === "Auladul Jannah" || pr === "Madrasah Baitullah Generation") return "Baby, Auladul & SD";
   if (pr === "Maryam College" || pr === "Maryam Kids") return "Maryam College";
-  if (pr === "Ashqaf" || pr === "Ashqaf Junior") return "Ashqaf Millenial";
+  if (pr === "Ashqaf" || pr === "Ashqaf Millenial" || pr === "Ashqaf Cheng Ho" || pr === "Ashqaf Junior") return "Ashqaf Millenial";
   // For Santri Belajar / Santri Khidmat / Santri Profesional: inspect divisi/group/gender
   if (/baby\s+tahfidz|\bbbt\b|auladul|madrasah\s+baitullah/i.test(txt)) return "Baby, Auladul & SD";
   if (/maryam/i.test(txt)) return "Maryam College";

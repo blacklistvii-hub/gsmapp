@@ -10,10 +10,11 @@ import {
   PERAN_PONDOK_DIVISI_OPTIONS,
   isPengurusStatusPeran,
   inferPondokRole,
+  inferAshqafUnit,
   inferPatientRole,
   inferStatusPeran,
   inferPeranDivisi
-} from "./raker.js?v=82";
+} from "./raker.js?v=89";
 
 // WHO 2006 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age Balita (0..4 thn)
 // Format per usia (tahun): [sdMinus3, sdMinus2, sdPlus1, sdPlus2, sdPlus3]
@@ -115,7 +116,7 @@ function parseDecimalInput(raw) {
 }
 
 function isPediatricKelompok(kelompok) {
-  return /^(ashqaf|ashqaf junior|maryam kids|baby tahfidz|auladul|cheng ho|madrasah)/i.test(String(kelompok || "").trim());
+  return /^(ashqaf|ashqaf\s+cheng\s*ho|ashqaf\s+mill?enial|ashqaf\s+junior|maryam\s+kids|baby\s+tahfidz|auladul|cheng\s*ho|madrasah)/i.test(String(kelompok || "").trim());
 }
 
 export function decodeNikDob(nik) {
@@ -1134,12 +1135,18 @@ export function createImtController(deps) {
     unsub: null
   };
 
-  function normalizeLegacyKelompok(rawKel) {
+  function normalizeLegacyKelompok(rawKel, rawName = "", rawNote = "") {
     const s = String(rawKel || "").trim();
-    if (!s) return "Ashqaf";
+    const ctxTxt = `${s} ${rawNote || ""}`.toLowerCase();
+    // Known Cheng Ho santri not yet in master RM (e.g. Omar, Galih, Rikza, Abdillah Hafidz, Muhammad Abdullah)
+    if (/^(omar|umar|galih|rikza|abdillah\s*hafidz|muhammad\s*abdullah|abdullah)$/i.test(String(rawName || "").trim())) {
+      return "Ashqaf Cheng Ho";
+    }
+    if (/cheng\s*ho|junior|lembar\s*2/i.test(ctxTxt)) return "Ashqaf Cheng Ho";
+    if (!s) return "Ashqaf Millenial";
+    if (s === "Ashqaf") return "Ashqaf Millenial";
     if (PONDOK_ROLES.includes(s)) return s;
-    if (/junior|lembar\s*2/i.test(s)) return "Ashqaf Junior";
-    if (/ashqaf|cheng\s*ho|lembar\s*1/i.test(s)) return "Ashqaf";
+    if (/ashqaf|lembar\s*1/i.test(s)) return "Ashqaf Millenial";
     if (/maryam\s*kids/i.test(s)) return "Maryam Kids";
     if (/maryam/i.test(s)) return "Maryam College";
     if (/baby/i.test(s)) return "Baby Tahfidz";
@@ -1191,10 +1198,14 @@ export function createImtController(deps) {
 
   function enrichWithLiveRm(rawRec, allRm, rmById) {
     const { rm, remapped } = resolveCanonicalRmForImt(rawRec, allRm, rmById);
+    const ashqafBranch = rm ? inferAshqafUnit(rm) : "";
     const kelompok = rm
-      ? inferPondokRole(rm)
-      : normalizeLegacyKelompok(rawRec.kelompok);
-    const rmDivisi = (rm?.divisi || rawRec.divisi || "").trim();
+      ? (ashqafBranch || inferPondokRole(rm))
+      : normalizeLegacyKelompok(rawRec.kelompok, rawRec.patientName, rawRec.note);
+    const rawDivTrim = (rm?.divisi || rawRec.divisi || "").trim();
+    const rmDivisi = (ashqafBranch === "Ashqaf Cheng Ho" && /^ashqaf(\s+mill?enial|\s+junior)?$/i.test(rawDivTrim))
+      ? "Ashqaf Cheng Ho"
+      : ((ashqafBranch === "Ashqaf Millenial" && /^ashqaf\s+junior$/i.test(rawDivTrim)) ? "Ashqaf Millenial" : rawDivTrim);
     const waliHp = (rawRec.waliHp && rawRec.waliHp.trim())
       ? rawRec.waliHp.trim()
       : (rm?.biodata?.waliHp || "");
@@ -1216,8 +1227,9 @@ export function createImtController(deps) {
     }
     const rmRoleType = rm ? inferPatientRole(rm) : (isPengurusStatusPeran(kelompok) ? "pengurus" : "santri");
     const rmStatusPeran = rm ? inferStatusPeran(rm) : (STATUS_PERAN_OPTIONS.includes(kelompok) ? kelompok : "");
-    const rmGroup = String(rm?.group || "").trim();
+    const rmGroup = ashqafBranch || String(rm?.group || "").trim();
     const rmNormDivisi = inferPeranDivisi({ divisi: rmDivisi, group: rmGroup });
+    const kelompokChanged = String(rawRec.kelompok || "").trim() !== String(kelompok || "").trim();
     return {
       ...rawRec,
       patientId: canonicalPatientId,
@@ -1236,7 +1248,7 @@ export function createImtController(deps) {
       _rmStatusPeran: rmStatusPeran,
       _rmGroup: rmGroup,
       _rmNormDivisi: rmNormDivisi,
-      _staleRmFixed: remapped
+      _staleRmFixed: remapped || kelompokChanged
     };
   }
 
@@ -1450,11 +1462,11 @@ export function createImtController(deps) {
     if (flt === "Pengurus") {
       return r._rmRoleType === "pengurus" || /pengurus|ketua\s+divisi|wakil\s+pengasuh|wakil\s+wakil\s+pengasuh|staff\s+kepengasuhan/i.test(hay);
     }
-    if (flt === "Ashqaf Junior") {
-      return /ashqaf\s+junior/i.test(hay);
+    if (flt === "Ashqaf Cheng Ho" || flt === "Ashqaf Junior") {
+      return kel === "Ashqaf Cheng Ho" || /cheng\s*ho|ashqaf\s+junior/i.test(hay);
     }
-    if (flt === "Ashqaf") {
-      return (/ashqaf/i.test(hay)) && !/ashqaf\s+junior/i.test(hay);
+    if (flt === "Ashqaf Millenial" || flt === "Ashqaf") {
+      return (kel === "Ashqaf Millenial" || /ashqaf/i.test(hay)) && !(kel === "Ashqaf Cheng Ho" || /cheng\s*ho|ashqaf\s+junior/i.test(hay));
     }
     if (flt === "Maryam Kids") {
       return /maryam\s+kids/i.test(hay);
@@ -1863,9 +1875,9 @@ export function createImtController(deps) {
 
           <select class="select-input imt-sel" style="min-width:190px;" aria-label="Filter Kelompok atau Status" onchange="app.setImtKelompokFilter(this.value)">
             <option value="semua" ${imtState.filterKelompok === "semua" ? "selected" : ""}>🏛️ Semua Kelompok / Status</option>
-            <optgroup label="Unit Pondok">
-              <option value="Ashqaf" ${imtState.filterKelompok === "Ashqaf" ? "selected" : ""}>Ashqaf (Millenial)</option>
-              <option value="Ashqaf Junior" ${imtState.filterKelompok === "Ashqaf Junior" ? "selected" : ""}>Ashqaf Junior</option>
+            <optgroup label="Unit / Cabang Pondok">
+              <option value="Ashqaf Millenial" ${imtState.filterKelompok === "Ashqaf Millenial" ? "selected" : ""}>Ashqaf Millenial</option>
+              <option value="Ashqaf Cheng Ho" ${imtState.filterKelompok === "Ashqaf Cheng Ho" ? "selected" : ""}>Ashqaf Cheng Ho</option>
               <option value="Maryam College" ${imtState.filterKelompok === "Maryam College" ? "selected" : ""}>Maryam College</option>
               <option value="Maryam Kids" ${imtState.filterKelompok === "Maryam Kids" ? "selected" : ""}>Maryam Kids</option>
               <option value="Baby Tahfidz" ${imtState.filterKelompok === "Baby Tahfidz" ? "selected" : ""}>Baby Tahfidz</option>
@@ -2890,6 +2902,13 @@ export function createImtController(deps) {
               wrap.classList.add("hidden");
             }
           }
+          const unitEl = document.getElementById("imtImportUnit");
+          if (unitEl) {
+            if (/cheng\s*ho|junior/i.test(fname)) unitEl.value = "Ashqaf Cheng Ho";
+            else if (/mill?enial/i.test(fname)) unitEl.value = "Ashqaf Millenial";
+            else if (/maryam\s*kids/i.test(fname)) unitEl.value = "Maryam Kids";
+            else if (/maryam/i.test(fname)) unitEl.value = "Maryam College";
+          }
           const multi2026Count = names.filter(n => /2026/.test(n)).length;
           if (multi2026Count >= 3) {
             imtState.importMode = "multi";
@@ -2932,7 +2951,10 @@ export function createImtController(deps) {
     const m = rmPatient || null;
     const g = m?.gender === "P" || m?.gender === "L" ? m.gender : (rawRow.gender || "L");
     const age = m ? resolvePatientAgeYears(m, date) : null;
-    const rmRole = m ? inferPondokRole(m) : normalizeLegacyKelompok(rawRow.kelompok);
+    const importDefaultUnit = document.getElementById("imtImportUnit")?.value || "";
+    const rmRole = m
+      ? (inferAshqafUnit(m) || inferPondokRole(m))
+      : (importDefaultUnit || normalizeLegacyKelompok(rawRow.kelompok, rawRow.rawSpreadsheetName));
     const cls = rawRow.tb != null
       ? classifyImt({ bb: rawRow.bb, tb: rawRow.tb, gender: g, ageYears: age, kelompok: rmRole })
       : {
@@ -3139,7 +3161,8 @@ export function createImtController(deps) {
           const { rm, rawRow, date, monthId } = item;
           const g = rm.gender === "P" ? "P" : "L";
           const age = resolvePatientAgeYears(rm, date);
-          const rmRole = inferPondokRole(rm);
+          const importDefaultUnit = document.getElementById("imtImportUnit")?.value || "";
+          const rmRole = inferAshqafUnit(rm) || inferPondokRole(rm) || importDefaultUnit;
           const cls = rawRow.tb != null
             ? classifyImt({ bb: rawRow.bb, tb: rawRow.tb, gender: g, ageYears: age, kelompok: rmRole })
             : { imt: null, category: "Menunggu TB", standardUsed: "IMT Dewasa" };
@@ -3331,7 +3354,7 @@ export function createImtController(deps) {
         const dupCloud = rec._dupCloudIds || [rec.id];
         // Update winner doc if its RM ID/name/age changed
         const rawCloud = cloudMap.get(rec.id);
-        if (rawCloud && (rawCloud.patientId !== rec.patientId || rawCloud.patientName !== rec.patientName || rawCloud.ageYears !== rec.ageYears)) {
+        if (rawCloud && (rawCloud.patientId !== rec.patientId || rawCloud.patientName !== rec.patientName || rawCloud.ageYears !== rec.ageYears || rawCloud.kelompok !== rec.kelompok)) {
           const sis = rec.sistolik != null ? Math.round(Number(rec.sistolik)) : null;
           const dia = rec.diastolik != null ? Math.round(Number(rec.diastolik)) : null;
           const validBp = sis != null && dia != null && sis >= 40 && sis <= 300 && dia >= 20 && dia <= 200 && sis > dia;
