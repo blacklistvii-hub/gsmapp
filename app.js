@@ -71,7 +71,7 @@ import {
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
 } from "./clinical-rs.js?v=78";
-import { createFinanceController } from "./finance-ui.js?v=85";
+import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=83";
@@ -8469,6 +8469,7 @@ window.app = {
   copyTelegramReport: () => financeCtrl.copyTelegramReport(),
   openFinanceExcelImportModal: () => financeCtrl.openExcelImportModal(),
   handleFinanceExcelFile: (e) => financeCtrl.handleExcelFile(e),
+  setFinanceExcelMode: (m) => financeCtrl.setExcelImportMode(m),
   toggleFinanceExcelMonth: (m, v) => financeCtrl.toggleExcelMonth(m, v),
   commitFinanceExcelImport: () => financeCtrl.commitExcelImport(),
   openFinanceProductModal: (id) => financeCtrl.openProductModal(id),

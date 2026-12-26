@@ -78,6 +78,7 @@ export function createFinanceController(deps) {
     telegramReportsMeta: [],
     excelImportPlan: null,
     excelImportFileName: "",
+    excelImportMode: "all", // 'all' (Jasa+Produk+Pengeluaran) | 'produk_only' (Khusus Produk, anti-duplikat ketat)
     catalogFilter: "all",
     catalogSearch: "",
     editingSaleId: null,
@@ -1446,15 +1447,25 @@ export function createFinanceController(deps) {
     if (!isAdmin()) return;
     fin.excelImportPlan = null;
     fin.excelImportFileName = "";
+    fin.excelImportMode = "all";
     const fileEl = document.getElementById("finExcelImportFile");
     if (fileEl) fileEl.value = "";
     const prevEl = document.getElementById("finExcelPreviewBox");
     if (prevEl) {
-      prevEl.innerHTML = `<div class="muted-sm" style="padding:14px;text-align:center;">Pilih file <strong>BERKAS RAKER-Laporan Penjualan GSM 2026.xlsx</strong> — sistem otomatis memilih sheet resmi Pimpinan (<code>Rev</code>), melewati duplikat, &amp; menampilkan tabel audit Omzet, Pengeluaran, dan Bagi 3 sebelum disimpan.</div>`;
+      prevEl.innerHTML = `<div class="muted-sm" style="padding:14px;text-align:center;">Pilih file <strong>BERKAS RAKER-Laporan Penjualan GSM 2026.xlsx</strong> — sistem otomatis memilih sheet resmi Pimpinan (<code>Rev</code>), melewati duplikat, &amp; mendukung mode <strong>Semua Data</strong> maupun <strong>Khusus Produk Saja</strong>.</div>`;
     }
     const btn = document.getElementById("btnCommitFinExcel");
     if (btn) btn.classList.add("hidden");
     document.getElementById("modalFinanceExcelImport")?.classList.remove("hidden");
+  }
+
+  function setExcelImportMode(mode) {
+    fin.excelImportMode = mode === "produk_only" ? "produk_only" : "all";
+    renderExcelImportPreview();
+  }
+
+  function makeStrictSaleSig(s) {
+    return `${s.date || ""}|${String(s.itemName || "").toLowerCase().trim()}|${Number(s.qty) || 0}|${Math.round(Number(s.omzet) || 0)}`;
   }
 
   function handleExcelFile(e) {
@@ -1501,21 +1512,66 @@ export function createFinanceController(deps) {
     if (!prevEl || !fin.excelImportPlan) return;
 
     const { months, ignoredSheets } = fin.excelImportPlan;
+    const isProdukOnly = fin.excelImportMode === "produk_only";
+    const existingCloudSigs = new Set(fin.sales.map(makeStrictSaleSig));
     const chosen = months.filter(m => m.selected);
-    const totalSalesRows = chosen.reduce((a, m) => a + m.sales.length, 0);
-    const totalExpRows = chosen.reduce((a, m) => a + m.expenses.length, 0);
-    const grandOmz = chosen.reduce((a, m) => a + m.summary.totalOmzet, 0);
-    const grandBhp = chosen.reduce((a, m) => a + m.summary.pengeluaranJasa, 0);
-    const grandOpr = chosen.reduce((a, m) => a + m.summary.pengeluaranOperasional, 0);
-    const grandNet = chosen.reduce((a, m) => a + m.summary.profitBersih, 0);
+
+    // Compute per-month stats according to active mode ('all' vs 'produk_only' with strict cloud dedup!)
+    const monthView = months.map(m => {
+      if (!isProdukOnly) {
+        return {
+          ...m,
+          effSales: m.sales,
+          effExp: m.expenses,
+          skippedDupCount: 0,
+          effSummary: m.summary
+        };
+      }
+      const seenLocal = new Set();
+      const prodSales = [];
+      let skippedDup = 0;
+      for (const s of m.sales) {
+        if (s.category !== "Produk") continue;
+        const sig = makeStrictSaleSig(s);
+        if (seenLocal.has(sig) || existingCloudSigs.has(sig)) {
+          skippedDup++;
+          continue;
+        }
+        seenLocal.add(sig);
+        prodSales.push(s);
+      }
+      return {
+        ...m,
+        effSales: prodSales,
+        effExp: [],
+        skippedDupCount: skippedDup,
+        effSummary: computeMonthlyFinanceSummary(prodSales, [], m.monthId)
+      };
+    });
+
+    const chosenView = monthView.filter(m => m.selected);
+    const totalSalesRows = chosenView.reduce((a, m) => a + m.effSales.length, 0);
+    const totalExpRows = chosenView.reduce((a, m) => a + m.effExp.length, 0);
+    const totalSkippedDups = chosenView.reduce((a, m) => a + m.skippedDupCount, 0);
+    const grandOmz = chosenView.reduce((a, m) => a + m.effSummary.totalOmzet, 0);
+    const grandModPrd = chosenView.reduce((a, m) => a + m.effSummary.totalModalProduk, 0);
+    const grandBhp = chosenView.reduce((a, m) => a + m.effSummary.pengeluaranJasa, 0);
+    const grandOpr = chosenView.reduce((a, m) => a + m.effSummary.pengeluaranOperasional, 0);
+    const grandNet = chosenView.reduce((a, m) => a + m.effSummary.profitBersih, 0);
     const grandBagi = Math.round(grandNet / 3);
 
     prevEl.innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        <button type="button" class="chip ${!isProdukOnly ? "active" : ""}" onclick="app.setFinanceExcelMode('all')">📋 Semua Data (Jasa + Produk + Pengeluaran)</button>
+        <button type="button" class="chip ${isProdukOnly ? "active" : ""}" onclick="app.setFinanceExcelMode('produk_only')">📦 Khusus Produk Saja (Anti-Duplikat Ketat)</button>
+      </div>
+
       <div class="info-strip-soap" style="margin-bottom:10px;background:#ECFDF5;border-color:#A7F3D0;">
         <strong>📊 File Terbaca: ${esc(fin.excelImportFileName)}</strong>
         <div class="muted-sm" style="margin-top:3px;">
-          Terpilih <strong>${chosen.length} bulan</strong> (${totalSalesRows} penjualan + ${totalExpRows} pengeluaran) •
-          Total Omzet: <strong>${formatRpFinance(grandOmz)}</strong> • Profit Bersih: <strong>${formatRpFinance(grandNet)}</strong> • Bagi 3: <strong>${formatRpFinance(grandBagi)}/pihak</strong>
+          ${isProdukOnly
+            ? `Mode <strong>Khusus Produk</strong>: <strong>${totalSalesRows} transaksi produk baru</strong>${totalSkippedDups > 0 ? ` (${totalSkippedDups} baris identik sudah ada di Cloud &amp; otomatis dilewati)` : " (0 duplikat!)"} • Omzet Produk: <strong>${formatRpFinance(grandOmz)}</strong> • Modal: <strong>${formatRpFinance(grandModPrd)}</strong> • Profit Kotor: <strong>${formatRpFinance(grandNet)}</strong>`
+            : `Terpilih <strong>${chosenView.length} bulan</strong> (${totalSalesRows} penjualan + ${totalExpRows} pengeluaran) • Total Omzet: <strong>${formatRpFinance(grandOmz)}</strong> • Profit Bersih: <strong>${formatRpFinance(grandNet)}</strong> • Bagi 3: <strong>${formatRpFinance(grandBagi)}/pihak</strong>`}
         </div>
       </div>
 
@@ -1526,19 +1582,22 @@ export function createFinanceController(deps) {
               <th style="width:32px;">Pilih</th>
               <th>Bulan &amp; Sheet Dipakai</th>
               <th class="num">Omzet</th>
-              <th class="num">Modal (Jasa/Prd)</th>
-              <th class="num">BHP</th>
-              <th class="num">Operasional</th>
-              <th class="num">Profit Bersih</th>
-              <th class="num">Bagi 3 / Pihak</th>
+              <th class="num">${isProdukOnly ? "Modal Produk" : "Modal (Jasa/Prd)"}</th>
+              ${isProdukOnly ? `<th class="num">Unit</th>` : `<th class="num">BHP</th><th class="num">Operasional</th>`}
+              <th class="num">${isProdukOnly ? "Profit Kotor" : "Profit Bersih"}</th>
+              ${isProdukOnly ? `<th class="num">Status Duplikat</th>` : `<th class="num">Bagi 3 / Pihak</th>`}
             </tr>
           </thead>
           <tbody>
-            ${months.map(m => {
-              const s = m.summary;
-              const cloudTag = (m.existingCloudSales > 0 || m.existingCloudExp > 0)
-                ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;margin-left:4px;">Cloud: ${m.existingCloudSales} jual, ${m.existingCloudExp} keluar (akan diperbarui rapi)</span>`
-                : `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:10px;margin-left:4px;">Baru</span>`;
+            ${monthView.map(m => {
+              const s = m.effSummary;
+              const cloudTag = isProdukOnly
+                ? (m.skippedDupCount > 0
+                    ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;margin-left:4px;">Skip ${m.skippedDupCount} duplikat Cloud</span>`
+                    : `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:10px;margin-left:4px;">✅ 0 Duplikat</span>`)
+                : ((m.existingCloudSales > 0 || m.existingCloudExp > 0)
+                    ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;margin-left:4px;">Cloud: ${m.existingCloudSales} jual, ${m.existingCloudExp} keluar (akan diperbarui rapi)</span>`
+                    : `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:10px;margin-left:4px;">Baru</span>`);
               return `
                 <tr style="${m.selected ? "" : "opacity:0.55;background:#F8FAFC;"}">
                   <td style="text-align:center;">
@@ -1546,14 +1605,17 @@ export function createFinanceController(deps) {
                   </td>
                   <td>
                     <strong>${esc(formatMonthLabel(m.monthId))}</strong> <span class="mono muted-sm">(${esc(m.sheetName)})</span>${cloudTag}
-                    <div class="muted-sm" style="font-size:10.5px;">${esc(m.reason)} • ${m.sales.length} jual, ${m.expenses.length} keluar</div>
+                    <div class="muted-sm" style="font-size:10.5px;">${esc(m.reason)} • ${m.effSales.length} ${isProdukOnly ? "produk" : `jual, ${m.effExp.length} keluar`}</div>
                   </td>
                   <td class="num mono">${formatRpFinance(s.totalOmzet)}</td>
-                  <td class="num mono">${formatRpFinance(s.totalModalJasa)} / ${formatRpFinance(s.totalModalProduk)}</td>
-                  <td class="num mono">${formatRpFinance(s.pengeluaranJasa)}</td>
-                  <td class="num mono">${formatRpFinance(s.pengeluaranOperasional)}</td>
+                  <td class="num mono">${isProdukOnly ? formatRpFinance(s.totalModalProduk) : `${formatRpFinance(s.totalModalJasa)} / ${formatRpFinance(s.totalModalProduk)}`}</td>
+                  ${isProdukOnly
+                    ? `<td class="num mono">${s.totalQtyProduk}</td>`
+                    : `<td class="num mono">${formatRpFinance(s.pengeluaranJasa)}</td><td class="num mono">${formatRpFinance(s.pengeluaranOperasional)}</td>`}
                   <td class="num mono"><strong>${formatRpFinance(s.profitBersih)}</strong></td>
-                  <td class="num mono" style="color:#059669;font-weight:700;">${formatRpFinance(s.bagiPengelola)}</td>
+                  ${isProdukOnly
+                    ? `<td class="num">${m.skippedDupCount > 0 ? `🛡️ ${m.skippedDupCount} diskip` : "✅ Aman"}</td>`
+                    : `<td class="num mono" style="color:#059669;font-weight:700;">${formatRpFinance(s.bagiPengelola)}</td>`}
                 </tr>
               `;
             }).join("")}
@@ -1561,13 +1623,16 @@ export function createFinanceController(deps) {
           <tfoot>
             <tr style="background:#F0FDF4;font-weight:800;">
               <td></td>
-              <td>TOTAL TERPILIH (${chosen.length} bulan)</td>
+              <td>TOTAL TERPILIH (${chosenView.length} bulan)</td>
               <td class="num mono">${formatRpFinance(grandOmz)}</td>
-              <td class="num mono">-</td>
-              <td class="num mono">${formatRpFinance(grandBhp)}</td>
-              <td class="num mono">${formatRpFinance(grandOpr)}</td>
+              <td class="num mono">${isProdukOnly ? formatRpFinance(grandModPrd) : "-"}</td>
+              ${isProdukOnly
+                ? `<td class="num mono">${chosenView.reduce((a, m) => a + m.effSummary.totalQtyProduk, 0)}</td>`
+                : `<td class="num mono">${formatRpFinance(grandBhp)}</td><td class="num mono">${formatRpFinance(grandOpr)}</td>`}
               <td class="num mono">${formatRpFinance(grandNet)}</td>
-              <td class="num mono" style="color:#059669;">${formatRpFinance(grandBagi)}</td>
+              ${isProdukOnly
+                ? `<td class="num">${totalSkippedDups > 0 ? `🛡️ ${totalSkippedDups} diskip` : "✅ Bersih"}</td>`
+                : `<td class="num mono" style="color:#059669;">${formatRpFinance(grandBagi)}</td>`}
             </tr>
           </tfoot>
         </table>
@@ -1584,22 +1649,27 @@ export function createFinanceController(deps) {
     `;
 
     if (btn) {
-      btn.classList.toggle("hidden", chosen.length === 0);
-      btn.textContent = `💾 Simpan ${chosen.length} Bulan (${totalSalesRows} Jual + ${totalExpRows} Keluar) ke Cloud`;
+      btn.classList.toggle("hidden", chosenView.length === 0 || (isProdukOnly && totalSalesRows === 0));
+      btn.textContent = isProdukOnly
+        ? `💾 Simpan ${totalSalesRows} Transaksi Produk ke Cloud (Anti-Duplikat)`
+        : `💾 Simpan ${chosenView.length} Bulan (${totalSalesRows} Jual + ${totalExpRows} Keluar) ke Cloud`;
     }
   }
 
   async function commitExcelImport() {
     if (!isAdmin() || !fin.excelImportPlan) return;
+    const isProdukOnly = fin.excelImportMode === "produk_only";
     const chosen = fin.excelImportPlan.months.filter(m => m.selected);
     if (!chosen.length) {
       showToast("⚠️ Centang minimal 1 bulan untuk disimpan.");
       return;
     }
-    const replaceMonths = chosen.filter(m => m.existingCloudSales > 0 || m.existingCloudExp > 0);
-    const confirmMsg = replaceMonths.length > 0
-      ? `Simpan ${chosen.length} bulan terpilih ke Cloud?\n\nBulan yang sudah ada data di Cloud (${replaceMonths.map(m => formatMonthLabel(m.monthId)).join(", ")}) akan diganti bersih agar tidak ada transaksi ganda. Bulan lain (seperti November/Desember) TIDAK tersentuh.`
-      : `Simpan ${chosen.length} bulan laporan keuangan ke Cloud Firestore?`;
+    const replaceMonths = !isProdukOnly ? chosen.filter(m => m.existingCloudSales > 0 || m.existingCloudExp > 0) : [];
+    const confirmMsg = isProdukOnly
+      ? `Simpan transaksi KHUSUS PRODUK dari ${chosen.length} bulan terpilih ke Cloud?\n\nSistem memakai filter anti-duplikat ketat (tanggal + produk + qty + omzet): transaksi yang sudah ada di Cloud otomatis dilewati dan data Jasa/Pengeluaran TIDAK disentuh.`
+      : (replaceMonths.length > 0
+          ? `Simpan ${chosen.length} bulan terpilih ke Cloud?\n\nBulan yang sudah ada data di Cloud (${replaceMonths.map(m => formatMonthLabel(m.monthId)).join(", ")}) akan diganti bersih agar tidak ada transaksi ganda. Bulan lain (seperti November/Desember) TIDAK tersentuh.`
+          : `Simpan ${chosen.length} bulan laporan keuangan ke Cloud Firestore?`);
     if (!confirm(confirmMsg)) return;
 
     const btn = document.getElementById("btnCommitFinExcel");
@@ -1609,23 +1679,34 @@ export function createFinanceController(deps) {
       const email = getState().profile?.email || "admin@gsm";
       const nowIso = new Date().toISOString();
       const chosenIds = new Set(chosen.map(m => m.monthId));
+      const existingCloudSigs = new Set(fin.sales.map(makeStrictSaleSig));
+      const seenLocalSigs = new Set();
       const ops = [];
 
-      // 1. Clean existing docs ONLY for the explicitly selected months (prevents ANY duplication)
-      fin.sales.forEach(s => {
-        const m = s.monthId || (s.date || "").slice(0, 7);
-        if (chosenIds.has(m)) ops.push({ type: "del", col: "financeSales", id: s.id });
-      });
-      fin.expenses.forEach(x => {
-        const m = x.monthId || (x.date || "").slice(0, 7);
-        if (chosenIds.has(m)) ops.push({ type: "del", col: "financeExpenses", id: x.id });
-      });
+      // 1. In 'all' mode, clean existing docs ONLY for the explicitly selected months (prevents ANY duplication)
+      // In 'produk_only' mode, NEVER delete existing Cloud records — append strictly non-duplicate Produk rows only!
+      if (!isProdukOnly) {
+        fin.sales.forEach(s => {
+          const m = s.monthId || (s.date || "").slice(0, 7);
+          if (chosenIds.has(m)) ops.push({ type: "del", col: "financeSales", id: s.id });
+        });
+        fin.expenses.forEach(x => {
+          const m = x.monthId || (x.date || "").slice(0, 7);
+          if (chosenIds.has(m)) ops.push({ type: "del", col: "financeExpenses", id: x.id });
+        });
+      }
 
       // 2. Write verified sales & expenses
       let totalSales = 0;
       let totalExp = 0;
       for (const m of chosen) {
         for (const s of m.sales) {
+          if (isProdukOnly) {
+            if (s.category !== "Produk") continue;
+            const sig = makeStrictSaleSig(s);
+            if (existingCloudSigs.has(sig) || seenLocalSigs.has(sig)) continue;
+            seenLocalSigs.add(sig);
+          }
           ops.push({
             type: "set",
             col: "financeSales",
@@ -1652,23 +1733,25 @@ export function createFinanceController(deps) {
           });
           totalSales++;
         }
-        for (const x of m.expenses) {
-          const payload = {
-            id: x.id,
-            date: x.date,
-            monthId: x.monthId,
-            type: x.type,
-            description: x.description,
-            hasNota: Boolean(x.hasNota),
-            amount: x.amount,
-            note: x.note || "",
-            createdBy: email,
-            updatedAt: nowIso,
-            updatedBy: email
-          };
-          if (x.type === "operasional" && x.subCategory) payload.subCategory = x.subCategory;
-          ops.push({ type: "set", col: "financeExpenses", id: x.id, data: payload });
-          totalExp++;
+        if (!isProdukOnly) {
+          for (const x of m.expenses) {
+            const payload = {
+              id: x.id,
+              date: x.date,
+              monthId: x.monthId,
+              type: x.type,
+              description: x.description,
+              hasNota: Boolean(x.hasNota),
+              amount: x.amount,
+              note: x.note || "",
+              createdBy: email,
+              updatedAt: nowIso,
+              updatedBy: email
+            };
+            if (x.type === "operasional" && x.subCategory) payload.subCategory = x.subCategory;
+            ops.push({ type: "set", col: "financeExpenses", id: x.id, data: payload });
+            totalExp++;
+          }
         }
       }
 
@@ -2293,6 +2376,7 @@ export function createFinanceController(deps) {
     copyTelegramReport,
     openExcelImportModal,
     handleExcelFile,
+    setExcelImportMode,
     toggleExcelMonth,
     commitExcelImport,
     openProductModal,
