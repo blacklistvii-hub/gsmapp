@@ -74,7 +74,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=67";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=82";
+import { createImtController } from "./imt-ui.js?v=83";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 
@@ -2840,7 +2840,10 @@ function renderCppt() {
       }).join("");
 
   const cpptGender = inferPatientGender(p);
-  const cpptStatusPeran = inferStatusPeran(p);
+  const cpptRole = inferPatientRole(p);
+  const cpptPondokRole = inferStatusPeran(p);
+  const cpptUnit = classifyRakerUnit(p);
+  const cpptStatusPeran = cpptPondokRole;
   const cpptPeranDivisi = inferPeranDivisi(p);
   const cpptLegacyDivisi = !cpptPeranDivisi && p.divisi && String(p.divisi).trim() && !/^umum|-$/i.test(String(p.divisi).trim())
     ? String(p.divisi).trim()
@@ -2986,6 +2989,27 @@ function renderCppt() {
   const rehabGcuCount = patientRehabData.logs.filter(l => l.logType === "gcu").length;
   const rehabLabCount = patientRehabData.logs.filter(l => l.logType === "lab").length;
 
+  const imtTrendBannerHtml = (() => {
+    if (patientImtList.length < 2) return "";
+    const asc = [...patientImtList].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    const first = asc[0];
+    const last = asc[asc.length - 1];
+    const fmtDelta = (a, b, unit) => {
+      if (a == null || b == null || !Number.isFinite(Number(a)) || !Number.isFinite(Number(b))) return "";
+      const d = Math.round((Number(b) - Number(a)) * 10) / 10;
+      const sign = d > 0 ? "+" : "";
+      return `${String(a).replace(".", ",")} → ${String(b).replace(".", ",")} ${unit} (${sign}${String(d).replace(".", ",")})`;
+    };
+    const parts = [
+      first.bb != null && last.bb != null ? `<strong>BB:</strong> ${fmtDelta(first.bb, last.bb, "kg")}` : "",
+      first.tb != null && last.tb != null ? `<strong>TB:</strong> ${fmtDelta(first.tb, last.tb, "cm")}` : "",
+      first.lp != null && last.lp != null ? `<strong>LP:</strong> ${fmtDelta(first.lp, last.lp, "cm")}` : "",
+      first.imt != null && last.imt != null ? `<strong>IMT:</strong> ${fmtDelta(first.imt, last.imt, "")}` : ""
+    ].filter(Boolean);
+    if (!parts.length) return "";
+    return `<div class="info-strip-soap" style="margin-bottom:10px;background:#F0FDF4;border-color:#BBF7D0;color:#065F46;font-size:12.5px;">📈 <strong>Perkembangan (${formatDateId(first.date)} → ${formatDateId(last.date)}):</strong> ${parts.join(" &nbsp;•&nbsp; ")}</div>`;
+  })();
+
   const imtHistoryCardHtml = `
     <div class="card-block">
       <div class="card-block-head">
@@ -2998,6 +3022,7 @@ function renderCppt() {
           ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openImtModalForPatient('${esc(p.id)}')">+ Input Antropometri</button>` : ""}
         </div>
       </div>
+      ${imtTrendBannerHtml}
       ${patientImtList.length ? `
         <div class="table-scroll">
           <table class="raker-table" style="min-width:560px;font-size:12px;">
@@ -3147,11 +3172,11 @@ function renderCppt() {
         <div>
           <div class="cppt-id">No. RM: ${esc(p.id)}</div>
           <div class="cppt-name">${esc(getRmOfficialName(p))}${(p._aliasNames && p._aliasNames.length) ? ` <span class="muted-sm" style="font-size:12.5px;font-weight:600;">(Panggilan: ${esc(p._aliasNames.join(", "))})</span>` : ""}</div>
-          <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(p.divisi)} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
+          <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(cpptPeranDivisi || p.divisi || "Belum ditentukan")} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
             <span class="pill ${cpptGender === "L" ? "pill-male" : "pill-female"}">${cpptGender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
-            <span class="pill ${cpptRole === "pengurus" ? "pill-pengurus" : "pill-santri"}">${cpptRole === "pengurus" ? "👔 Pengurus" : "🎓 Santri"}</span>
-            <span class="pill pill-pondok">🏛️ ${esc(cpptPondokRole)}</span>
+            <span class="pill ${cpptRole === "pengurus" ? "pill-pengurus" : "pill-santri"}">${cpptRole === "pengurus" ? "👔" : "🎓"} ${esc(cpptPondokRole)}</span>
+            ${(cpptPeranDivisi || cpptLegacyDivisi) ? `<span class="pill pill-pondok">🏛️ ${esc(cpptPeranDivisi || cpptLegacyDivisi)}</span>` : ""}
           </div>
         </div>
         <span class="pill pill-${p.triage}">${triageLabel}</span>
@@ -8493,6 +8518,9 @@ window.app = {
   seedImtNovember: () => imtCtrl.seedNovemberExcel(),
   repairImtStaleRmCloud: () => imtCtrl.repairStaleRmInCloud(),
   selectImtMonth: (m) => imtCtrl.selectMonth(m),
+  setImtMonthRange: (s, e) => imtCtrl.setMonthRange(s, e),
+  applyImtRangePreset: (p) => imtCtrl.applyRangePreset(p),
+  setImtListGrouping: (m) => imtCtrl.setListGrouping(m),
   setImtKelompokFilter: (k) => imtCtrl.setKelompokFilter(k),
   setImtCategoryFilter: (c) => imtCtrl.setCategoryFilter(c),
   setImtSearch: (q) => imtCtrl.setSearch(q),

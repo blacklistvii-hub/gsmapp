@@ -4,7 +4,16 @@
 // Fitur: Input Manual + Impor Spreadsheet Ketat (Sinkron Rekam Medis)
 // ===============================================================
 
-import { PONDOK_ROLES, inferPondokRole } from "./raker.js?v=82";
+import {
+  PONDOK_ROLES,
+  STATUS_PERAN_OPTIONS,
+  PERAN_PONDOK_DIVISI_OPTIONS,
+  isPengurusStatusPeran,
+  inferPondokRole,
+  inferPatientRole,
+  inferStatusPeran,
+  inferPeranDivisi
+} from "./raker.js?v=82";
 
 // WHO 2006 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age Balita (0..4 thn)
 // Format per usia (tahun): [sdMinus3, sdMinus2, sdPlus1, sdPlus2, sdPlus3]
@@ -955,7 +964,10 @@ export function createImtController(deps) {
   const imtState = {
     cloudRecords: [],          // Live from /imtRecords
     records: [],               // Merged (Cloud overrides window.GSM_IMT_ARCHIVE_2026)
-    selectedMonth: "2026-11",  // Auto-picks latest available month on first load
+    selectedMonth: "2026-11",  // Legacy mirror of endMonth
+    startMonth: "2026-11",     // Start of active month range (YYYY-MM)
+    endMonth: "2026-11",       // End of active month range (YYYY-MM)
+    listGrouping: "person",    // 'person' (1 kartu per orang + tren rentang) | 'all' (semua tanggal)
     monthAutoPicked: false,
     filterKelompok: "semua",
     filterCategory: "semua",   // 'semua' | 'under' | 'normal' | 'over' | 'flag'
@@ -1049,6 +1061,10 @@ export function createImtController(deps) {
       imtCategory = cls.category;
       standardUsed = cls.standardUsed;
     }
+    const rmRoleType = rm ? inferPatientRole(rm) : (isPengurusStatusPeran(kelompok) ? "pengurus" : "santri");
+    const rmStatusPeran = rm ? inferStatusPeran(rm) : (STATUS_PERAN_OPTIONS.includes(kelompok) ? kelompok : "");
+    const rmGroup = String(rm?.group || "").trim();
+    const rmNormDivisi = inferPeranDivisi({ divisi: rmDivisi, group: rmGroup });
     return {
       ...rawRec,
       patientId: canonicalPatientId,
@@ -1063,6 +1079,10 @@ export function createImtController(deps) {
       waliHp,
       _rmNik16: rmNik.length === 16 ? rmNik : "",
       _rmDob: rmDob,
+      _rmRoleType: rmRoleType,
+      _rmStatusPeran: rmStatusPeran,
+      _rmGroup: rmGroup,
+      _rmNormDivisi: rmNormDivisi,
       _staleRmFixed: remapped
     };
   }
@@ -1123,7 +1143,10 @@ export function createImtController(deps) {
         (a.patientName || "").localeCompare(b.patientName || "")
       );
     if (!imtState.monthAutoPicked && imtState.records.length > 0) {
-      imtState.selectedMonth = imtState.records[0].monthId || imtState.records[0].date.slice(0, 7);
+      const latestM = imtState.records[0].monthId || imtState.records[0].date.slice(0, 7);
+      imtState.selectedMonth = latestM;
+      imtState.startMonth = latestM;
+      imtState.endMonth = latestM;
       imtState.monthAutoPicked = true;
     }
   }
@@ -1226,12 +1249,123 @@ export function createImtController(deps) {
   }
 
   function getAvailableMonths() {
-    const set = new Set([getState().todayIso.slice(0, 7), "2026-11"]);
+    const years = new Set([String(getState().todayIso || "2026-12-26").slice(0, 4), "2026"]);
     imtState.records.forEach(r => {
-      const m = r.monthId || (r.date || "").slice(0, 7);
-      if (m && m.length === 7) set.add(m);
+      const y = (r.monthId || r.date || "").slice(0, 4);
+      if (/^\d{4}$/.test(y)) years.add(y);
     });
-    return ["ALL", ...Array.from(set).sort().reverse()];
+    const list = [];
+    Array.from(years).sort().forEach(y => {
+      for (let m = 1; m <= 12; m++) {
+        list.push(`${y}-${String(m).padStart(2, "0")}`);
+      }
+    });
+    return list;
+  }
+
+  function getLatestDataMonth() {
+    if (imtState.records.length > 0) {
+      return imtState.records[0].monthId || (imtState.records[0].date || "").slice(0, 7) || "2026-11";
+    }
+    return (getState().todayIso || "2026-12-26").slice(0, 7);
+  }
+
+  function fmtRangeLabel(startM, endM) {
+    if (!startM && !endM) return "Semua Periode";
+    const s = startM || endM;
+    const e = endM || startM;
+    if (s === e) return fmtMonthLabel(s);
+    const shortM = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
+    const [sy, sm] = s.split("-").map(Number);
+    const [ey, em] = e.split("-").map(Number);
+    if (sy === ey) {
+      if (sm === 1 && em === 12) return `Setahun ${sy} (Jan–Des)`;
+      return `${shortM[sm - 1] || sm}–${shortM[em - 1] || em} ${sy}`;
+    }
+    return `${shortM[sm - 1] || sm} ${sy} – ${shortM[em - 1] || em} ${ey}`;
+  }
+
+  function matchKelompokFilter(r, flt) {
+    if (!flt || flt === "semua") return true;
+    const kel = String(r.kelompok || "").trim();
+    const grp = String(r._rmGroup || "").trim();
+    const div = String(r.rmDivisi || "").trim();
+    const normDiv = String(r._rmNormDivisi || "").trim();
+    const sp = String(r._rmStatusPeran || "").trim();
+    const hay = `${kel} ${grp} ${div} ${sp}`.toLowerCase();
+
+    if (flt === "Pengurus") {
+      return r._rmRoleType === "pengurus" || /pengurus|ketua\s+divisi|wakil\s+pengasuh|wakil\s+wakil\s+pengasuh|staff\s+kepengasuhan/i.test(hay);
+    }
+    if (flt === "Ashqaf Junior") {
+      return /ashqaf\s+junior/i.test(hay);
+    }
+    if (flt === "Ashqaf") {
+      return (/ashqaf/i.test(hay)) && !/ashqaf\s+junior/i.test(hay);
+    }
+    if (flt === "Maryam Kids") {
+      return /maryam\s+kids/i.test(hay);
+    }
+    if (flt === "Maryam College") {
+      return (/maryam\s+college/i.test(hay) || (/maryam/i.test(kel) && !/maryam\s+kids|bakery|griya\s+sehat/i.test(kel))) && !/maryam\s+kids/i.test(hay);
+    }
+    if (flt === "Baby Tahfidz") {
+      return /baby\s+tahfidz|\bbbt\b/i.test(hay);
+    }
+    if (flt === "Khusnul Khotimah") {
+      return /khusnul|husnul\s*kh[ao]timah/i.test(hay);
+    }
+    if (flt === "Auladul Jannah") {
+      return /auladul|aulaadul/i.test(hay);
+    }
+    if (flt === "Madrasah Baitullah Generation") {
+      return /madrasah\s+baitullah|\bmbg\b/i.test(hay);
+    }
+    if (flt.startsWith("Divisi ")) {
+      return normDiv === flt || div.toLowerCase() === flt.toLowerCase();
+    }
+    return kel === flt || grp === flt || sp === flt;
+  }
+
+  function getPersonBioKey(r) {
+    const cleanKey = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    if (r._rmNik16) return `nik:${r._rmNik16}`;
+    if (r.patientId) return `rm:${r.patientId}`;
+    return `nm:${cleanKey(r.patientName)}`;
+  }
+
+  function collapseRowsByPerson(rows) {
+    // Group all records in the active range per biological person; latest record is primary card, full range timeline attached!
+    const map = new Map();
+    const sortedAsc = [...rows].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    for (const r of sortedAsc) {
+      const k = getPersonBioKey(r);
+      if (!map.has(k)) {
+        map.set(k, { latest: r, history: [r] });
+      } else {
+        const entry = map.get(k);
+        entry.history.push(r);
+        if ((r.date || "") >= (entry.latest.date || "")) entry.latest = r;
+      }
+    }
+    return Array.from(map.values())
+      .map(v => ({ ...v.latest, _rangeHistory: v.history }))
+      .sort((a, b) =>
+        (a.kelompok || "").localeCompare(b.kelompok || "") ||
+        (a.patientName || "").localeCompare(b.patientName || "")
+      );
+  }
+
+  function getRangeBaseRecords() {
+    const s = imtState.startMonth || "2026-01";
+    const e = imtState.endMonth || "2026-12";
+    const lo = s <= e ? s : e;
+    const hi = s <= e ? e : s;
+    return imtState.records.filter(r => {
+      const m = r.monthId || (r.date || "").slice(0, 7);
+      if (!m || m < lo || m > hi) return false;
+      return matchKelompokFilter(r, imtState.filterKelompok);
+    });
   }
 
   function getKelompokOptions() {
@@ -1325,14 +1459,8 @@ export function createImtController(deps) {
     return "neutral";
   }
 
-  function getFilteredRecords() {
-    let rows = [...imtState.records];
-    if (imtState.selectedMonth !== "ALL") {
-      rows = rows.filter(r => (r.monthId || (r.date || "").slice(0, 7)) === imtState.selectedMonth);
-    }
-    if (imtState.filterKelompok !== "semua") {
-      rows = rows.filter(r => r.kelompok === imtState.filterKelompok);
-    }
+  function getFilteredRecords(sourceList = null) {
+    let rows = sourceList ? [...sourceList] : getRangeBaseRecords();
     if (imtState.filterCategory === "under") {
       rows = rows.filter(r => ["danger", "under"].includes(getToneOfRecord(r)));
     } else if (imtState.filterCategory === "normal") {
@@ -1348,6 +1476,8 @@ export function createImtController(deps) {
         (r.patientName || "").toLowerCase().includes(q) ||
         (r.patientId || "").toLowerCase().includes(q) ||
         (r.kelompok || "").toLowerCase().includes(q) ||
+        (r.rmDivisi || "").toLowerCase().includes(q) ||
+        (r._rmStatusPeran || "").toLowerCase().includes(q) ||
         (r.imtCategory || "").toLowerCase().includes(q)
       );
     }
@@ -1437,22 +1567,45 @@ export function createImtController(deps) {
     // Always refresh RM role/divisi mapping so edits in Tab Rekam Medis reflect immediately
     rebuildMergedRecords();
 
-    imtState.filterKelompok = "semua";
     const months = getAvailableMonths();
-    const rows = getFilteredRecords();
-    const allInMonth = imtState.selectedMonth === "ALL"
-      ? imtState.records
-      : imtState.records.filter(r => (r.monthId || (r.date || "").slice(0, 7)) === imtState.selectedMonth);
+    const startM = imtState.startMonth || getLatestDataMonth();
+    const endM = imtState.endMonth || startM;
+    const isMultiMonth = startM !== endM;
+    const rangeLabel = fmtRangeLabel(startM, endM);
+    const activeYear = startM.slice(0, 4) || "2026";
+    const latestM = getLatestDataMonth();
 
-    const totalCount = allInMonth.length;
-    const normalCount = allInMonth.filter(r => getToneOfRecord(r) === "normal").length;
-    const underCount = allInMonth.filter(r => ["danger", "under"].includes(getToneOfRecord(r))).length;
-    const overCount = allInMonth.filter(r => ["over", "obese"].includes(getToneOfRecord(r))).length;
-    const flagCount = allInMonth.filter(r => (r.flags || []).some(f => !/Efek AC/i.test(f))).length;
-    const withImtList = allInMonth.filter(r => r.imt != null && Number.isFinite(Number(r.imt)));
+    const rawInRange = getRangeBaseRecords();
+    const uniqueInRange = collapseRowsByPerson(rawInRange);
+    // KPI mini dashboard always computes on unique santri/pengurus (latest status in active range) so headcount never doubles across months!
+    const kpiPool = isMultiMonth ? uniqueInRange : rawInRange;
+    const displayBase = (isMultiMonth && imtState.listGrouping === "person") ? uniqueInRange : rawInRange;
+    const rows = getFilteredRecords(displayBase);
+
+    const totalCount = kpiPool.length;
+    const totalChecksCount = rawInRange.length;
+    const normalCount = kpiPool.filter(r => getToneOfRecord(r) === "normal").length;
+    const underCount = kpiPool.filter(r => ["danger", "under"].includes(getToneOfRecord(r))).length;
+    const overCount = kpiPool.filter(r => ["over", "obese"].includes(getToneOfRecord(r))).length;
+    const flagCount = kpiPool.filter(r => (r.flags || []).some(f => !/Efek AC/i.test(f))).length;
+    const withImtList = kpiPool.filter(r => r.imt != null && Number.isFinite(Number(r.imt)));
     const avgImt = withImtList.length > 0
       ? (withImtList.reduce((s, r) => s + Number(r.imt), 0) / withImtList.length).toFixed(1).replace(".", ",")
       : "-";
+
+    const isSem1 = startM === `${activeYear}-01` && endM === `${activeYear}-06`;
+    const isSem2 = startM === `${activeYear}-07` && endM === `${activeYear}-12`;
+    const isFullYear = startM === `${activeYear}-01` && endM === `${activeYear}-12`;
+    const isLatestSingle = startM === latestM && endM === latestM;
+
+    const filterScopeLabel = imtState.filterKelompok !== "semua"
+      ? `${rangeLabel} • ${imtState.filterKelompok}`
+      : rangeLabel;
+
+    // Collect active divisions present in data for optional divisi filter
+    const activeDivisions = Array.from(new Set(
+      imtState.records.map(r => r._rmNormDivisi).filter(Boolean)
+    )).sort();
 
     const writable = canWriteClinical();
     const unsyncedArchCount = imtState.records.filter(r => r._fromArchive).length;
@@ -1491,7 +1644,7 @@ export function createImtController(deps) {
       </div>
     ` : "";
 
-    const bodyHtml = renderImtDataCards(rows, writable);
+    const bodyHtml = renderImtDataCards(rows, writable, isMultiMonth);
 
     container.innerHTML = `
       ${repairBannerHtml}
@@ -1511,14 +1664,14 @@ export function createImtController(deps) {
 
         <div class="imt-kpi-grid">
           <div class="imt-kpi-card" onclick="app.setImtCategoryFilter('semua')">
-            <div class="imt-kpi-lbl">Terdata (${esc(fmtMonthLabel(imtState.selectedMonth))})</div>
+            <div class="imt-kpi-lbl">Terdata (${esc(filterScopeLabel)})</div>
             <div class="imt-kpi-val">${totalCount}</div>
-            <div class="imt-kpi-sub">Rata-rata IMT: ${avgImt}</div>
+            <div class="imt-kpi-sub">${isMultiMonth ? `${totalChecksCount}× cek • ` : ""}Rata-rata IMT: ${avgImt}</div>
           </div>
           <div class="imt-kpi-card is-normal" onclick="app.setImtCategoryFilter('normal')">
             <div class="imt-kpi-lbl">✅ Gizi Baik / Normal</div>
             <div class="imt-kpi-val">${normalCount}</div>
-            <div class="imt-kpi-sub">${totalCount ? Math.round(normalCount / totalCount * 100) : 0}% santri</div>
+            <div class="imt-kpi-sub">${totalCount ? Math.round(normalCount / totalCount * 100) : 0}% terdata</div>
           </div>
           <div class="imt-kpi-card is-over" onclick="app.setImtCategoryFilter('over')">
             <div class="imt-kpi-lbl">⚠️ Lebih / Obesitas</div>
@@ -1536,17 +1689,61 @@ export function createImtController(deps) {
       </div>
 
       <div class="card-block">
-        <div class="imt-filter-row">
-          <select class="select-input imt-sel" onchange="app.selectImtMonth(this.value)">
-            ${months.map(m => `<option value="${esc(m)}" ${m === imtState.selectedMonth ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`).join("")}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <span class="muted-sm" style="font-weight:700;">📅 Rentang Cepat:</span>
+          <button type="button" class="chip ${isLatestSingle ? "active" : ""}" onclick="app.applyImtRangePreset('latest')">${esc(fmtMonthLabel(latestM))}</button>
+          <button type="button" class="chip ${isSem1 ? "active" : ""}" onclick="app.applyImtRangePreset('sem1')">Jan–Jun ${esc(activeYear)}</button>
+          <button type="button" class="chip ${isSem2 ? "active" : ""}" onclick="app.applyImtRangePreset('sem2')">Jul–Des ${esc(activeYear)}</button>
+          <button type="button" class="chip ${isFullYear ? "active" : ""}" onclick="app.applyImtRangePreset('year')">Setahun ${esc(activeYear)}</button>
+        </div>
+
+        <div class="imt-filter-row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <select class="select-input imt-sel" style="min-width:142px;" aria-label="Dari Bulan" onchange="app.setImtMonthRange(this.value, '${esc(endM)}')">
+              ${months.map(m => `<option value="${esc(m)}" ${m === startM ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`).join("")}
+            </select>
+            <span class="muted-sm" style="font-weight:700;">s/d</span>
+            <select class="select-input imt-sel" style="min-width:142px;" aria-label="Sampai Bulan" onchange="app.setImtMonthRange('${esc(startM)}', this.value)">
+              ${months.map(m => `<option value="${esc(m)}" ${m === endM ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`).join("")}
+            </select>
+          </div>
+
+          <select class="select-input imt-sel" style="min-width:190px;" aria-label="Filter Kelompok atau Status" onchange="app.setImtKelompokFilter(this.value)">
+            <option value="semua" ${imtState.filterKelompok === "semua" ? "selected" : ""}>🏛️ Semua Kelompok / Status</option>
+            <optgroup label="Unit Pondok">
+              <option value="Ashqaf" ${imtState.filterKelompok === "Ashqaf" ? "selected" : ""}>Ashqaf (Millenial)</option>
+              <option value="Ashqaf Junior" ${imtState.filterKelompok === "Ashqaf Junior" ? "selected" : ""}>Ashqaf Junior</option>
+              <option value="Maryam College" ${imtState.filterKelompok === "Maryam College" ? "selected" : ""}>Maryam College</option>
+              <option value="Maryam Kids" ${imtState.filterKelompok === "Maryam Kids" ? "selected" : ""}>Maryam Kids</option>
+              <option value="Baby Tahfidz" ${imtState.filterKelompok === "Baby Tahfidz" ? "selected" : ""}>Baby Tahfidz</option>
+              <option value="Khusnul Khotimah" ${imtState.filterKelompok === "Khusnul Khotimah" ? "selected" : ""}>Khusnul Khotimah</option>
+              <option value="Auladul Jannah" ${imtState.filterKelompok === "Auladul Jannah" ? "selected" : ""}>Auladul Jannah</option>
+              <option value="Madrasah Baitullah Generation" ${imtState.filterKelompok === "Madrasah Baitullah Generation" ? "selected" : ""}>Madrasah Baitullah Generation</option>
+            </optgroup>
+            <optgroup label="Status Peran">
+              <option value="Pengurus" ${imtState.filterKelompok === "Pengurus" ? "selected" : ""}>👔 Semua Pengurus / Struktur</option>
+              <option value="Santri Belajar" ${imtState.filterKelompok === "Santri Belajar" ? "selected" : ""}>🎓 Santri Belajar</option>
+              <option value="Santri Khidmat" ${imtState.filterKelompok === "Santri Khidmat" ? "selected" : ""}>🎓 Santri Khidmat</option>
+              <option value="Santri Profesional" ${imtState.filterKelompok === "Santri Profesional" ? "selected" : ""}>🎓 Santri Profesional</option>
+              <option value="Ketua Divisi" ${imtState.filterKelompok === "Ketua Divisi" ? "selected" : ""}>👔 Ketua Divisi</option>
+              <option value="Wakil Pengasuh" ${imtState.filterKelompok === "Wakil Pengasuh" ? "selected" : ""}>👔 Wakil Pengasuh</option>
+              <option value="Wakil Wakil Pengasuh" ${imtState.filterKelompok === "Wakil Wakil Pengasuh" ? "selected" : ""}>👔 Wakil Wakil Pengasuh</option>
+              <option value="Staff Kepengasuhan" ${imtState.filterKelompok === "Staff Kepengasuhan" ? "selected" : ""}>👔 Staff Kepengasuhan</option>
+            </optgroup>
+            ${activeDivisions.length ? `
+              <optgroup label="Peran di Pondok (Divisi)">
+                ${activeDivisions.map(d => `<option value="${esc(d)}" ${imtState.filterKelompok === d ? "selected" : ""}>${esc(d)}</option>`).join("")}
+              </optgroup>
+            ` : ""}
           </select>
+
           <div class="search-box" style="flex:1;min-width:190px;margin:0;">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <input type="text" value="${esc(imtState.searchQuery)}" placeholder="Cari nama santri / No. RM..." oninput="app.setImtSearch(this.value)" />
           </div>
         </div>
 
-        <div class="imt-view-switch">
+        <div class="imt-view-switch" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <div class="filter-chips" style="margin:0;">
             <button type="button" class="chip ${imtState.filterCategory === "semua" ? "active" : ""}" onclick="app.setImtCategoryFilter('semua')">Semua (${totalCount})</button>
             <button type="button" class="chip ${imtState.filterCategory === "normal" ? "active" : ""}" onclick="app.setImtCategoryFilter('normal')">✅ Normal (${normalCount})</button>
@@ -1554,6 +1751,12 @@ export function createImtController(deps) {
             <button type="button" class="chip ${imtState.filterCategory === "over" ? "active" : ""}" onclick="app.setImtCategoryFilter('over')">📈 Lebih/Obesitas (${overCount})</button>
             <button type="button" class="chip ${imtState.filterCategory === "flag" ? "active" : ""}" onclick="app.setImtCategoryFilter('flag')">🩺 Ada Flag (${flagCount})</button>
           </div>
+          ${isMultiMonth ? `
+            <div style="display:flex;gap:4px;align-items:center;">
+              <button type="button" class="chip ${imtState.listGrouping === "person" ? "active" : ""}" onclick="app.setImtListGrouping('person')">👤 Ringkas per Orang (${uniqueInRange.length})</button>
+              <button type="button" class="chip ${imtState.listGrouping === "all" ? "active" : ""}" onclick="app.setImtListGrouping('all')">📅 Semua Catatan (${totalChecksCount})</button>
+            </div>
+          ` : ""}
         </div>
 
         ${bodyHtml}
@@ -1561,9 +1764,9 @@ export function createImtController(deps) {
     `;
   }
 
-  function renderImtDataCards(rows, writable) {
+  function renderImtDataCards(rows, writable, isMultiMonth = false) {
     if (rows.length === 0) {
-      return `<div class="empty-state" style="padding:28px 12px;">Belum ada data pemeriksaan Antropometri pada filter ini. Klik <strong>+ Input Antropometri</strong> atau <strong>📥 Impor Spreadsheet</strong>.</div>`;
+      return `<div class="empty-state" style="padding:28px 12px;">Belum ada data pemeriksaan Antropometri pada rentang &amp; filter ini. Coba ubah rentang bulan/kelompok atau klik <strong>+ Input Antropometri</strong>.</div>`;
     }
     return `
       <div class="imt-list">
@@ -1572,21 +1775,27 @@ export function createImtController(deps) {
           const tdStr = (r.sistolik && r.diastolik) ? `${r.sistolik}/${r.diastolik}` : "-";
           const realFlags = (r.flags || []).filter(f => !/Efek AC/i.test(f));
           const acFlag = (r.flags || []).find(f => /Efek AC/i.test(f));
-          const hist = getPersonHistory(r);
+          const hist = (isMultiMonth && Array.isArray(r._rangeHistory) && r._rangeHistory.length >= 2)
+            ? r._rangeHistory
+            : getPersonHistory(r);
           const shortM = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"];
           const histStr = hist.length >= 2
             ? hist.map(h => {
                 const mIdx = parseInt((h.monthId || h.date || "").slice(5, 7), 10) - 1;
-                return `${shortM[mIdx] || "?"} ${fmtNumId(h.bb)}`;
-              }).join(" → ") + " kg"
+                const imtBit = h.imt != null ? ` (IMT ${fmtNumId(h.imt)})` : "";
+                return `${shortM[mIdx] || "?"} ${fmtNumId(h.bb)} kg${isMultiMonth ? imtBit : ""}`;
+              }).join(" → ")
             : "";
+          const nameClickableHtml = r.patientId
+            ? `<button type="button" onclick="app.openCppt('${esc(r.patientId)}')" title="Buka Biodata Lengkap &amp; Riwayat Kesehatan di Tab Rekam Medis" style="background:none;border:none;padding:0;font:inherit;font-weight:800;color:#0F172A;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:#CBD5E1;text-underline-offset:3px;">${esc(r.patientName)}</button>`
+            : `<strong>${esc(r.patientName)}</strong>`;
           return `
             <div class="imt-row-card is-${tone}">
               <div class="imt-row-head">
                 <div>
                   <div class="imt-row-name">
                     <span class="imt-row-num">${idx + 1}.</span>
-                    <strong>${esc(r.patientName)}</strong>
+                    ${nameClickableHtml}
                     ${r.patientId ? `<span class="rm-id-tag">${esc(r.patientId)}</span>` : `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;font-size:10px;">⚠️ Belum tertaut RM</span>`}
                   </div>
                   <div class="imt-row-meta">
@@ -1611,7 +1820,7 @@ export function createImtController(deps) {
                 <span><strong>LP:</strong> ${r.lp != null ? `${fmtNumId(r.lp)} cm` : "-"}</span>
               </div>
 
-              ${histStr ? `<div class="muted-sm" style="margin-top:5px;color:#065F46;font-weight:600;">📈 Tren BB (${hist.length}× cek): ${esc(histStr)}</div>` : ""}
+              ${histStr ? `<div class="muted-sm" style="margin-top:5px;color:#065F46;font-weight:600;">📈 Tren ${isMultiMonth ? "Rentang" : "BB"} (${hist.length}× cek): ${esc(histStr)}</div>` : ""}
               ${r.note ? `<div class="muted-sm" style="margin-top:3px;">📝 ${esc(r.note)}</div>` : ""}
 
               ${realFlags.length > 0 ? `
@@ -1621,12 +1830,11 @@ export function createImtController(deps) {
               ` : ""}
               ${acFlag ? `<div class="muted-sm" style="margin-top:4px;">❄️ ${esc(acFlag)}</div>` : ""}
 
-              ${(writable || isAdmin()) ? `
-                <div class="imt-row-actions">
-                  ${writable ? `<button type="button" class="btn-sm" onclick="app.openImtModal('${esc(r.id)}')">✏️ Edit</button>` : ""}
-                  ${isAdmin() ? `<button type="button" class="btn-sm btn-sm-danger" onclick="app.deleteImtRecord('${esc(r.id)}')">🗑️ Hapus</button>` : ""}
-                </div>
-              ` : ""}
+              <div class="imt-row-actions">
+                ${r.patientId ? `<button type="button" class="btn-sm btn-sm-primary" onclick="app.openCppt('${esc(r.patientId)}')">🪪 Rekam Medis &amp; Riwayat</button>` : ""}
+                ${writable ? `<button type="button" class="btn-sm" onclick="app.openImtModal('${esc(r.id)}')">✏️ Edit</button>` : ""}
+                ${isAdmin() ? `<button type="button" class="btn-sm btn-sm-danger" onclick="app.deleteImtRecord('${esc(r.id)}')">🗑️ Hapus</button>` : ""}
+              </div>
             </div>
           `;
         }).join("")}
@@ -2220,6 +2428,8 @@ export function createImtController(deps) {
         });
       }
       imtState.selectedMonth = monthId;
+      imtState.startMonth = monthId;
+      imtState.endMonth = monthId;
       imtState.monthAutoPicked = true;
       showToast(`✅ IMT ${patientName} (${cls.imt != null ? `${cls.imt} — ` : ""}${cls.category}) tersimpan!`);
 
@@ -2700,6 +2910,8 @@ export function createImtController(deps) {
         });
       }
       imtState.selectedMonth = monthId;
+      imtState.startMonth = monthId;
+      imtState.endMonth = monthId;
       imtState.monthAutoPicked = true;
       imtState.importDraftRows = [];
       imtState.importSkippedRows = [];
@@ -2802,8 +3014,35 @@ export function createImtController(deps) {
     openModalForPatient,
     seedNovemberExcel,
     repairStaleRmInCloud,
-    selectMonth: (m) => { imtState.selectedMonth = m; imtState.monthAutoPicked = true; render(); },
-    setKelompokFilter: (k) => { imtState.filterKelompok = k; render(); },
+    selectMonth: (m) => {
+      imtState.selectedMonth = m;
+      imtState.startMonth = m === "ALL" ? "2026-01" : m;
+      imtState.endMonth = m === "ALL" ? "2026-12" : m;
+      imtState.monthAutoPicked = true;
+      render();
+    },
+    setMonthRange: (startM, endM) => {
+      const s = String(startM || getLatestDataMonth());
+      const e = String(endM || s);
+      imtState.startMonth = s <= e ? s : e;
+      imtState.endMonth = s <= e ? e : s;
+      imtState.selectedMonth = imtState.endMonth;
+      imtState.monthAutoPicked = true;
+      render();
+    },
+    applyRangePreset: (preset) => {
+      const latest = getLatestDataMonth();
+      const y = (imtState.startMonth || latest || "2026-11").slice(0, 4);
+      if (preset === "sem1") { imtState.startMonth = `${y}-01`; imtState.endMonth = `${y}-06`; }
+      else if (preset === "sem2") { imtState.startMonth = `${y}-07`; imtState.endMonth = `${y}-12`; }
+      else if (preset === "year") { imtState.startMonth = `${y}-01`; imtState.endMonth = `${y}-12`; }
+      else { imtState.startMonth = latest; imtState.endMonth = latest; }
+      imtState.selectedMonth = imtState.endMonth;
+      imtState.monthAutoPicked = true;
+      render();
+    },
+    setListGrouping: (mode) => { imtState.listGrouping = mode === "all" ? "all" : "person"; render(); },
+    setKelompokFilter: (k) => { imtState.filterKelompok = k || "semua"; render(); },
     setCategoryFilter: (c) => { imtState.filterCategory = c; render(); },
     setSearch: (q) => { imtState.searchQuery = q; render(); },
     setReportFormat: (f) => { imtState.reportFormat = f; render(); },
