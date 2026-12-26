@@ -454,8 +454,47 @@ const state = {
   unsubCppt: null,
   unsubUsers: null,
   unsubRaker: null,
+  unsubRmRoleOptions: null,
+  customStatusPeran: null,   // null = use STATUS_PERAN_OPTIONS defaults
+  customPeranPondok: null,   // null = use PERAN_PONDOK_DIVISI_OPTIONS defaults
+  rmRoleDraftStatus: [],
+  rmRoleDraftPeran: [],
   seedingLock: false
 };
+
+function getEffectiveStatusPeranList() {
+  return (Array.isArray(state.customStatusPeran) && state.customStatusPeran.length)
+    ? state.customStatusPeran
+    : STATUS_PERAN_OPTIONS;
+}
+
+function getEffectivePeranPondokList() {
+  return (Array.isArray(state.customPeranPondok) && state.customPeranPondok.length)
+    ? state.customPeranPondok
+    : PERAN_PONDOK_DIVISI_OPTIONS;
+}
+
+function syncDynamicRoleSelects() {
+  const spList = getEffectiveStatusPeranList();
+  const ppList = getEffectivePeranPondokList();
+  const spHtml = spList.map(r => `<option value="${esc(r)}">${isPengurusStatusPeran(r) ? "👔" : "🎓"} ${esc(r)}</option>`).join("");
+  const ppHtml = `<option value="">🏛️ -- Pilih Peran di Pondok --</option>` + ppList.map(d => `<option value="${esc(d)}">🏛️ ${esc(d)}</option>`).join("");
+
+  ["npGroup", "epiPondokRole"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = spHtml;
+    if (prev && spList.includes(prev)) el.value = prev;
+  });
+  ["npDivisi", "epiDivisi"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = ppHtml;
+    if (prev && ppList.includes(prev)) el.value = prev;
+  });
+}
 
 function isAdmin() {
   return state.profile?.role === "admin";
@@ -741,10 +780,10 @@ function copyPendingEmail() {
 }
 
 function cleanupListeners() {
-  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker, state.unsubPresence].forEach(fn => {
+  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker, state.unsubPresence, state.unsubRmRoleOptions].forEach(fn => {
     if (typeof fn === "function") fn();
   });
-  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = state.unsubPresence = null;
+  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = state.unsubPresence = state.unsubRmRoleOptions = null;
   if (state.presenceHeartbeatTimer) { clearInterval(state.presenceHeartbeatTimer); state.presenceHeartbeatTimer = null; }
   if (state.presenceRefreshTimer) { clearInterval(state.presenceRefreshTimer); state.presenceRefreshTimer = null; }
   state.presenceList = [];
@@ -1105,6 +1144,28 @@ function startRealtimeListeners() {
 
   // 9. Live Online Presence (Google Sheets-style active viewers indicator)
   startPresenceTracking();
+
+  // 10. Custom RM Status Peran & Peran di Pondok Options (/appSettings/rmRoleOptions)
+  if (typeof state.unsubRmRoleOptions === "function") {
+    state.unsubRmRoleOptions();
+    state.unsubRmRoleOptions = null;
+  }
+  state.unsubRmRoleOptions = onSnapshot(
+    doc(db, "appSettings", "rmRoleOptions"),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data() || {};
+        state.customStatusPeran = Array.isArray(d.statusPeranList) && d.statusPeranList.length ? d.statusPeranList : null;
+        state.customPeranPondok = Array.isArray(d.peranPondokList) && d.peranPondokList.length ? d.peranPondokList : null;
+      } else {
+        state.customStatusPeran = null;
+        state.customPeranPondok = null;
+      }
+      syncDynamicRoleSelects();
+      if (state.currentTab === "cppt") renderCppt();
+    },
+    (err) => console.warn("RM role options listener:", err?.message)
+  );
 }
 
 function subscribeCpptCheckins(patientId) {
@@ -2839,14 +2900,18 @@ function renderCppt() {
         `;
       }).join("");
 
+  const spList = getEffectiveStatusPeranList();
+  const ppList = getEffectivePeranPondokList();
   const cpptGender = inferPatientGender(p);
   const cpptRole = inferPatientRole(p);
-  const cpptPondokRole = inferStatusPeran(p);
+  const rawPondokRole = String(p?.pondokRole || "").trim();
+  const cpptPondokRole = spList.includes(rawPondokRole) ? rawPondokRole : inferStatusPeran(p);
   const cpptUnit = classifyRakerUnit(p);
   const cpptStatusPeran = cpptPondokRole;
-  const cpptPeranDivisi = inferPeranDivisi(p);
-  const cpptLegacyDivisi = !cpptPeranDivisi && p.divisi && String(p.divisi).trim() && !/^umum|-$/i.test(String(p.divisi).trim())
-    ? String(p.divisi).trim()
+  const rawDivisi = String(p?.divisi || "").trim();
+  const cpptPeranDivisi = ppList.includes(rawDivisi) ? rawDivisi : inferPeranDivisi(p);
+  const cpptLegacyDivisi = !cpptPeranDivisi && rawDivisi && !/^umum|-$/i.test(rawDivisi)
+    ? rawDivisi
     : "";
   const cpptMetaEditHtml = canWriteClinical()
     ? `<div class="cppt-meta-edit no-print">
@@ -2858,19 +2923,21 @@ function renderCppt() {
          </label>
          <label>Status Peran:
            <select onchange="app.updatePatientMeta('${esc(p.id)}','pondokRole',this.value)">
-             ${STATUS_PERAN_OPTIONS.map(r => `<option value="${esc(r)}" ${cpptStatusPeran === r ? "selected" : ""}>${isPengurusStatusPeran(r) ? "👔" : "🎓"} ${esc(r)}</option>`).join("")}
+             ${!spList.includes(cpptStatusPeran) && cpptStatusPeran ? `<option value="${esc(cpptStatusPeran)}" selected>🎓 ${esc(cpptStatusPeran)}</option>` : ""}
+             ${spList.map(r => `<option value="${esc(r)}" ${cpptStatusPeran === r ? "selected" : ""}>${isPengurusStatusPeran(r) ? "👔" : "🎓"} ${esc(r)}</option>`).join("")}
            </select>
          </label>
          <label>Peran di Pondok:
            <select onchange="app.updatePatientMeta('${esc(p.id)}','divisi',this.value)">
              <option value="" ${!cpptPeranDivisi && !cpptLegacyDivisi ? "selected" : ""}>🏛️ -- Pilih Peran di Pondok --</option>
              ${cpptLegacyDivisi ? `<option value="${esc(cpptLegacyDivisi)}" selected>🏛️ ${esc(cpptLegacyDivisi)} (lama)</option>` : ""}
-             ${PERAN_PONDOK_DIVISI_OPTIONS.map(d => `<option value="${esc(d)}" ${cpptPeranDivisi === d ? "selected" : ""}>🏛️ ${esc(d)}</option>`).join("")}
+             ${ppList.map(d => `<option value="${esc(d)}" ${cpptPeranDivisi === d ? "selected" : ""}>🏛️ ${esc(d)}</option>`).join("")}
            </select>
          </label>
          <label>Hari ke-:
            <input type="number" min="1" max="3650" value="${getEffectiveHariKe(p)}" style="width:70px;padding:4px 8px;border:1px solid #CBD5E1;border-radius:8px;font-weight:700;" onchange="app.updatePatientMeta('${esc(p.id)}','currentHariKe',this.value)" />
          </label>
+         ${isAdmin() ? `<button type="button" class="btn-sm" style="margin-left:auto;background:#F8FAFC;border-color:#CBD5E1;font-weight:700;" onclick="app.openManageRmRolesModal()" title="Tambah / Ubah daftar pilihan Status Peran &amp; Peran di Pondok">⚙️ Kelola Pilihan</button>` : ""}
        </div>`
     : "";
 
@@ -5066,6 +5133,128 @@ async function updatePatientMeta(patientId, field, value) {
   } catch (err) {
     console.error(err);
     showToast("❌ Gagal memperbarui data pasien: " + err.message);
+  }
+}
+
+// ==================== KELOLA PILIHAN STATUS PERAN & PERAN DI PONDOK (ADMIN) ====================
+function openManageRmRolesModal() {
+  if (!isAdmin()) return;
+  state.rmRoleDraftStatus = [...getEffectiveStatusPeranList()];
+  state.rmRoleDraftPeran = [...getEffectivePeranPondokList()];
+  const inSp = document.getElementById("rmRoleNewStatusInput");
+  const inPp = document.getElementById("rmRoleNewPeranInput");
+  if (inSp) inSp.value = "";
+  if (inPp) inPp.value = "";
+  renderManageRmRolesLists();
+  document.getElementById("modalManageRmRoles")?.classList.remove("hidden");
+}
+
+function renderManageRmRolesLists() {
+  const spBox = document.getElementById("rmRoleStatusList");
+  const ppBox = document.getElementById("rmRolePeranList");
+  const renderList = (arr, kind) => arr.map((val, idx) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12.5px;">
+      <span style="font-weight:600;color:#0F172A;">${idx + 1}. ${esc(val)}</span>
+      <div style="display:flex;gap:4px;flex-shrink:0;">
+        <button type="button" class="btn-sm" style="padding:2px 7px;font-size:11px;" onclick="app.renameRmRoleOption('${kind}',${idx})" title="Ubah nama">✏️</button>
+        <button type="button" class="btn-sm btn-sm-danger" style="padding:2px 7px;font-size:11px;" onclick="app.removeRmRoleOption('${kind}',${idx})" title="Hapus">🗑️</button>
+      </div>
+    </div>
+  `).join("");
+  if (spBox) spBox.innerHTML = renderList(state.rmRoleDraftStatus, "status") || `<div class="muted-sm">Belum ada pilihan.</div>`;
+  if (ppBox) ppBox.innerHTML = renderList(state.rmRoleDraftPeran, "peran") || `<div class="muted-sm">Belum ada pilihan.</div>`;
+}
+
+function addRmRoleOption(kind) {
+  const inputId = kind === "status" ? "rmRoleNewStatusInput" : "rmRoleNewPeranInput";
+  const el = document.getElementById(inputId);
+  const val = (el?.value || "").trim().slice(0, kind === "status" ? 60 : 80);
+  if (!val) {
+    showToast("⚠️ Ketik nama pilihan terlebih dahulu.");
+    return;
+  }
+  const arr = kind === "status" ? state.rmRoleDraftStatus : state.rmRoleDraftPeran;
+  const maxLen = kind === "status" ? 60 : 80;
+  if (arr.length >= maxLen) {
+    showToast(`⚠️ Maksimal ${maxLen} pilihan.`);
+    return;
+  }
+  if (arr.some(x => x.toLowerCase() === val.toLowerCase())) {
+    showToast(`⚠️ "${val}" sudah ada dalam daftar.`);
+    return;
+  }
+  arr.push(val);
+  if (el) { el.value = ""; el.focus(); }
+  renderManageRmRolesLists();
+}
+
+function renameRmRoleOption(kind, idx) {
+  const arr = kind === "status" ? state.rmRoleDraftStatus : state.rmRoleDraftPeran;
+  const oldVal = arr[idx];
+  if (!oldVal) return;
+  const next = prompt(`Ubah nama ${kind === "status" ? "Status Peran" : "Peran di Pondok"}:`, oldVal);
+  if (next === null) return;
+  const clean = next.trim().slice(0, kind === "status" ? 60 : 80);
+  if (!clean) return;
+  if (arr.some((x, i) => i !== idx && x.toLowerCase() === clean.toLowerCase())) {
+    showToast(`⚠️ "${clean}" sudah ada dalam daftar.`);
+    return;
+  }
+  arr[idx] = clean;
+  renderManageRmRolesLists();
+}
+
+function removeRmRoleOption(kind, idx) {
+  const arr = kind === "status" ? state.rmRoleDraftStatus : state.rmRoleDraftPeran;
+  if (arr.length <= 1) {
+    showToast("⚠️ Minimal harus tersisa 1 pilihan.");
+    return;
+  }
+  arr.splice(idx, 1);
+  renderManageRmRolesLists();
+}
+
+function resetRmRoleOptionsDefault() {
+  if (!confirm("Kembalikan daftar Status Peran (10) & Peran di Pondok (15) ke bawaan awal? (Klik Simpan ke Cloud setelahnya untuk menerapkan)")) return;
+  state.rmRoleDraftStatus = [...STATUS_PERAN_OPTIONS];
+  state.rmRoleDraftPeran = [...PERAN_PONDOK_DIVISI_OPTIONS];
+  renderManageRmRolesLists();
+}
+
+async function saveRmRoleOptionsToCloud() {
+  if (!isAdmin()) return;
+  if (!state.rmRoleDraftStatus.length || !state.rmRoleDraftPeran.length) {
+    showToast("⚠️ Daftar Status Peran & Peran di Pondok tidak boleh kosong.");
+    return;
+  }
+  const btn = document.getElementById("btnSaveRmRoleOptions");
+  if (btn) btn.disabled = true;
+  try {
+    const email = state.profile?.email || "admin@gsm";
+    const nowIso = new Date().toISOString();
+    await setDoc(doc(db, "appSettings", "rmRoleOptions"), {
+      statusPeranList: state.rmRoleDraftStatus.map(s => String(s).trim().slice(0, 60)).filter(Boolean),
+      peranPondokList: state.rmRoleDraftPeran.map(s => String(s).trim().slice(0, 80)).filter(Boolean),
+      updatedAt: nowIso,
+      updatedBy: email
+    });
+    if (typeof writeAuditLog === "function") {
+      writeAuditLog({
+        entity: "appSettings",
+        docId: "rmRoleOptions",
+        action: "update",
+        summary: `Perbarui pilihan RM: ${state.rmRoleDraftStatus.length} Status Peran & ${state.rmRoleDraftPeran.length} Peran di Pondok`,
+        before: null,
+        after: { statusCount: state.rmRoleDraftStatus.length, peranCount: state.rmRoleDraftPeran.length }
+      });
+    }
+    closeModal("modalManageRmRoles");
+    showToast("✅ Daftar Status Peran & Peran di Pondok tersimpan ke Cloud & otomatis aktif di semua form!");
+  } catch (err) {
+    console.error("Save RM role options error:", err);
+    showToast("❌ Gagal menyimpan pilihan: " + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -8416,7 +8605,9 @@ window.app = {
   toggleMobileSidebar, closeMobileSidebar, adjustUiFontSize, openTopNotifications, refreshWorkspaceManual,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, searchRekamMedis, clearRmSearch, pickRekamMedis, selectRekapDate,
-  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta, setKpiView, selectKpiMember,
+  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta,
+  openManageRmRolesModal, addRmRoleOption, renameRmRoleOption, removeRmRoleOption, resetRmRoleOptionsDefault, saveRmRoleOptionsToCloud,
+  setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
   openJikaEditorModal, saveJikaToCloud, applyVerifiedFisioToCloud,
   openWaImportModal, handleWaFileSelect, previewWaImport, commitWaImportToCloud,

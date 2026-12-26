@@ -981,6 +981,15 @@ service cloud.firestore {
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
 
+    function isValidRmRoleOptions(data) {
+      return data.keys().hasOnly(['statusPeranList', 'peranPondokList', 'updatedAt', 'updatedBy']) &&
+             data.keys().hasAll(['statusPeranList', 'peranPondokList', 'updatedAt', 'updatedBy']) &&
+             data.statusPeranList is list && data.statusPeranList.size() >= 1 && data.statusPeranList.size() <= 60 &&
+             data.peranPondokList is list && data.peranPondokList.size() >= 1 && data.peranPondokList.size() <= 80 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -1249,14 +1258,16 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 20. App Settings (Admin Telegram Bot Config & GSM Work Schedule)
+    // 20. App Settings (Admin Telegram Bot Config, GSM Work Schedule & Custom RM Role Options)
     match /appSettings/{settingId} {
       allow read: if (isClinicalWriter() && settingId == 'rehabNotify') ||
-                     (isAuthorizedReader() && settingId == 'gsmWorkSchedule');
+                     (isAuthorizedReader() && settingId == 'gsmWorkSchedule') ||
+                     (isAuthorizedReader() && settingId == 'rmRoleOptions');
 
       allow create, update: if isAdmin() && (
                                (settingId == 'rehabNotify' && isValidRehabNotifySettings(request.resource.data)) ||
-                               (settingId == 'gsmWorkSchedule' && isValidGsmWorkSchedule(request.resource.data))
+                               (settingId == 'gsmWorkSchedule' && isValidGsmWorkSchedule(request.resource.data)) ||
+                               (settingId == 'rmRoleOptions' && isValidRmRoleOptions(request.resource.data))
                              );
 
       allow delete: if isAdmin();

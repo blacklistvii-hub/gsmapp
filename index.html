@@ -3258,6 +3258,50 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: KELOLA PILIHAN STATUS PERAN & PERAN DI PONDOK (ADMIN) ==================== -->
+  <div id="modalManageRmRoles" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalManageRmRoles')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:780px;">
+      <div class="modal-header">
+        <div>
+          <h3>⚙️ Kelola Pilihan Status Peran &amp; Peran di Pondok</h3>
+          <div class="muted-sm">Tambah, ubah, atau hapus pilihan langsung dari aplikasi — otomatis tersimpan di Cloud &amp; aktif di semua form Rekam Medis</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalManageRmRoles')">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="two-col" style="gap:16px;align-items:start;">
+          <!-- Kolom 1: Status Peran -->
+          <div>
+            <div style="font-weight:800;font-size:13.5px;margin-bottom:8px;color:#0F172A;">🎓 Daftar Status Peran</div>
+            <div style="display:flex;gap:6px;margin-bottom:10px;">
+              <input type="text" id="rmRoleNewStatusInput" class="select-input" style="flex:1;" maxlength="60" placeholder="Tambah Status Peran baru..." onkeydown="if(event.key==='Enter'){event.preventDefault();app.addRmRoleOption('status');}" />
+              <button type="button" class="btn-primary" style="white-space:nowrap;padding:6px 12px;" onclick="app.addRmRoleOption('status')">+ Tambah</button>
+            </div>
+            <div id="rmRoleStatusList" style="display:flex;flex-direction:column;gap:6px;max-height:310px;overflow-y:auto;padding-right:2px;"></div>
+          </div>
+
+          <!-- Kolom 2: Peran di Pondok -->
+          <div>
+            <div style="font-weight:800;font-size:13.5px;margin-bottom:8px;color:#0F172A;">🏛️ Daftar Peran di Pondok (Divisi / Unit)</div>
+            <div style="display:flex;gap:6px;margin-bottom:10px;">
+              <input type="text" id="rmRoleNewPeranInput" class="select-input" style="flex:1;" maxlength="80" placeholder="Tambah Peran di Pondok baru..." onkeydown="if(event.key==='Enter'){event.preventDefault();app.addRmRoleOption('peran');}" />
+              <button type="button" class="btn-primary" style="white-space:nowrap;padding:6px 12px;" onclick="app.addRmRoleOption('peran')">+ Tambah</button>
+            </div>
+            <div id="rmRolePeranList" style="display:flex;flex-direction:column;gap:6px;max-height:310px;overflow-y:auto;padding-right:2px;"></div>
+          </div>
+        </div>
+
+        <div class="modal-footer" style="margin-top:16px;justify-content:space-between;">
+          <button type="button" class="btn-sm" onclick="app.resetRmRoleOptionsDefault()">↺ Reset Bawaan</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn-secondary" onclick="app.closeModal('modalManageRmRoles')">Batal</button>
+            <button type="button" class="btn-primary" id="btnSaveRmRoleOptions" onclick="app.saveRmRoleOptionsToCloud()">💾 Simpan ke Cloud</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Print-only Container: Bulk 1-Page-Per-Santri Parent IMT Reports -->
   <div id="imtBulkPrintSheet" class="imt-bulk-print-sheet" aria-hidden="true"></div>
 
@@ -3266,6 +3310,6 @@
   <!-- Local SheetJS library for native offline .xlsx/.xls Excel reading -->
   <script src="vendor/xlsx.full.min.js?v=79" defer></script>
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=87"></script>
+  <script type="module" src="app.js?v=88"></script>
 </body>
 </html>
