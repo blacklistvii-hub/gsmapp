@@ -751,6 +751,7 @@
           <button class="fin-subtab-btn active" data-fintab="sales" onclick="app.setFinanceSubTab('sales')">📒 Penjualan Harian</button>
           <button class="fin-subtab-btn hidden" id="finTabJasaBtn" data-fintab="jasa_bhp" onclick="app.setFinanceSubTab('jasa_bhp')">🧰 Modal Jasa &amp; BHP</button>
           <button class="fin-subtab-btn hidden" id="finTabOprBtn" data-fintab="operasional" onclick="app.setFinanceSubTab('operasional')">⚡ Operasional &amp; Bagi 3</button>
+          <button class="fin-subtab-btn hidden" id="finTabModalBtn" data-fintab="modal_produk" onclick="app.setFinanceSubTab('modal_produk')">💼 Modal &amp; Laba Produk</button>
         </div>
 
         <!-- PANEL 1: PENJUALAN PRODUK & JASA -->
@@ -822,6 +823,9 @@
             <div id="finOprTableWrap"></div>
           </div>
         </div>
+
+        <!-- PANEL 4: PENGELOLAAN UANG MODAL & LABA PER PRODUK -->
+        <div id="finPanelModalProduk" class="fin-panel hidden"></div>
       </section>
 
       <!-- VIEW 6: P3AI KALIMANTAN BARAT (CASHFLOW, KEANGGOTAAN & JOBDESC KAB/KOTA) -->
@@ -1665,6 +1669,148 @@
           <button type="button" class="btn-primary" onclick="app.copyTelegramReport()">📋 Salin Teks Telegram</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: TAMBAH / EDIT PRODUK MODAL & LABA (ADMIN) ==================== -->
+  <div id="modalFinanceProduct" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalFinanceProduct')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:560px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="fpModalTitle">🌿 Tambah Produk Baru</h3>
+          <div class="muted-sm">Otomatis menghitung Kas Modal, Belanja Stok, Omzet &amp; Keuntungan Bersih produk ini</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalFinanceProduct')">×</button>
+      </div>
+      <form id="financeProductForm" class="modal-body" onsubmit="app.submitFinanceProduct(event)">
+        <div class="form-group">
+          <label for="fpName">Nama Produk *</label>
+          <input type="text" id="fpName" required maxlength="120" placeholder="Contoh: VCO Pondok / Susu Kambing / Habbatussauda" />
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="fpCategory">Kategori Produk</label>
+            <input type="text" id="fpCategory" maxlength="60" placeholder="Herbal Produksi / Repack / Mitra" />
+          </div>
+          <div class="form-group">
+            <label for="fpUnit">Satuan Unit</label>
+            <select id="fpUnit">
+              <option value="pcs">pcs</option>
+              <option value="btl">btl (botol)</option>
+              <option value="box">box</option>
+              <option value="pck">pck (pack)</option>
+              <option value="kg">kg</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="fpHpp">HPP / Modal per Unit (Rp) *</label>
+            <input type="number" id="fpHpp" min="0" step="500" required placeholder="20000" />
+          </div>
+          <div class="form-group">
+            <label for="fpSellPrice">Harga Jual per Unit (Rp) *</label>
+            <input type="number" id="fpSellPrice" min="0" step="500" required placeholder="35000" />
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="fpOpeningStock">Stok Awal Barang (Unit)</label>
+            <input type="number" id="fpOpeningStock" min="0" step="1" value="0" />
+          </div>
+          <div class="form-group" id="fpOpeningModalWrap">
+            <label for="fpOpeningModal">Modal Awal Kas (Rp, Opsional)</label>
+            <input type="number" id="fpOpeningModal" min="0" step="10000" placeholder="Contoh: 500000" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="fpKeywords">Kata Kunci Pencocokan Penjualan Harian (pisahkan koma)</label>
+          <input type="text" id="fpKeywords" placeholder="Kosongkan = otomatis cocokkan sesuai nama produk" />
+          <small class="ref-hint">Penjualan di Daily Input yang mengandung kata ini otomatis masuk ke laba produk ini.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpNotes">Catatan Varian / Keterangan</label>
+          <input type="text" id="fpNotes" maxlength="300" placeholder="Contoh: Varian 100gr & 200gr produksi tim GSM" />
+        </div>
+        <div class="form-group" id="fpSyncCatalogWrap">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+            <input type="checkbox" id="fpSyncCatalog" checked />
+            Otomatis tambahkan juga ke Master Harga &amp; Daily Input Penjualan
+          </label>
+        </div>
+        <div class="modal-footer" style="justify-content:space-between;">
+          <button type="button" class="btn-sm btn-sm-danger hidden" id="btnDeleteFinProduct" onclick="app.deleteFinanceProduct()">🗑️ Hapus Produk</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn-secondary" onclick="app.closeModal('modalFinanceProduct')">Batal</button>
+            <button type="submit" class="btn-primary" id="btnSaveFinProduct">💾 Simpan Produk</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CATAT MUTASI KAS MODAL / BELANJA STOK / PENGELUARAN PRODUK ==================== -->
+  <div id="modalFinanceCapitalTx" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalFinanceCapitalTx')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:540px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="fcapModalTitle">💼 Catat Mutasi Modal / Produk</h3>
+          <div class="muted-sm">Pembukuan terpisah antara Kas Modal Berputar &amp; Pengeluaran Produk</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalFinanceCapitalTx')">×</button>
+      </div>
+      <form id="financeCapitalTxForm" class="modal-body" onsubmit="app.submitFinanceCapitalTx(event)">
+        <div class="two-col">
+          <div class="form-group">
+            <label for="fcapProductId">Produk *</label>
+            <select id="fcapProductId" required></select>
+          </div>
+          <div class="form-group">
+            <label for="fcapTxType">Jenis Transaksi *</label>
+            <select id="fcapTxType" required onchange="app.onFinanceCapitalTxTypeChange()">
+              <option value="modal_in">💰 Suntik / Modal Awal (+ Kas Modal)</option>
+              <option value="restock">📦 Belanja Stok / Produksi Batch (− Kas Modal, + Stok)</option>
+              <option value="prod_expense">🧾 Pengeluaran Khusus Produk (− Profit Produk)</option>
+              <option value="modal_out">🏦 Tarik Modal (− Kas Modal)</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="fcapDate">Tanggal *</label>
+            <input type="date" id="fcapDate" required />
+          </div>
+          <div class="form-group">
+            <label for="fcapAmount">Nominal (Rp) *</label>
+            <input type="number" id="fcapAmount" min="0" step="500" required placeholder="400000" oninput="app.updateFinanceCapitalHppHint()" />
+          </div>
+        </div>
+        <div class="form-group hidden" id="fcapQtyWrap">
+          <label for="fcapQty">Jumlah Unit Jadi / Masuk Stok (Qty)</label>
+          <input type="number" id="fcapQty" min="0" step="1" placeholder="Contoh: 20 (untuk hitung HPP batch otomatis)" oninput="app.updateFinanceCapitalHppHint()" />
+        </div>
+        <div id="fcapHppHint" class="info-strip-soap hidden" style="margin-bottom:10px;font-size:12px;"></div>
+        <div class="form-group">
+          <label for="fcapDesc">Keterangan Transaksi *</label>
+          <input type="text" id="fcapDesc" required maxlength="200" placeholder="Contoh: Belanja bahan baku batch #1" />
+        </div>
+        <div class="two-col">
+          <div class="form-group">
+            <label for="fcapNote">Catatan Tambahan (Opsional)</label>
+            <input type="text" id="fcapNote" maxlength="300" placeholder="Supplier / keterangan nota" />
+          </div>
+          <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:8px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+              <input type="checkbox" id="fcapHasNota" checked />
+              ✅ Ada Nota / Bukti
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalFinanceCapitalTx')">Batal</button>
+          <button type="submit" class="btn-primary" id="btnSaveFinCapitalTx">💾 Simpan Mutasi</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -3120,6 +3266,6 @@
   <!-- Local SheetJS library for native offline .xlsx/.xls Excel reading -->
   <script src="vendor/xlsx.full.min.js?v=79" defer></script>
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=84"></script>
+  <script type="module" src="app.js?v=85"></script>
 </body>
 </html>

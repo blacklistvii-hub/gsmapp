@@ -1043,3 +1043,304 @@ export function parseRakerFinanceWorkbook(wb, XLSX) {
 
   return { months, ignoredSheets };
 }
+
+// ==================== PENGELOLAAN UANG MODAL & LABA PER PRODUK (ACCOUNTING ENGINE) ====================
+
+export const CAPITAL_TX_TYPES = {
+  modal_in: { key: "modal_in", label: "💰 Suntik / Modal Awal", short: "Modal Masuk", tone: "in" },
+  modal_out: { key: "modal_out", label: "🏦 Tarik Modal", short: "Tarik Modal", tone: "out" },
+  restock: { key: "restock", label: "📦 Belanja Stok / Produksi Batch", short: "Belanja Stok", tone: "stock" },
+  prod_expense: { key: "prod_expense", label: "🧾 Pengeluaran Khusus Produk", short: "Pengeluaran Produk", tone: "exp" }
+};
+
+export const DEFAULT_MANAGED_PRODUCTS = [
+  {
+    id: "prod-jahe-santri",
+    name: "Jahe Santri",
+    categoryLabel: "Herbal Produksi Pondok",
+    unitLabel: "pcs",
+    hppUnit: 20000,
+    sellPrice: 35000,
+    openingStock: 0,
+    matchKeywords: ["jahe santri", "jahe 100", "jahe 200", "jahe mak nur", "jahe bang bari"],
+    active: true,
+    notes: "Mencakup varian Jahe Santri 100gr (HPP Rp13rb), 200gr (HPP Rp20rb), & distribusi mitra."
+  },
+  {
+    id: "prod-qaf-madu",
+    name: "Qaf Madu",
+    categoryLabel: "Repack & Madu Pondok",
+    unitLabel: "btl",
+    hppUnit: 20000,
+    sellPrice: 50000,
+    openingStock: 0,
+    matchKeywords: ["qaf madu", "madu manis", "madu pahit", "madu kelulut", "sarang madu"],
+    active: true,
+    notes: "Mencakup Qaf Madu / Madu Manis, Madu Pahit, Madu Kelulut (100ml, 250ml, 500ml, 1L)."
+  },
+  {
+    id: "prod-gurah-mata",
+    name: "Gurah Mata",
+    categoryLabel: "Herbal Tetes & Mitra",
+    unitLabel: "btl",
+    hppUnit: 5000,
+    sellPrice: 20000,
+    openingStock: 0,
+    matchKeywords: ["gurah mata", "gurah bang bari", "gurah"],
+    active: true,
+    notes: "Gurah Mata 12ml (HPP Rp5rb, Jual Rp20rb) & distribusi mitra."
+  }
+];
+
+export function mergeManagedProducts(cloudDocs = []) {
+  const map = new Map();
+  for (const p of DEFAULT_MANAGED_PRODUCTS) {
+    map.set(p.id, { ...p, isDefault: true });
+  }
+  for (const d of cloudDocs || []) {
+    if (!d || !d.id) continue;
+    const base = map.get(d.id);
+    map.set(d.id, {
+      ...(base || {}),
+      ...d,
+      matchKeywords: Array.isArray(d.matchKeywords) && d.matchKeywords.length
+        ? d.matchKeywords
+        : (base?.matchKeywords || [String(d.name || "").toLowerCase()]),
+      isDefault: Boolean(base)
+    });
+  }
+  return Array.from(map.values())
+    .filter(p => p.active !== false)
+    .sort((a, b) => (a.isDefault === b.isDefault ? a.name.localeCompare(b.name, "id") : (a.isDefault ? -1 : 1)));
+}
+
+export function matchSaleToManagedProduct(sale, products = []) {
+  const nameLow = String(sale?.itemName || "").toLowerCase().trim();
+  if (!nameLow) return null;
+  // Prefer longest matching keyword to avoid accidental collisions
+  let bestProd = null;
+  let bestLen = 0;
+  for (const p of products) {
+    const kws = Array.isArray(p.matchKeywords) && p.matchKeywords.length
+      ? p.matchKeywords
+      : [String(p.name || "").toLowerCase()];
+    for (const rawKw of kws) {
+      const kw = String(rawKw || "").toLowerCase().trim();
+      if (kw.length >= 3 && nameLow.includes(kw) && kw.length > bestLen) {
+        bestLen = kw.length;
+        bestProd = p;
+      }
+    }
+  }
+  return bestProd;
+}
+
+/**
+ * Accountant-grade Capital & Product P&L Engine:
+ * 1. Balance Sheet (Cumulative up to active period end):
+ *    - Saldo Kas Modal = Modal Awal/Top-Up - Tarik Modal - Belanja Stok + HPP Kembali dari Penjualan
+ *    - Nilai Aset Stok = max(0, Stok Masuk - Stok Terjual) * HPP Efektif
+ *    - Total Kekayaan Modal = Saldo Kas Modal + Nilai Aset Stok
+ * 2. Income Statement / P&L (Strictly for active month or YYYY-ALL):
+ *    - Profit Kotor = Omzet - HPP Terjual
+ *    - Keuntungan Bersih = Profit Kotor - Pengeluaran Khusus Produk
+ *    - Margin Bersih (%) = (Keuntungan Bersih / Omzet) * 100
+ *    - BEP Status = compares Profit Kotor against Belanja Stok in period
+ */
+export function computeProductCapitalAnalytics({ products = [], capitalTxs = [], sales = [], monthId = "" }) {
+  const isFullYear = /^\d{4}-ALL$/.test(String(monthId || ""));
+  const yearPrefix = isFullYear ? `${String(monthId).slice(0, 4)}-` : "";
+  const cumCutoff = isFullYear ? `${String(monthId).slice(0, 4)}-12` : (monthId || "9999-12");
+
+  const inPeriod = (m) => {
+    if (!monthId) return true;
+    return isFullYear ? String(m || "").startsWith(yearPrefix) : String(m || "") === monthId;
+  };
+  const upToPeriod = (m) => {
+    if (!monthId) return true;
+    const mm = String(m || "");
+    return mm ? mm <= cumCutoff : true;
+  };
+
+  // Pre-match sales to managed products
+  const salesByProdCum = new Map();
+  const salesByProdPeriod = new Map();
+  for (const p of products) {
+    salesByProdCum.set(p.id, []);
+    salesByProdPeriod.set(p.id, []);
+  }
+
+  for (const s of sales || []) {
+    const prod = matchSaleToManagedProduct(s, products);
+    if (!prod) continue;
+    const m = s.monthId || (s.date || "").slice(0, 7);
+    if (upToPeriod(m)) salesByProdCum.get(prod.id).push(s);
+    if (inPeriod(m)) salesByProdPeriod.get(prod.id).push(s);
+  }
+
+  // Group capital txs by productId (including 'umum' shared pool)
+  const txsByProdCum = new Map();
+  const txsByProdPeriod = new Map();
+  for (const p of products) {
+    txsByProdCum.set(p.id, []);
+    txsByProdPeriod.set(p.id, []);
+  }
+  const umumTxsCum = [];
+  const umumTxsPeriod = [];
+
+  for (const tx of capitalTxs || []) {
+    const m = tx.monthId || (tx.date || "").slice(0, 7);
+    if (tx.productId === "umum" || !txsByProdCum.has(tx.productId)) {
+      if (upToPeriod(m)) umumTxsCum.push(tx);
+      if (inPeriod(m)) umumTxsPeriod.push(tx);
+    } else {
+      if (upToPeriod(m)) txsByProdCum.get(tx.productId).push(tx);
+      if (inPeriod(m)) txsByProdPeriod.get(tx.productId).push(tx);
+    }
+  }
+
+  const productCards = products.map(p => {
+    const cumTxs = txsByProdCum.get(p.id) || [];
+    const perTxs = txsByProdPeriod.get(p.id) || [];
+    const cumSales = salesByProdCum.get(p.id) || [];
+    const perSales = salesByProdPeriod.get(p.id) || [];
+
+    // 1. Cumulative Capital & Stock (Balance Sheet)
+    const modalMasukCum = cumTxs.filter(t => t.txType === "modal_in").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+    const modalTarikCum = cumTxs.filter(t => t.txType === "modal_out").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+    const belanjaStokCum = cumTxs.filter(t => t.txType === "restock").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+    const restockQtyCum = cumTxs.filter(t => t.txType === "restock").reduce((a, t) => a + (Number(t.qty) || 0), 0);
+    const hppKembaliCum = cumSales.reduce((a, s) => a + (Number(s.totalModal) || 0), 0);
+    const qtyTerjualCum = cumSales.reduce((a, s) => a + (Number(s.qty) || 0), 0);
+
+    const modalNetDisetor = modalMasukCum - modalTarikCum;
+    const saldoKasModal = modalNetDisetor - belanjaStokCum + hppKembaliCum;
+
+    const openingStock = Number(p.openingStock) || 0;
+    const stokMasukCum = openingStock + restockQtyCum;
+    const hasStockTracking = stokMasukCum > 0;
+    const stokSisa = hasStockTracking ? (stokMasukCum - qtyTerjualCum) : null;
+    const avgBatchHpp = restockQtyCum > 0 ? Math.round(belanjaStokCum / restockQtyCum) : (Number(p.hppUnit) || 0);
+    const nilaiAsetStok = hasStockTracking ? Math.max(0, stokSisa) * avgBatchHpp : 0;
+    const totalAsetModal = saldoKasModal + nilaiAsetStok;
+
+    // 2. Active Period P&L (Income Statement)
+    const qtyTerjual = perSales.reduce((a, s) => a + (Number(s.qty) || 0), 0);
+    const omzet = perSales.reduce((a, s) => a + (Number(s.omzet) || 0), 0);
+    const hppTerjual = perSales.reduce((a, s) => a + (Number(s.totalModal) || 0), 0);
+    const profitKotor = omzet - hppTerjual;
+    const pengeluaranProduk = perTxs.filter(t => t.txType === "prod_expense").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+    const belanjaStokPeriod = perTxs.filter(t => t.txType === "restock").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+    const modalMasukPeriod = perTxs.filter(t => t.txType === "modal_in").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+    const profitBersih = profitKotor - pengeluaranProduk;
+    const marginBersihPct = omzet > 0 ? Math.round((profitBersih / omzet) * 1000) / 10 : 0;
+
+    // 3. BEP (Break-Even Point) indicator on batch spend
+    const avgProfitPerUnit = qtyTerjual > 0
+      ? Math.max(0, profitKotor / qtyTerjual)
+      : Math.max(0, (Number(p.sellPrice) || 0) - (Number(p.hppUnit) || 0));
+    let bepText = "";
+    let bepReached = false;
+    if (belanjaStokCum > 0) {
+      if (omzet >= belanjaStokCum || hppKembaliCum + profitKotor >= belanjaStokCum) {
+        bepReached = true;
+        bepText = "✅ Balik Modal Tercapai";
+      } else if (avgProfitPerUnit > 0) {
+        const sisaRp = belanjaStokCum - (hppKembaliCum + Math.max(0, profitKotor));
+        const unitNeed = Math.max(1, Math.ceil(sisaRp / Math.max(1, (Number(p.sellPrice) || avgProfitPerUnit))));
+        bepText = `🎯 ~${unitNeed} ${p.unitLabel || "pcs"} lagi utk balik modal`;
+      }
+    }
+
+    return {
+      product: p,
+      // Period P&L
+      salesCount: perSales.length,
+      qtyTerjual,
+      omzet,
+      hppTerjual,
+      profitKotor,
+      pengeluaranProduk,
+      profitBersih,
+      marginBersihPct,
+      belanjaStokPeriod,
+      modalMasukPeriod,
+      // Cumulative Capital & Inventory
+      modalMasukCum,
+      modalTarikCum,
+      modalNetDisetor,
+      belanjaStokCum,
+      hppKembaliCum,
+      saldoKasModal,
+      hasStockTracking,
+      stokMasukCum,
+      qtyTerjualCum,
+      stokSisa,
+      avgBatchHpp,
+      nilaiAsetStok,
+      totalAsetModal,
+      bepReached,
+      bepText
+    };
+  });
+
+  // Shared ("umum") capital pool
+  const umumModalMasuk = umumTxsCum.filter(t => t.txType === "modal_in").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+  const umumModalTarik = umumTxsCum.filter(t => t.txType === "modal_out").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+  const umumBelanja = umumTxsCum.filter(t => t.txType === "restock").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+  const umumExpPeriod = umumTxsPeriod.filter(t => t.txType === "prod_expense").reduce((a, t) => a + (Number(t.amount) || 0), 0);
+
+  const totals = {
+    modalMasukCum: productCards.reduce((a, c) => a + c.modalMasukCum, 0) + umumModalMasuk,
+    modalTarikCum: productCards.reduce((a, c) => a + c.modalTarikCum, 0) + umumModalTarik,
+    modalNetDisetor: productCards.reduce((a, c) => a + c.modalNetDisetor, 0) + (umumModalMasuk - umumModalTarik),
+    belanjaStokCum: productCards.reduce((a, c) => a + c.belanjaStokCum, 0) + umumBelanja,
+    hppKembaliCum: productCards.reduce((a, c) => a + c.hppKembaliCum, 0),
+    saldoKasModal: productCards.reduce((a, c) => a + c.saldoKasModal, 0) + (umumModalMasuk - umumModalTarik - umumBelanja),
+    nilaiAsetStok: productCards.reduce((a, c) => a + c.nilaiAsetStok, 0),
+    totalAsetModal: productCards.reduce((a, c) => a + c.totalAsetModal, 0) + (umumModalMasuk - umumModalTarik - umumBelanja),
+    omzet: productCards.reduce((a, c) => a + c.omzet, 0),
+    hppTerjual: productCards.reduce((a, c) => a + c.hppTerjual, 0),
+    profitKotor: productCards.reduce((a, c) => a + c.profitKotor, 0),
+    pengeluaranProduk: productCards.reduce((a, c) => a + c.pengeluaranProduk, 0) + umumExpPeriod,
+    profitBersih: productCards.reduce((a, c) => a + c.profitBersih, 0) - umumExpPeriod
+  };
+
+  const periodTxs = (capitalTxs || [])
+    .filter(t => inPeriod(t.monthId || (t.date || "").slice(0, 7)))
+    .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.id || "").localeCompare(a.id || ""));
+
+  return {
+    monthId,
+    productCards,
+    totals,
+    periodTxs,
+    allTxs: [...(capitalTxs || [])].sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.id || "").localeCompare(a.id || ""))
+  };
+}
+
+export function buildCapitalWaSummary(analytics, periodLabel) {
+  const t = analytics.totals;
+  const lines = [
+    `*LAPORAN MODAL & LABA PRODUK GSM*`,
+    `Periode: *${periodLabel}*`,
+    ``,
+    `*1. RINGKASAN KAS MODAL (KUMULATIF)*`,
+    `• Modal Disetor (Net): ${formatRpFinance(t.modalNetDisetor)}`,
+    `• Belanja Stok/Bahan: ${formatRpFinance(t.belanjaStokCum)}`,
+    `• Modal Kembali (HPP Terjual): ${formatRpFinance(t.hppKembaliCum)}`,
+    `• *Saldo Kas Modal Siap Putar:* ${formatRpFinance(t.saldoKasModal)}`,
+    ...(t.nilaiAsetStok > 0 ? [`• Nilai Aset Stok Tersisa: ${formatRpFinance(t.nilaiAsetStok)}`] : []),
+    ``,
+    `*2. LABA BERSIH PER PRODUK (${periodLabel.toUpperCase()})*`
+  ];
+  analytics.productCards.forEach((c, idx) => {
+    lines.push(`${idx + 1}. *${c.product.name}* (${c.qtyTerjual} ${c.product.unitLabel || "pcs"} terjual)`);
+    lines.push(`   Omzet ${formatRpFinance(c.omzet)} | HPP ${formatRpFinance(c.hppTerjual)} | Keluar ${formatRpFinance(c.pengeluaranProduk)}`);
+    lines.push(`   *Untung Bersih: ${formatRpFinance(c.profitBersih)}* (${c.marginBersihPct}%) • Kas Modal: ${formatRpFinance(c.saldoKasModal)}`);
+  });
+  lines.push(``);
+  lines.push(`*TOTAL UNTUNG BERSIH PRODUK:* ${formatRpFinance(t.profitBersih)}`);
+  lines.push(`_GSM Workspace Cloud_`);
+  return lines.join("\n");
+}

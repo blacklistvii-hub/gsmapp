@@ -20,8 +20,12 @@ import {
   buildTelegramDailyReport,
   parseTelegramFinanceText,
   buildFinanceCsv,
-  parseRakerFinanceWorkbook
-} from "./finance.js?v=84";
+  parseRakerFinanceWorkbook,
+  CAPITAL_TX_TYPES,
+  mergeManagedProducts,
+  computeProductCapitalAnalytics,
+  buildCapitalWaSummary
+} from "./finance.js?v=85";
 
 function esc(str) {
   return String(str ?? "")
@@ -57,8 +61,16 @@ export function createFinanceController(deps) {
     catalog: mergeCatalogWithOverrides([]),
     sales: [],         // Live from /financeSales
     expenses: [],      // Live from /financeExpenses
+    productDocs: [],   // Live from /financeProducts
+    products: mergeManagedProducts([]),
+    capitalTxs: [],    // Live from /financeCapitalTx
+    capitalFilterProduct: "semua",
+    editingProductId: null,
+    editingCapitalTxId: null,
+    savingProduct: false,
+    savingCapitalTx: false,
     selectedMonth: getState().todayIso.slice(0, 7),
-    subTab: "sales",   // 'sales' | 'jasa_bhp' | 'operasional'
+    subTab: "sales",   // 'sales' | 'jasa_bhp' | 'operasional' | 'modal_produk'
     oprCatFilter: "semua", // 'semua' | 'operasional' | 'pengobatan' | 'konsumsi'
     filterDate: "",
     searchQuery: "",
@@ -76,7 +88,9 @@ export function createFinanceController(deps) {
     subCatManuallyEdited: false,
     unsubCatalog: null,
     unsubSales: null,
-    unsubExpenses: null
+    unsubExpenses: null,
+    unsubProducts: null,
+    unsubCapitalTxs: null
   };
 
   function isFinanceViewer() {
@@ -94,10 +108,10 @@ export function createFinanceController(deps) {
   }
 
   function cleanup() {
-    [fin.unsubCatalog, fin.unsubSales, fin.unsubExpenses].forEach(fn => {
+    [fin.unsubCatalog, fin.unsubSales, fin.unsubExpenses, fin.unsubProducts, fin.unsubCapitalTxs].forEach(fn => {
       if (typeof fn === "function") fn();
     });
-    fin.unsubCatalog = fin.unsubSales = fin.unsubExpenses = null;
+    fin.unsubCatalog = fin.unsubSales = fin.unsubExpenses = fin.unsubProducts = fin.unsubCapitalTxs = null;
   }
 
   function startListeners() {
@@ -140,8 +154,34 @@ export function createFinanceController(deps) {
         },
         (err) => console.error("Finance expenses listener error:", err)
       );
+
+      // 4. Managed Products (Modal & Laba per Produk)
+      fin.unsubProducts = onSnapshot(
+        collection(db, "financeProducts"),
+        (snap) => {
+          fin.productDocs = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+          fin.products = mergeManagedProducts(fin.productDocs);
+          if (getState().currentTab === "finance") render();
+        },
+        (err) => console.error("Finance products listener error:", err)
+      );
+
+      // 5. Capital & Product Expense Ledger
+      fin.unsubCapitalTxs = onSnapshot(
+        collection(db, "financeCapitalTx"),
+        (snap) => {
+          fin.capitalTxs = snap.docs
+            .map(d => ({ ...d.data(), id: d.id }))
+            .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.id || "").localeCompare(a.id || ""));
+          if (getState().currentTab === "finance") render();
+        },
+        (err) => console.error("Finance capital tx listener error:", err)
+      );
     } else {
       fin.expenses = [];
+      fin.productDocs = [];
+      fin.products = mergeManagedProducts([]);
+      fin.capitalTxs = [];
     }
   }
 
@@ -226,6 +266,7 @@ export function createFinanceController(deps) {
     show("finPetugasNotice", !viewer);
     show("finTabJasaBtn", viewer);
     show("finTabOprBtn", viewer);
+    show("finTabModalBtn", viewer);
 
     const isYearAll = /^\d{4}-ALL$/.test(fin.selectedMonth);
     const yrPrefix = isYearAll ? `${fin.selectedMonth.slice(0, 4)}-` : "";
@@ -251,11 +292,13 @@ export function createFinanceController(deps) {
     document.getElementById("finPanelSales")?.classList.toggle("hidden", fin.subTab !== "sales");
     document.getElementById("finPanelJasa")?.classList.toggle("hidden", !viewer || fin.subTab !== "jasa_bhp");
     document.getElementById("finPanelOpr")?.classList.toggle("hidden", !viewer || fin.subTab !== "operasional");
+    document.getElementById("finPanelModalProduk")?.classList.toggle("hidden", !viewer || fin.subTab !== "modal_produk");
 
     renderSalesPanel(monthSales, summary, viewer, admin);
     if (viewer) {
       renderJasaPanel(summary, admin);
       renderOprPanel(summary, admin);
+      renderModalProdukPanel(admin);
     }
   }
 
@@ -1663,6 +1706,558 @@ export function createFinanceController(deps) {
     }
   }
 
+  // ==================== SUB-TAB 4: PENGELOLAAN UANG MODAL & LABA PER PRODUK ====================
+  function renderModalProdukPanel(admin) {
+    const panel = document.getElementById("finPanelModalProduk");
+    if (!panel) return;
+
+    const analytics = computeProductCapitalAnalytics({
+      products: fin.products,
+      capitalTxs: fin.capitalTxs,
+      sales: fin.sales,
+      monthId: fin.selectedMonth
+    });
+    const t = analytics.totals;
+    const periodLabel = formatMonthLabel(fin.selectedMonth);
+    const filteredCards = fin.capitalFilterProduct === "semua"
+      ? analytics.productCards
+      : analytics.productCards.filter(c => c.product.id === fin.capitalFilterProduct);
+    const filteredTxs = fin.capitalFilterProduct === "semua"
+      ? analytics.periodTxs
+      : analytics.periodTxs.filter(x => x.productId === fin.capitalFilterProduct);
+
+    const kpiHtml = `
+      <div class="fin-stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:14px;">
+        <div class="fin-stat-card" style="border-left:4px solid #0284C7;">
+          <div class="fin-stat-label">💰 Modal Disetor (Kumulatif)</div>
+          <div class="fin-stat-val mono">${formatRpFinance(t.modalNetDisetor)}</div>
+          <div class="fin-stat-sub">Masuk: ${formatRpFinance(t.modalMasukCum)}${t.modalTarikCum > 0 ? ` • Tarik: ${formatRpFinance(t.modalTarikCum)}` : ""}</div>
+        </div>
+        <div class="fin-stat-card" style="border-left:4px solid #D97706;">
+          <div class="fin-stat-label">🔄 Putaran Belanja &amp; HPP Kembali</div>
+          <div class="fin-stat-val mono">${formatRpFinance(t.hppKembaliCum)}</div>
+          <div class="fin-stat-sub">HPP Kembali • Belanja Stok: <strong>${formatRpFinance(t.belanjaStokCum)}</strong></div>
+        </div>
+        <div class="fin-stat-card" style="border-left:4px solid ${t.saldoKasModal >= 0 ? "#059669" : "#DC2626"};background:${t.saldoKasModal >= 0 ? "#F0FDF4" : "#FEF2F2"};">
+          <div class="fin-stat-label">🏦 Saldo Kas Modal Siap Putar</div>
+          <div class="fin-stat-val mono" style="color:${t.saldoKasModal >= 0 ? "#065F46" : "#991B1B"};">${formatRpFinance(t.saldoKasModal)}</div>
+          <div class="fin-stat-sub">Aset Stok: ${formatRpFinance(t.nilaiAsetStok)} • Total Modal: <strong>${formatRpFinance(t.totalAsetModal)}</strong></div>
+        </div>
+        <div class="fin-stat-card" style="border-left:4px solid #7C3AED;background:#FAF5FF;">
+          <div class="fin-stat-label">📈 Untung Bersih Produk (${esc(periodLabel)})</div>
+          <div class="fin-stat-val mono" style="color:${t.profitBersih >= 0 ? "#5B21B6" : "#991B1B"};">${formatRpFinance(t.profitBersih)}</div>
+          <div class="fin-stat-sub">Omzet ${formatRpFinance(t.omzet)} − HPP ${formatRpFinance(t.hppTerjual)} − Keluar ${formatRpFinance(t.pengeluaranProduk)}</div>
+        </div>
+      </div>
+    `;
+
+    const cardsHtml = filteredCards.map(c => {
+      const p = c.product;
+      const netColor = c.profitBersih >= 0 ? "#065F46" : "#991B1B";
+      const kasColor = c.saldoKasModal >= 0 ? "#0369A1" : "#B91C1C";
+      const marginBadge = c.omzet > 0
+        ? `<span class="badge-soft" style="background:${c.profitBersih >= 0 ? "#DCFCE7" : "#FEE2E2"};color:${netColor};font-weight:700;">Margin ${String(c.marginBersihPct).replace(".", ",")}%</span>`
+        : `<span class="badge-soft" style="font-size:11px;">Belum ada penjualan di periode ini</span>`;
+      const bepBadge = c.bepText
+        ? `<span class="badge-soft" style="background:${c.bepReached ? "#ECFDF5" : "#FEF3C7"};color:${c.bepReached ? "#065F46" : "#92400E"};font-size:11px;">${esc(c.bepText)}</span>`
+        : "";
+      const stokInfo = c.hasStockTracking
+        ? `<strong>${c.stokSisa} ${esc(p.unitLabel || "pcs")}</strong> <span class="muted-sm">(Masuk ${c.stokMasukCum} − Terjual ${c.qtyTerjualCum} • Aset ${formatRpFinance(c.nilaiAsetStok)})</span>`
+        : `<span class="muted-sm">Belum catat stok awal/belanja (Terjual kumulatif: ${c.qtyTerjualCum} ${esc(p.unitLabel || "pcs")})</span>`;
+
+      return `
+        <div class="card-block" style="margin-bottom:12px;border-left:4px solid #0D9488;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                <h3 style="margin:0;font-size:16px;">🌿 ${esc(p.name)}</h3>
+                <span class="badge-soft" style="font-size:11px;">${esc(p.categoryLabel || "Produk GSM")}</span>
+                ${marginBadge}
+                ${bepBadge}
+              </div>
+              <div class="muted-sm" style="margin-top:3px;">
+                HPP acuan: <strong>${formatRpFinance(c.avgBatchHpp)}/${esc(p.unitLabel || "pcs")}</strong> •
+                Harga jual: <strong>${formatRpFinance(p.sellPrice)}/${esc(p.unitLabel || "pcs")}</strong>
+                ${p.notes ? ` • ${esc(p.notes)}` : ""}
+              </div>
+            </div>
+            ${admin ? `
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button type="button" class="btn-sm btn-sm-primary" onclick="app.openFinanceCapitalTxModal('${esc(p.id)}','modal_in')">💰 + Modal</button>
+                <button type="button" class="btn-sm" style="background:#FFFBEB;border-color:#FCD34D;color:#92400E;" onclick="app.openFinanceCapitalTxModal('${esc(p.id)}','restock')">📦 + Belanja Stok</button>
+                <button type="button" class="btn-sm" style="background:#FEF2F2;border-color:#FECACA;color:#991B1B;" onclick="app.openFinanceCapitalTxModal('${esc(p.id)}','prod_expense')">🧾 + Pengeluaran</button>
+                <button type="button" class="btn-sm" onclick="app.openFinanceProductModal('${esc(p.id)}')">✏️ Edit</button>
+              </div>
+            ` : ""}
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;">
+            <!-- Kolom Kiri: Laba Rugi Periode Terpilih -->
+            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;">
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.04em;color:#475569;margin-bottom:6px;">📊 LABA RUGI (${esc(periodLabel.toUpperCase())})</div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;">
+                <span>Omzet (${c.qtyTerjual} ${esc(p.unitLabel || "pcs")} • ${c.salesCount}× transaksi)</span>
+                <strong class="mono">${formatRpFinance(c.omzet)}</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#64748B;">
+                <span>(-) HPP / Modal Terjual → balik ke Kas Modal</span>
+                <span class="mono">${formatRpFinance(c.hppTerjual)}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;">
+                <span>Profit Kotor Produk</span>
+                <strong class="mono">${formatRpFinance(c.profitKotor)}</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#B91C1C;">
+                <span>(-) Pengeluaran Khusus Produk</span>
+                <span class="mono">${formatRpFinance(c.pengeluaranProduk)}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:13.5px;padding:6px 0 0;margin-top:4px;border-top:1px dashed #CBD5E1;color:${netColor};">
+                <strong>Keuntungan Bersih</strong>
+                <strong class="mono">${formatRpFinance(c.profitBersih)}</strong>
+              </div>
+            </div>
+
+            <!-- Kolom Kanan: Dompet Kas Modal & Stok Kumulatif -->
+            <div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:10px;padding:10px 12px;">
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.04em;color:#0369A1;margin-bottom:6px;">🏦 DOMPET KAS MODAL &amp; STOK (KUMULATIF)</div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;">
+                <span>Modal Disetor (Awal + Top-Up − Tarik)</span>
+                <strong class="mono">${formatRpFinance(c.modalNetDisetor)}</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#B45309;">
+                <span>(-) Belanja Bahan / Stok Produksi</span>
+                <span class="mono">${formatRpFinance(c.belanjaStokCum)}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#047857;">
+                <span>(+) Modal Kembali dari Penjualan (HPP)</span>
+                <span class="mono">${formatRpFinance(c.hppKembaliCum)}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:13.5px;padding:6px 0 2px;margin-top:4px;border-top:1px dashed #7DD3FC;color:${kasColor};">
+                <strong>Saldo Kas Modal Siap Putar</strong>
+                <strong class="mono">${formatRpFinance(c.saldoKasModal)}</strong>
+              </div>
+              <div style="font-size:11.5px;margin-top:4px;padding-top:4px;border-top:1px solid #E0F2FE;">
+                📦 Sisa Stok: ${stokInfo}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const ledgerRowsHtml = filteredTxs.length ? `
+      <div class="table-scroll">
+        <table class="raker-table" style="min-width:680px;font-size:12px;">
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Produk</th>
+              <th>Jenis Mutasi</th>
+              <th>Keterangan</th>
+              <th class="num">Qty</th>
+              <th class="num">Nominal</th>
+              <th>Nota</th>
+              ${admin ? `<th class="no-print">Aksi</th>` : ""}
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredTxs.map(tx => {
+              const meta = CAPITAL_TX_TYPES[tx.txType] || { short: tx.txType, tone: "in" };
+              const pillBg = meta.tone === "in" ? "#DCFCE7;color:#166534"
+                : (meta.tone === "stock" ? "#FEF3C7;color:#92400E"
+                  : (meta.tone === "exp" ? "#FEE2E2;color:#991B1B" : "#E0E7FF;color:#3730A3"));
+              return `
+                <tr>
+                  <td class="mono" style="white-space:nowrap;">${formatDateShortTable(tx.date)}</td>
+                  <td><strong>${esc(tx.productName || "Kas Modal Umum")}</strong></td>
+                  <td><span class="badge-soft" style="background:${pillBg};font-size:10.5px;">${esc(meta.short)}</span></td>
+                  <td>
+                    ${esc(tx.description)}
+                    ${tx.note ? `<div class="muted-sm" style="font-size:10.5px;">${esc(tx.note)}</div>` : ""}
+                  </td>
+                  <td class="num mono">${tx.qty > 0 ? tx.qty : "-"}</td>
+                  <td class="num mono"><strong>${formatRpFinance(tx.amount)}</strong></td>
+                  <td>
+                    ${admin
+                      ? `<button type="button" class="btn-sm" onclick="app.toggleFinanceCapitalTxNota('${esc(tx.id)}')">${tx.hasNota ? "✅ Ada" : "⬜ Belum"}</button>`
+                      : (tx.hasNota ? "✅" : "⬜")}
+                  </td>
+                  ${admin ? `
+                    <td class="no-print" style="white-space:nowrap;">
+                      <button type="button" class="btn-sm" onclick="app.openFinanceCapitalTxModal('${esc(tx.productId)}','${esc(tx.txType)}','${esc(tx.id)}')">✏️</button>
+                      <button type="button" class="btn-sm btn-sm-danger" onclick="app.deleteFinanceCapitalTx('${esc(tx.id)}')">🗑️</button>
+                    </td>
+                  ` : ""}
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    ` : `<div class="empty-state" style="padding:20px 12px;">Belum ada mutasi kas modal / belanja stok / pengeluaran produk pada periode <strong>${esc(periodLabel)}</strong>. Klik tombol <strong>💰 + Modal</strong>, <strong>📦 + Belanja Stok</strong>, atau <strong>🧾 + Pengeluaran</strong> di kartu produk di atas.</div>`;
+
+    panel.innerHTML = `
+      <div class="card-block" style="margin-bottom:12px;">
+        <div class="card-block-head" style="margin-bottom:12px;">
+          <div>
+            <h3>4. Pengelolaan Uang Modal &amp; Laba per Produk</h3>
+            <p class="muted-sm">Memisahkan <strong>Kas Modal Berputar</strong> (Modal Awal − Belanja Stok + HPP Terjual) dari <strong>Keuntungan Bersih Produk</strong> agar modal usaha GSM tetap utuh</p>
+          </div>
+          <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <select class="select-input" style="width:auto;min-width:165px;" onchange="app.setFinanceCapitalFilterProduct(this.value)">
+              <option value="semua" ${fin.capitalFilterProduct === "semua" ? "selected" : ""}>🌿 Semua Produk (${fin.products.length})</option>
+              ${fin.products.map(p => `<option value="${esc(p.id)}" ${fin.capitalFilterProduct === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+            </select>
+            <button type="button" class="btn-secondary" onclick="app.copyFinanceCapitalWa()">📋 Salin Laporan WA</button>
+            ${admin ? `<button type="button" class="btn-secondary" onclick="app.openFinanceCapitalTxModal('','modal_in')">+ Mutasi Modal / Belanja</button>` : ""}
+            ${admin ? `<button type="button" class="btn-primary" onclick="app.openFinanceProductModal()">+ Tambah Produk</button>` : ""}
+          </div>
+        </div>
+        ${kpiHtml}
+      </div>
+
+      ${cardsHtml}
+
+      <div class="card-block">
+        <div class="card-block-head">
+          <div>
+            <h3>📒 Buku Besar Kas Modal &amp; Pengeluaran Produk (${esc(periodLabel)})</h3>
+            <p class="muted-sm">Riwayat modal masuk/tarik, belanja stok/produksi batch, dan pengeluaran khusus produk</p>
+          </div>
+          <span class="badge-soft">${filteredTxs.length} mutasi</span>
+        </div>
+        ${ledgerRowsHtml}
+      </div>
+    `;
+  }
+
+  function setCapitalFilterProduct(prodId) {
+    fin.capitalFilterProduct = prodId || "semua";
+    render();
+  }
+
+  function copyCapitalWa() {
+    const analytics = computeProductCapitalAnalytics({
+      products: fin.products,
+      capitalTxs: fin.capitalTxs,
+      sales: fin.sales,
+      monthId: fin.selectedMonth
+    });
+    const txt = buildCapitalWaSummary(analytics, formatMonthLabel(fin.selectedMonth));
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast("📋 Ringkasan Modal & Laba Produk disalin untuk WA!"));
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("📋 Ringkasan Modal & Laba Produk disalin untuk WA!");
+    }
+  }
+
+  function openProductModal(productId = null) {
+    if (!isAdmin()) return;
+    const p = productId ? fin.products.find(x => x.id === productId) : null;
+    fin.editingProductId = p ? p.id : null;
+    document.getElementById("fpModalTitle").textContent = p ? `✏️ Edit Produk — ${p.name}` : "🌿 Tambah Produk Baru (Modal & Laba)";
+    document.getElementById("fpName").value = p ? p.name : "";
+    document.getElementById("fpCategory").value = p ? (p.categoryLabel || "Produk Pondok") : "Produk Pondok";
+    document.getElementById("fpUnit").value = p ? (p.unitLabel || "pcs") : "pcs";
+    document.getElementById("fpHpp").value = p ? (p.hppUnit || 0) : "";
+    document.getElementById("fpSellPrice").value = p ? (p.sellPrice || 0) : "";
+    document.getElementById("fpOpeningStock").value = p ? (p.openingStock || 0) : "0";
+    document.getElementById("fpOpeningModal").value = "";
+    document.getElementById("fpOpeningModalWrap")?.classList.toggle("hidden", Boolean(p));
+    document.getElementById("fpKeywords").value = p ? (p.matchKeywords || []).join(", ") : "";
+    document.getElementById("fpNotes").value = p ? (p.notes || "") : "";
+    const syncCb = document.getElementById("fpSyncCatalog");
+    if (syncCb) syncCb.checked = !p;
+    document.getElementById("fpSyncCatalogWrap")?.classList.toggle("hidden", Boolean(p));
+    const delBtn = document.getElementById("btnDeleteFinProduct");
+    if (delBtn) delBtn.classList.toggle("hidden", !p || p.isDefault);
+    document.getElementById("modalFinanceProduct")?.classList.remove("hidden");
+  }
+
+  async function submitProduct(e) {
+    e.preventDefault();
+    if (!isAdmin() || fin.savingProduct) return;
+    const name = (document.getElementById("fpName")?.value || "").trim().slice(0, 120);
+    if (!name) return;
+    fin.savingProduct = true;
+    const btn = document.getElementById("btnSaveFinProduct");
+    if (btn) btn.disabled = true;
+
+    try {
+      const existing = fin.editingProductId ? fin.products.find(x => x.id === fin.editingProductId) : null;
+      const productId = existing ? existing.id : `prod-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32)}-${Date.now().toString(36).slice(-4)}`;
+      const hppUnit = Math.max(0, Math.round(Number(document.getElementById("fpHpp")?.value) || 0));
+      const sellPrice = Math.max(0, Math.round(Number(document.getElementById("fpSellPrice")?.value) || 0));
+      const openingStock = Math.max(0, Number(document.getElementById("fpOpeningStock")?.value) || 0);
+      const openingModal = existing ? 0 : Math.max(0, Math.round(Number(document.getElementById("fpOpeningModal")?.value) || 0));
+      const rawKw = (document.getElementById("fpKeywords")?.value || "").trim();
+      const kwList = rawKw
+        ? rawKw.split(",").map(s => s.trim().toLowerCase()).filter(s => s.length >= 2).slice(0, 20)
+        : [name.toLowerCase()];
+      const categoryLabel = (document.getElementById("fpCategory")?.value || "Produk Pondok").trim().slice(0, 60);
+      const unitLabel = (document.getElementById("fpUnit")?.value || "pcs").trim().slice(0, 30);
+      const notes = (document.getElementById("fpNotes")?.value || "").trim().slice(0, 300);
+      const email = getState().profile?.email || "admin@gsm";
+      const nowIso = new Date().toISOString();
+
+      const cloudExisting = fin.productDocs.find(x => x.id === productId);
+      const payload = {
+        id: productId,
+        name,
+        categoryLabel,
+        unitLabel,
+        hppUnit,
+        sellPrice,
+        openingStock,
+        matchKeywords: kwList,
+        active: true,
+        notes,
+        createdBy: cloudExisting?.createdBy || email,
+        updatedAt: nowIso,
+        updatedBy: email
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, "financeProducts", productId), payload);
+
+      // Optional: also add to Master Katalog Penjualan Harian so it's immediately selectable in + Input Harian!
+      if (!existing && document.getElementById("fpSyncCatalog")?.checked) {
+        const catId = `cat-${productId}`.slice(0, 80);
+        batch.set(doc(db, "financeCatalog", catId), {
+          id: catId,
+          name,
+          category: "Produk",
+          modalBucket: "produk",
+          telegramPos: 3,
+          modal: hppUnit,
+          sellPrice,
+          unitLabel,
+          active: true,
+          updatedAt: nowIso,
+          updatedBy: email
+        });
+      }
+
+      // Optional: auto-record initial Modal Awal transaction if filled!
+      if (!existing && openingModal > 0) {
+        const txId = slugId("fcap");
+        const dateIso = getDefaultDateForSelectedMonth();
+        batch.set(doc(db, "financeCapitalTx", txId), {
+          id: txId,
+          date: dateIso,
+          monthId: dateIso.slice(0, 7),
+          productId,
+          productName: name,
+          txType: "modal_in",
+          description: `Modal awal produk ${name}`.slice(0, 200),
+          amount: openingModal,
+          qty: 0,
+          hasNota: false,
+          note: "Dibuat otomatis saat tambah produk baru",
+          createdBy: email,
+          updatedAt: nowIso,
+          updatedBy: email
+        });
+      }
+
+      await batch.commit();
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeProduct",
+          docId: productId,
+          action: existing ? "update" : "create",
+          summary: `${existing ? "Ubah" : "Tambah"} produk terkelola ${name} (HPP ${formatRpFinance(hppUnit)}, Jual ${formatRpFinance(sellPrice)})`,
+          before: existing ? { hppUnit: existing.hppUnit, sellPrice: existing.sellPrice, openingStock: existing.openingStock } : null,
+          after: { hppUnit, sellPrice, openingStock, openingModal }
+        });
+      }
+      closeModal("modalFinanceProduct");
+      showToast(`✅ Produk "${name}" tersimpan${openingModal > 0 ? ` + Modal awal ${formatRpFinance(openingModal)}` : ""}!`);
+    } catch (err) {
+      console.error("Save finance product error:", err);
+      showToast("❌ Gagal menyimpan produk: " + err.message);
+    } finally {
+      fin.savingProduct = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function deleteProduct(productId) {
+    if (!isAdmin()) return;
+    const targetId = productId || fin.editingProductId;
+    const p = fin.products.find(x => x.id === targetId);
+    if (!p || p.isDefault) return;
+    if (!confirm(`Hapus produk "${p.name}" dari daftar pengelolaan modal? (Mutasi lama tetap tersimpan di riwayat.)`)) return;
+    try {
+      await deleteDoc(doc(db, "financeProducts", p.id));
+      closeModal("modalFinanceProduct");
+      showToast(`🗑️ Produk "${p.name}" dihapus.`);
+    } catch (err) {
+      showToast("❌ Gagal menghapus produk: " + err.message);
+    }
+  }
+
+  function openCapitalTxModal(productId = "", txType = "modal_in", txId = null) {
+    if (!isAdmin()) return;
+    const tx = txId ? fin.capitalTxs.find(x => x.id === txId) : null;
+    fin.editingCapitalTxId = tx ? tx.id : null;
+
+    const prodSel = document.getElementById("fcapProductId");
+    if (prodSel) {
+      prodSel.innerHTML = [
+        ...fin.products.map(p => `<option value="${esc(p.id)}">🌿 ${esc(p.name)}</option>`),
+        `<option value="umum">🏦 Kas Modal Umum (Gabungan)</option>`
+      ].join("");
+      prodSel.value = tx ? tx.productId : (productId || fin.products[0]?.id || "umum");
+    }
+    document.getElementById("fcapModalTitle").textContent = tx ? "✏️ Edit Mutasi Modal / Produk" : "💼 Catat Mutasi Modal / Belanja Stok / Pengeluaran Produk";
+    document.getElementById("fcapTxType").value = tx ? tx.txType : (txType || "modal_in");
+    document.getElementById("fcapDate").value = tx ? tx.date : getDefaultDateForSelectedMonth();
+    document.getElementById("fcapDesc").value = tx ? tx.description : "";
+    document.getElementById("fcapAmount").value = tx ? tx.amount : "";
+    document.getElementById("fcapQty").value = tx ? (tx.qty || "") : "";
+    document.getElementById("fcapHasNota").checked = tx ? Boolean(tx.hasNota) : true;
+    document.getElementById("fcapNote").value = tx ? (tx.note || "") : "";
+    onCapitalTxTypeChange();
+    document.getElementById("modalFinanceCapitalTx")?.classList.remove("hidden");
+  }
+
+  function onCapitalTxTypeChange() {
+    const t = document.getElementById("fcapTxType")?.value || "modal_in";
+    const qtyWrap = document.getElementById("fcapQtyWrap");
+    if (qtyWrap) qtyWrap.classList.toggle("hidden", t !== "restock");
+    const descEl = document.getElementById("fcapDesc");
+    if (descEl) {
+      const ph = {
+        modal_in: "Contoh: Modal awal produksi Jahe Santri / Suntikan modal",
+        modal_out: "Contoh: Pengembalian modal ke kas Pondok",
+        restock: "Contoh: Belanja jahe merah, gula aren, pouch & stiker batch #1",
+        prod_expense: "Contoh: Kardus packing, ongkir kirim, brosur/tester produk"
+      };
+      descEl.placeholder = ph[t] || "";
+    }
+    updateCapitalHppHint();
+  }
+
+  function updateCapitalHppHint() {
+    const hint = document.getElementById("fcapHppHint");
+    if (!hint) return;
+    const t = document.getElementById("fcapTxType")?.value || "modal_in";
+    const amt = Number(document.getElementById("fcapAmount")?.value) || 0;
+    const qty = Number(document.getElementById("fcapQty")?.value) || 0;
+    if (t === "restock" && amt > 0 && qty > 0) {
+      const hpp = Math.round(amt / qty);
+      hint.innerHTML = `🧮 <strong>HPP Batch Otomatis:</strong> ${formatRpFinance(amt)} ÷ ${qty} unit = <strong>${formatRpFinance(hpp)} / unit</strong> (otomatis potong Kas Modal &amp; tambah Stok — tidak dihitung rugi!).`;
+      hint.classList.remove("hidden");
+    } else if (t === "modal_in") {
+      hint.innerHTML = `💡 <strong>Suntik / Modal Awal</strong> menambah <strong>Saldo Kas Modal Siap Putar</strong> (tidak memengaruhi untung/rugi bulanan).`;
+      hint.classList.remove("hidden");
+    } else if (t === "prod_expense") {
+      hint.innerHTML = `💡 <strong>Pengeluaran Khusus Produk</strong> memotong <strong>Profit Kotor Produk</strong> → menghasilkan <strong>Keuntungan Bersih</strong> (tidak memotong Kas Modal).`;
+      hint.classList.remove("hidden");
+    } else {
+      hint.classList.add("hidden");
+    }
+  }
+
+  async function submitCapitalTx(e) {
+    e.preventDefault();
+    if (!isAdmin() || fin.savingCapitalTx) return;
+    fin.savingCapitalTx = true;
+    const btn = document.getElementById("btnSaveFinCapitalTx");
+    if (btn) btn.disabled = true;
+
+    try {
+      const existing = fin.editingCapitalTxId ? fin.capitalTxs.find(x => x.id === fin.editingCapitalTxId) : null;
+      const txId = existing ? existing.id : slugId("fcap");
+      const productId = document.getElementById("fcapProductId")?.value || "umum";
+      const prodObj = fin.products.find(p => p.id === productId);
+      const productName = prodObj ? prodObj.name : "Kas Modal Umum";
+      const txType = document.getElementById("fcapTxType")?.value || "modal_in";
+      const date = document.getElementById("fcapDate")?.value || getDefaultDateForSelectedMonth();
+      const description = (document.getElementById("fcapDesc")?.value || "").trim().slice(0, 200);
+      const amount = Math.max(0, Math.round(Number(document.getElementById("fcapAmount")?.value) || 0));
+      const qty = txType === "restock" ? Math.max(0, Number(document.getElementById("fcapQty")?.value) || 0) : 0;
+      const hasNota = Boolean(document.getElementById("fcapHasNota")?.checked);
+      const note = (document.getElementById("fcapNote")?.value || "").trim().slice(0, 300);
+      if (!description || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Tanggal & keterangan wajib diisi.");
+
+      const email = getState().profile?.email || "admin@gsm";
+      const nowIso = new Date().toISOString();
+      const payload = {
+        id: txId,
+        date,
+        monthId: date.slice(0, 7),
+        productId,
+        productName,
+        txType,
+        description,
+        amount,
+        qty,
+        hasNota,
+        note,
+        createdBy: existing?.createdBy || email,
+        updatedAt: nowIso,
+        updatedBy: email
+      };
+
+      await setDoc(doc(db, "financeCapitalTx", txId), payload);
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeCapitalTx",
+          docId: txId,
+          action: existing ? "update" : "create",
+          summary: `${CAPITAL_TX_TYPES[txType]?.short || txType} ${productName}: ${description} (${formatRpFinance(amount)}${qty > 0 ? `, ${qty} unit` : ""})`,
+          before: existing ? { amount: existing.amount, qty: existing.qty, txType: existing.txType } : null,
+          after: { amount, qty, txType, productName }
+        });
+      }
+      closeModal("modalFinanceCapitalTx");
+      showToast(`✅ Mutasi ${CAPITAL_TX_TYPES[txType]?.short || "modal"} ${productName} tersimpan!`);
+    } catch (err) {
+      console.error("Save capital tx error:", err);
+      showToast("❌ Gagal menyimpan mutasi: " + err.message);
+    } finally {
+      fin.savingCapitalTx = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function toggleCapitalTxNota(txId) {
+    if (!isAdmin()) return;
+    const tx = fin.capitalTxs.find(x => x.id === txId);
+    if (!tx) return;
+    try {
+      await setDoc(doc(db, "financeCapitalTx", txId), {
+        ...tx,
+        hasNota: !tx.hasNota,
+        updatedAt: new Date().toISOString(),
+        updatedBy: getState().profile?.email || "admin@gsm"
+      });
+    } catch (err) {
+      showToast("❌ Gagal ubah status nota: " + err.message);
+    }
+  }
+
+  async function deleteCapitalTx(txId) {
+    if (!isAdmin()) return;
+    const tx = fin.capitalTxs.find(x => x.id === txId);
+    if (!tx) return;
+    if (!confirm(`Hapus mutasi "${tx.description}" (${formatRpFinance(tx.amount)}) dari Buku Kas Modal?`)) return;
+    try {
+      await deleteDoc(doc(db, "financeCapitalTx", txId));
+      showToast("🗑️ Mutasi kas modal dihapus.");
+    } catch (err) {
+      showToast("❌ Gagal menghapus: " + err.message);
+    }
+  }
+
   return {
     startListeners,
     cleanup,
@@ -1700,6 +2295,17 @@ export function createFinanceController(deps) {
     handleExcelFile,
     toggleExcelMonth,
     commitExcelImport,
+    openProductModal,
+    submitProduct,
+    deleteProduct,
+    openCapitalTxModal,
+    onCapitalTxTypeChange,
+    updateCapitalHppHint,
+    submitCapitalTx,
+    toggleCapitalTxNota,
+    deleteCapitalTx,
+    setCapitalFilterProduct,
+    copyCapitalWa,
     openCatalogModal,
     setCatalogSearch,
     setCatalogFilter,

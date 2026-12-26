@@ -524,6 +524,63 @@ service cloud.firestore {
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
 
+    function isValidFinanceProduct(data, productId) {
+      return productId.size() >= 1 && productId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'name', 'categoryLabel', 'unitLabel', 'hppUnit', 'sellPrice',
+               'openingStock', 'matchKeywords', 'active', 'notes',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'name', 'hppUnit', 'sellPrice', 'active',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == productId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('categoryLabel' in data) || (data.categoryLabel is string && data.categoryLabel.size() <= 60)) &&
+             (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() <= 30)) &&
+             data.hppUnit is number && data.hppUnit >= 0 && data.hppUnit <= 100000000 &&
+             data.sellPrice is number && data.sellPrice >= 0 && data.sellPrice <= 100000000 &&
+             (!('openingStock' in data) || (data.openingStock is number && data.openingStock >= 0 && data.openingStock <= 1000000)) &&
+             (!('matchKeywords' in data) || (data.matchKeywords is list && data.matchKeywords.size() <= 20)) &&
+             data.active is bool &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidFinanceCapitalTx(data, txId) {
+      return txId.size() >= 1 && txId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'date', 'monthId', 'productId', 'productName', 'txType',
+               'description', 'amount', 'qty', 'hasNota', 'note',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'date', 'monthId', 'productId', 'productName', 'txType',
+               'description', 'amount', 'hasNota',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == txId &&
+             isValidIsoDate(data.date) &&
+             data.monthId is string && data.monthId.size() == 7 &&
+             data.monthId.matches("^[0-9]{4}-[0-9]{2}$") &&
+             data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 80 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+             data.txType in ['modal_in', 'modal_out', 'restock', 'prod_expense'] &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+             (!('qty' in data) || (data.qty is number && data.qty >= 0 && data.qty <= 1000000)) &&
+             data.hasNota is bool &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
     function isValidKpiMember(data, memberId) {
       return data.keys().hasOnly([
                'id', 'name', 'bidang', 'email', 'customTargets', 'updatedAt', 'updatedBy'
@@ -1244,6 +1301,34 @@ service cloud.firestore {
 
       allow update: if (isAdmin() || (isClinicalWriter() && resource.data.status == 'pending' && request.resource.data.status == 'pending')) &&
                        isValidGsmLeaveRequest(request.resource.data, reqId);
+
+      allow delete: if isAdmin();
+    }
+
+    // 25. Finance GSM — Master Produk Terkelola (Modal & Laba per Produk)
+    match /financeProducts/{productId} {
+      allow read: if isFinanceViewer();
+
+      allow create: if isAdmin() &&
+                       isValidFinanceProduct(request.resource.data, productId);
+
+      allow update: if isAdmin() &&
+                       isValidFinanceProduct(request.resource.data, productId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 26. Finance GSM — Buku Kas Modal, Belanja Stok & Pengeluaran Khusus Produk
+    match /financeCapitalTx/{txId} {
+      allow read: if isFinanceViewer();
+
+      allow create: if isAdmin() &&
+                       isValidFinanceCapitalTx(request.resource.data, txId);
+
+      allow update: if isAdmin() &&
+                       isValidFinanceCapitalTx(request.resource.data, txId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdBy']);
 
       allow delete: if isAdmin();
     }
