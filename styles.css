@@ -5672,3 +5672,336 @@ body {
   color: #991B1B;
   font-size: 12.5px;
 }
+
+/* ==================== FASE 2: E-ASHQAF PELAYANAN POLI & QUEUE BOARD ==================== */
+.poli-hero-card {
+  background: #fff;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.poli-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.poli-hero-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #0F172A;
+}
+.poli-hero-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.poli-seed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: #ECFDF5;
+  border: 1px solid #6EE7B7;
+  color: #065F46;
+}
+.poli-station-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+.poli-station-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.poli-station-pill:hover {
+  border-color: #059669;
+  background: #F0FDF4;
+}
+.poli-station-pill.active {
+  background: #065F46;
+  border-color: #065F46;
+  color: #fff;
+}
+.poli-st-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: #F1F5F9;
+  color: #64748B;
+}
+.poli-st-cnt.has-val {
+  background: #DCFCE7;
+  color: #166534;
+}
+.poli-station-pill.active .poli-st-cnt {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+.poli-filter-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+@media (max-width: 760px) {
+  .poli-filter-bar { grid-template-columns: 1fr; }
+}
+.poli-filter-sel,
+.poli-filter-search {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #fff;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #0F172A;
+}
+.poli-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.poli-empty-card {
+  background: #fff;
+  border: 1px dashed #CBD5E1;
+  border-radius: 14px;
+  padding: 28px 18px;
+  text-align: center;
+}
+.poli-q-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid #E2E8F0;
+  border-left: 4px solid #059669;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.poli-q-card.status-arrived { border-left-color: #2563EB; }
+.poli-q-card.status-triaged { border-left-color: #D97706; }
+.poli-q-card.status-in_progress { border-left-color: #7C3AED; }
+.poli-q-card.status-special_care { border-left-color: #0891B2; }
+.poli-q-card.status-pharmacy { border-left-color: #059669; }
+.poli-q-card.status-finished { border-left-color: #16A34A; background: #F8FAFC; }
+.poli-q-card.status-cancelled { border-left-color: #DC2626; opacity: 0.72; }
+.poli-q-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 240px;
+}
+.poli-q-num {
+  min-width: 68px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  border: 1px solid #BFDBFE;
+  flex-shrink: 0;
+}
+.poli-q-num.st-triaged { background: #FEF3C7; color: #92400E; border-color: #FDE68A; }
+.poli-q-num.st-in-progress { background: #F3E8FF; color: #6B21A8; border-color: #D8B4FE; }
+.poli-q-num.st-special { background: #ECFEFF; color: #155E75; border-color: #A5F3FC; }
+.poli-q-num.st-pharmacy { background: #ECFDF5; color: #065F46; border-color: #A7F3D0; }
+.poli-q-num.st-finished { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
+.poli-q-num.st-cancelled { background: #FEE2E2; color: #991B1B; border-color: #FECACA; }
+.poli-q-info { min-width: 0; flex: 1; }
+.poli-q-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.poli-st-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+.poli-st-badge.st-triaged { background: #FEF3C7; color: #92400E; }
+.poli-st-badge.st-in-progress { background: #F3E8FF; color: #6B21A8; }
+.poli-st-badge.st-special { background: #ECFEFF; color: #155E75; }
+.poli-st-badge.st-pharmacy { background: #ECFDF5; color: #065F46; }
+.poli-st-badge.st-finished { background: #DCFCE7; color: #166534; }
+.poli-st-badge.st-cancelled { background: #FEE2E2; color: #991B1B; }
+.poli-q-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: #475569;
+  margin-top: 4px;
+}
+.poli-q-note {
+  margin-top: 5px;
+  font-size: 12px;
+  color: #0F172A;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+.poli-q-hint {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #64748B;
+}
+.poli-q-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.poli-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.poli-mode-btn {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #334155;
+  cursor: pointer;
+}
+.poli-mode-btn.active {
+  background: #065F46;
+  border-color: #065F46;
+  color: #fff;
+}
+.poli-search-results {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  background: #F8FAFC;
+  display: flex;
+  flex-direction: column;
+}
+.poli-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: none;
+  border-bottom: 1px solid #E2E8F0;
+  background: #fff;
+  cursor: pointer;
+  width: 100%;
+  font-family: inherit;
+}
+.poli-search-row:last-child { border-bottom: none; }
+.poli-search-row:hover { background: #ECFDF5; }
+.poli-pick-cta {
+  font-size: 12px;
+  font-weight: 800;
+  color: #059669;
+  white-space: nowrap;
+}
+.poli-search-empty {
+  padding: 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #475569;
+}
+.poli-selected-patient {
+  padding: 12px;
+  border-radius: 12px;
+  background: #F0FDF4;
+  border: 1px solid #86EFAC;
+}
+.poli-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 7px;
+  margin-top: 4px;
+}
+.poli-pick-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1E293B;
+}
+.poli-pick-chip:hover {
+  border-color: #059669;
+  background: #F0FDF4;
+}
+.poli-pick-chip.active {
+  border-color: #059669;
+  background: #ECFDF5;
+  color: #065F46;
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.16);
+}
+.poli-pick-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: #E2E8F0;
+  color: #0F172A;
+  font-size: 11px;
+  font-weight: 800;
+}
+.poli-pick-chip.active .poli-pick-prefix {
+  background: #059669;
+  color: #fff;
+}

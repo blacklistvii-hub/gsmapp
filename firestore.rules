@@ -1031,7 +1031,7 @@ service cloud.firestore {
       return encounterId.size() >= 1 && encounterId.size() <= 80 &&
              data.keys().hasOnly([
                'id', 'queueNumber', 'queueSeq', 'date', 'patientId', 'patientName', 'noRm', 'nik',
-               'poliId', 'poliName', 'status',
+               'branchId', 'branchName', 'poliId', 'poliName', 'status',
                'triageData', 'soapData', 'specialOrders', 'prescriptionId',
                'followUpDate', 'educationNote', 'fhirSync',
                'locked', 'lockedAt', 'lockedBy', 'adendums',
@@ -1053,6 +1053,8 @@ service cloud.firestore {
              data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
              (!('noRm' in data) || (data.noRm is string && data.noRm.size() <= 40)) &&
              (!('nik' in data) || (data.nik is string && data.nik.size() <= 20)) &&
+             (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 64)) &&
+             (!('branchName' in data) || (data.branchName is string && data.branchName.size() <= 100)) &&
              data.poliId is string && data.poliId.size() >= 1 && data.poliId.size() <= 64 &&
              data.poliName is string && data.poliName.size() >= 1 && data.poliName.size() <= 100 &&
              data.status in ['arrived', 'triaged', 'in_progress', 'special_care', 'pharmacy', 'finished', 'cancelled'] &&

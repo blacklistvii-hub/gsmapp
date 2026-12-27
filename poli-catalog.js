@@ -1,8 +1,21 @@
 // =====================================================================
-// GSM Workspace — e-Puskesmas & SATUSEHAT Master Catalog (poli-catalog.js)
-// Fase 1: Clinical Roles (RBAC), 8 Default Master Poli, Encounter Statuses,
-//         No. RM Generator & Strict NIK/TTL Duplicate Guard
+// GSM Workspace — GSM App (Pusat) × E-Ashqaf (Cabang) Master Catalog
+// Privat 100% Pondok Ashqaf & Maryam College (non-pemerintah)
 // =====================================================================
+
+export const E_ASHQAF_BRANCHES = [
+  { id: "pusat-gsm", name: "Pusat GSM (Mihrob Utama)", short: "Pusat GSM" },
+  { id: "ashqaf-millenial", name: "E-Ashqaf Millenial", short: "Ashqaf Millenial" },
+  { id: "ashqaf-cheng-ho", name: "E-Ashqaf Cheng Ho", short: "Ashqaf Cheng Ho" },
+  { id: "maryam-college", name: "E-Ashqaf Maryam College", short: "Maryam College" },
+  { id: "husnul-khotimah", name: "E-Ashqaf Husnul Khotimah", short: "Husnul Khotimah" },
+  { id: "baby-tahfidz", name: "E-Ashqaf Baby Tahfidz", short: "Baby Tahfidz" },
+  { id: "cabang-lain", name: "Cabang Pondok Lainnya", short: "Cabang Lain" }
+];
+
+export function getBranchMeta(branchId) {
+  return E_ASHQAF_BRANCHES.find(b => b.id === branchId) || E_ASHQAF_BRANCHES[0];
+}
 
 export const CLINICAL_ROLES = [
   { id: "loket", label: "Loket Pendaftaran", short: "Loket", icon: "🪟", desc: "Daftar kunjungan, verifikasi RM & General Consent (Stasiun 1)" },

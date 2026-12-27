@@ -21,6 +21,7 @@ import {
   deleteDoc,
   onSnapshot,
   writeBatch,
+  runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { firebaseConfig, BOOTSTRAP_ADMIN_EMAIL } from "./firebase-config.js";
@@ -87,7 +88,8 @@ import {
   cleanNik16,
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
-} from "./poli-catalog.js?v=90";
+} from "./poli-catalog.js?v=91";
+import { createPoliController } from "./poli-ui.js?v=91";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -598,6 +600,24 @@ const jobdeskCtrl = createJobdeskController({
   }
 });
 
+const poliCtrl = createPoliController({
+  db, collection, doc, setDoc, onSnapshot, runTransaction,
+  getState: () => state,
+  getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
+  getEffectiveStatusPeranList: () => getEffectiveStatusPeranList(),
+  getEffectivePeranPondokList: () => getEffectivePeranPondokList(),
+  isPengurusStatusPeran,
+  canWriteClinical,
+  isAdmin,
+  showToast,
+  closeModal,
+  openCppt: (pid) => openCppt(pid),
+  writeAuditLog,
+  onPoliChanged: () => {
+    updateDashSubTabBadges();
+  }
+});
+
 function addDaysIso(iso, deltaDays) {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
@@ -810,6 +830,7 @@ function cleanupListeners() {
   imtCtrl.cleanup();
   rehabCtrl.cleanup();
   jobdeskCtrl.cleanup();
+  poliCtrl.cleanup();
 }
 
 // ==================== LIVE ONLINE PRESENCE (ALA GOOGLE SHEETS) ====================
@@ -1161,6 +1182,7 @@ function startRealtimeListeners() {
   imtCtrl.startListeners();
   rehabCtrl.startListeners();
   jobdeskCtrl.startListeners();
+  poliCtrl.startListeners();
 
   // 9. Live Online Presence (Google Sheets-style active viewers indicator)
   startPresenceTracking();
@@ -1187,7 +1209,7 @@ function startRealtimeListeners() {
     (err) => console.warn("RM role options listener:", err?.message)
   );
 
-  // 11. Master Poli / Unit Layanan (e-Puskesmas & SATUSEHAT)
+  // 11. Master Poli / Unit Layanan (E-Ashqaf × GSM App Pusat)
   if (typeof state.unsubMasterPoli === "function") {
     state.unsubMasterPoli();
     state.unsubMasterPoli = null;
@@ -1199,6 +1221,7 @@ function startRealtimeListeners() {
         .map(d => ({ ...d.data(), id: d.id }))
         .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name || "").localeCompare(String(b.name || "")));
       renderMasterPoliList();
+      if (state.currentTab === "dashboard" && state.dashSubTab === "poli") poliCtrl.render();
     },
     (err) => console.warn("Master Poli listener:", err?.message)
   );
@@ -1623,6 +1646,13 @@ function updateDashSubTabBadges() {
     const sum = imtCtrl.getPeriodSummary(state.todayIso.slice(0, 7));
     bImt.textContent = String(sum.total);
   }
+  const bPoli = document.getElementById("dashBadgePoli");
+  if (bPoli && typeof poliCtrl.getBadgeCount === "function") {
+    const pCnt = poliCtrl.getBadgeCount();
+    bPoli.textContent = String(pCnt);
+    bPoli.style.background = pCnt > 0 ? "#DCFCE7" : "";
+    bPoli.style.color = pCnt > 0 ? "#166534" : "";
+  }
   const totalNotif = rehabUrgent + merahCount;
   const bellBadge = document.getElementById("topNotifBadge");
   if (bellBadge) {
@@ -1634,6 +1664,10 @@ function updateDashSubTabBadges() {
 function renderDashboard() {
   syncDashSubTabDom();
   updateDashSubTabBadges();
+  if (state.dashSubTab === "poli") {
+    poliCtrl.render();
+    return;
+  }
   if (state.dashSubTab === "rehab") {
     rehabCtrl.render();
     return;
@@ -3263,7 +3297,7 @@ function renderCppt() {
       </div>
       <div class="rm-bio-grid">
         ${bioCell("No. Rekam Medis (No. RM)", effectiveNoRm)}
-        ${bioCell("IHS Number SATUSEHAT", p.ihsNumber || "")}
+        ${bioCell("ID Pasien GSM Pusat", p.ihsNumber || "")}
         ${bioCell("Nama Lengkap (KTP/KK)", bio.namaLengkap || p.name)}
         ${bioCell("NIK (16 Digit)", bio.nik || "")}
         ${bioCell("Tempat / Tgl Lahir", ttlStr)}
@@ -3283,7 +3317,7 @@ function renderCppt() {
     <div class="cppt-hero">
       <div class="cppt-hero-top">
         <div>
-          <div class="cppt-id">No. RM: ${esc(effectiveNoRm)}${p.ihsNumber ? ` • IHS: ${esc(p.ihsNumber)}` : ""}</div>
+          <div class="cppt-id">No. RM: ${esc(effectiveNoRm)}${p.ihsNumber ? ` • GSM Pusat: ${esc(p.ihsNumber)}` : ""}</div>
           <div class="cppt-name">${esc(getRmOfficialName(p))}${(p._aliasNames && p._aliasNames.length) ? ` <span class="muted-sm" style="font-size:12.5px;font-weight:600;">(Panggilan: ${esc(p._aliasNames.join(", "))})</span>` : ""}</div>
           <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(cpptPeranDivisi || p.divisi || "Belum ditentukan")} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
@@ -8498,7 +8532,7 @@ function renderAllowedUsersList() {
           return `<span class="badge-soft" style="font-size:10.5px;padding:2px 6px;">${m ? `${m.icon} ${esc(m.short)}` : esc(id)}</span>`;
         }).join("")}</div>`
       : `<div class="muted-sm" style="font-size:10.5px;margin-top:2px;">Peran klinis: ${u.role === "admin" ? "Semua Stasiun (Admin)" : "Default (belum dikhususkan)"}</div>`;
-    const nakesMeta = [u.nikNakes ? `NIK: ${esc(u.nikNakes)}` : "", u.ihsPractitionerId ? `IHS: ${esc(u.ihsPractitionerId)}` : ""].filter(Boolean).join(" • ");
+    const nakesMeta = [u.nikNakes ? `NIK: ${esc(u.nikNakes)}` : "", u.ihsPractitionerId ? `ID Nakes GSM: ${esc(u.ihsPractitionerId)}` : ""].filter(Boolean).join(" • ");
     return `
       <div class="au-row" style="align-items:flex-start;">
         <div style="min-width:0;flex:1;">
@@ -8612,7 +8646,7 @@ function renderMasterPoliList() {
           <span class="badge-soft" style="font-size:10.5px;${p.active ? "background:#ECFDF5;color:#065F46;" : "background:#FEF2F2;color:#991B1B;"}">${p.active ? "Aktif" : "Nonaktif"}</span>
         </div>
         <div class="muted-sm" style="font-size:11px;margin-top:2px;">
-          #${Number(p.order) || 0} • ${esc(p.category || "Medis")}${p.locationIhsId ? ` • IHS Loc: <span class="mono">${esc(p.locationIhsId)}</span>` : ""}
+          #${Number(p.order) || 0} • ${esc(p.category || "Medis")}${p.locationIhsId ? ` • Ruangan: <span class="mono">${esc(p.locationIhsId)}</span>` : ""}
         </div>
         ${p.description ? `<div class="muted-sm" style="font-size:11px;">${esc(p.description)}</div>` : ""}
       </div>
@@ -8798,9 +8832,11 @@ function updateTopbarHeaderMeta() {
   const subEl = document.getElementById("topbarPageSub");
   if (titleEl) {
     if (tab === "dashboard") {
-      titleEl.textContent = state.dashSubTab === "rehab"
-        ? "Fisioterapi & Kontrol Kronis"
-        : (state.dashSubTab === "imt" ? "Pemeriksaan Antropometri" : "Pantauan Hari Ini");
+      titleEl.textContent = state.dashSubTab === "poli"
+        ? "E-Ashqaf — Pelayanan Poli"
+        : (state.dashSubTab === "rehab"
+          ? "Fisioterapi & Kontrol Kronis"
+          : (state.dashSubTab === "imt" ? "Pemeriksaan Antropometri" : "Pantauan Hari Ini"));
     } else {
       titleEl.textContent = meta.title;
     }
@@ -8889,15 +8925,17 @@ function switchTab(tab) {
 function syncDashSubTabDom() {
   const sub = state.dashSubTab || "sakit";
   document.getElementById("btnDashSubSakit")?.classList.toggle("active", sub === "sakit");
+  document.getElementById("btnDashSubPoli")?.classList.toggle("active", sub === "poli");
   document.getElementById("btnDashSubRehab")?.classList.toggle("active", sub === "rehab");
   document.getElementById("btnDashSubImt")?.classList.toggle("active", sub === "imt");
   document.getElementById("dashPanelSakit")?.classList.toggle("hidden", sub !== "sakit");
+  document.getElementById("dashPanelPoli")?.classList.toggle("hidden", sub !== "poli");
   document.getElementById("dashPanelRehab")?.classList.toggle("hidden", sub !== "rehab");
   document.getElementById("dashPanelImt")?.classList.toggle("hidden", sub !== "imt");
 }
 
 function setDashSubTab(sub) {
-  state.dashSubTab = (sub === "rehab" || sub === "imt") ? sub : "sakit";
+  state.dashSubTab = (sub === "poli" || sub === "rehab" || sub === "imt") ? sub : "sakit";
   syncDashSubTabDom();
   updateTopbarHeaderMeta();
   renderDashboard();
@@ -9037,6 +9075,24 @@ window.app = {
   openDischargeModal, submitDischarge, reactivatePatient, deletePatientRecord,
   openStaffModal, addAllowedUser, editAllowedUser, cancelEditAllowedUser, removeAllowedUser,
   seedDefaultMasterPoli, editMasterPoli, resetMasterPoliForm, saveMasterPoli, toggleMasterPoliActive, deleteMasterPoli,
+  // E-Ashqaf Pelayanan Poli API (Fase 2)
+  setPoliDate: (d) => poliCtrl.setDate(d),
+  shiftPoliDate: (delta) => poliCtrl.shiftDate(delta),
+  resetPoliDateToday: () => poliCtrl.resetDateToday(),
+  setPoliBranchFilter: (v) => poliCtrl.setBranchFilter(v),
+  setPoliFilter: (v) => poliCtrl.setPoliFilter(v),
+  setPoliStationFilter: (v) => poliCtrl.setStationFilter(v),
+  setPoliSearch: (q) => poliCtrl.setSearchQuery(q),
+  openPoliRegisterModal: () => poliCtrl.openRegisterModal(),
+  setPoliRegisterMode: (m) => poliCtrl.setRegisterMode(m),
+  searchPoliLoketPatients: () => poliCtrl.searchLoketPatients(),
+  pickPoliExistingPatient: (id) => poliCtrl.pickExistingPatient(id),
+  clearPoliSelectedPatient: () => poliCtrl.clearSelectedPatient(),
+  setPoliRegBranch: (v) => poliCtrl.setRegBranch(v),
+  pickPoliForRegister: (id) => poliCtrl.pickPoliForRegister(id),
+  checkPoliNewDupLive: () => poliCtrl.checkNewPatientDupLive(),
+  submitPoliRegistration: (e) => poliCtrl.submitRegistration(e),
+  cancelPoliEncounter: (id) => poliCtrl.cancelEncounter(id),
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
   setWaMode, setWaAppVersion, renderWaAppReport,
