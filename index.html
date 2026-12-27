@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=81" />
+  <link rel="stylesheet" href="styles.css?v=82" />
 </head>
 <body>
 
@@ -2449,10 +2449,12 @@
         <input type="hidden" id="imtPatientId" />
 
         <div class="form-group" style="background:#ECFDF5;padding:10px;border-radius:10px;border:1px solid #A7F3D0;">
-          <label style="color:#065F46;">🔍 Ambil Cepat dari Direktori Rekam Medis (Otomatis isi JK, Usia NIK &amp; HP Wali)</label>
+          <label style="color:#065F46;">🔍 Pilih Pasien dari Master Rekam Medis (Otomatis isi Cabang, Status Peran, JK &amp; Usia)</label>
           <input type="text" id="imtRmSearchInput" placeholder="Ketik nama santri atau No. RM..." oninput="app.searchRmForImt(this.value)" />
           <div id="imtRmLookupResults" class="rm-search-results hidden" style="margin-top:6px;"></div>
         </div>
+
+        <div id="imtRmIdentityCard" class="imt-seq-person-card hidden" style="margin-bottom:10px;"></div>
 
         <div class="two-col">
           <div class="form-group">
@@ -2468,26 +2470,25 @@
           </div>
         </div>
 
+        <div id="imtManualIdentityWrap" class="hidden">
         <div class="two-col">
           <div class="form-group">
             <label>Nama Santri *</label>
             <input type="text" id="imtPatientName" required maxlength="120" placeholder="Nama lengkap / panggilan" />
           </div>
           <div class="form-group">
-            <label>Kelompok / Unit *</label>
-            <input type="text" id="imtKelompok" list="imtKelompokDatalist" required maxlength="80" placeholder="Contoh: Cheng Ho / Maryam College" oninput="app.updateImtLivePreview()" />
+            <label>Cabang / Unit (Otomatis dari RM) *</label>
+            <input type="text" id="imtKelompok" list="imtKelompokDatalist" required maxlength="80" placeholder="Contoh: Ashqaf Cheng Ho / Maryam College" oninput="app.updateImtLivePreview()" />
             <datalist id="imtKelompokDatalist">
-              <option value="Ashqaf Millenial"></option>
               <option value="Ashqaf Cheng Ho"></option>
+              <option value="Ashqaf Millenial"></option>
               <option value="Maryam College"></option>
               <option value="Maryam Kids"></option>
               <option value="Baby Tahfidz"></option>
-              <option value="Auladul Jannah &amp; SD"></option>
+              <option value="Auladul Jannah"></option>
+              <option value="Madrasah Baitullah Generation"></option>
               <option value="Khusnul Khotimah"></option>
-              <option value="Ketua Divisi"></option>
-              <option value="Wakil Pengasuh"></option>
-              <option value="Wakil Wakil Pengasuh"></option>
-              <option value="Pengurus"></option>
+              <option value="Pengurus / Pusat"></option>
               <option value="Keluarga / Umum"></option>
             </datalist>
           </div>
@@ -2509,6 +2510,7 @@
             <label>No. HP Wali (Opsional)</label>
             <input type="tel" id="imtWaliHp" maxlength="30" placeholder="0812xxxxxxxx" />
           </div>
+        </div>
         </div>
 
         <div class="three-col">
@@ -3525,6 +3527,20 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=94"></script>
+  <!-- ==================== MODAL: INPUT ANTROPOMETRI SATU PER SATU (PER CABANG / UNIT) ==================== -->
+  <div id="modalImtSeq" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalImtSeq')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:680px;">
+      <div class="modal-header">
+        <div>
+          <h3>⚡ Input Antropometri Satu per Satu (Per Cabang)</h3>
+          <div class="muted-sm">Identitas &amp; Cabang otomatis dari Master Rekam Medis — simpan &amp; langsung lanjut santri berikutnya</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalImtSeq')">×</button>
+      </div>
+      <div id="modalImtSeqBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=95"></script>
 </body>
 </html>

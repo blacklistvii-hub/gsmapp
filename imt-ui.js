@@ -6,15 +6,17 @@
 
 import {
   PONDOK_ROLES,
+  CABANG_UNIT_OPTIONS,
   STATUS_PERAN_OPTIONS,
   PERAN_PONDOK_DIVISI_OPTIONS,
   isPengurusStatusPeran,
+  inferCabangUnit,
   inferPondokRole,
   inferAshqafUnit,
   inferPatientRole,
   inferStatusPeran,
   inferPeranDivisi
-} from "./raker.js?v=89";
+} from "./raker.js?v=95";
 
 // WHO 2006 / Kemenkes RI Permenkes No. 2 Tahun 2020 — BMI-for-Age Balita (0..4 thn)
 // Format per usia (tahun): [sdMinus3, sdMinus2, sdPlus1, sdPlus2, sdPlus3]
@@ -1132,7 +1134,15 @@ export function createImtController(deps) {
     importMultiEnd: "2026-08",
     importMultiPlan: null,
     saving: false,
-    unsub: null
+    unsub: null,
+    // Mode Input Satu per Satu (Per Cabang / Unit)
+    seqCabang: "Ashqaf Cheng Ho",
+    seqDate: "",
+    seqPeriodType: "bulanan",
+    seqOnlyUnchecked: true,
+    seqIdx: 0,
+    seqSavedIds: [],
+    seqSkippedIds: []
   };
 
   function normalizeLegacyKelompok(rawKel, rawName = "", rawNote = "") {
@@ -1200,7 +1210,7 @@ export function createImtController(deps) {
     const { rm, remapped } = resolveCanonicalRmForImt(rawRec, allRm, rmById);
     const ashqafBranch = rm ? inferAshqafUnit(rm) : "";
     const kelompok = rm
-      ? (ashqafBranch || inferPondokRole(rm))
+      ? inferCabangUnit(rm)
       : normalizeLegacyKelompok(rawRec.kelompok, rawRec.patientName, rawRec.note);
     const rawDivTrim = (rm?.divisi || rawRec.divisi || "").trim();
     const rmDivisi = (ashqafBranch === "Ashqaf Cheng Ho" && /^ashqaf(\s+mill?enial|\s+junior)?$/i.test(rawDivTrim))
@@ -1822,7 +1832,8 @@ export function createImtController(deps) {
             <p class="muted-sm" style="margin:2px 0 0;">Tensi, Detak Jantung, Tinggi Badan, Berat Badan, Suhu Badan, Lingkar Perut &amp; Nilai <strong>IMT/U Kemenkes RI (Permenkes No. 2/2020)</strong></p>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${writable ? `<button type="button" class="btn-primary" onclick="app.openImtModal()">+ Input Antropometri</button>` : ""}
+            ${writable ? `<button type="button" class="btn-primary" onclick="app.openImtSeqModal()">⚡ Input Satu per Satu</button>` : ""}
+            ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtModal()">+ Input Satuan</button>` : ""}
             ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtImportModal()">📥 Impor Spreadsheet</button>` : ""}
           </div>
         </div>
@@ -2364,8 +2375,52 @@ export function createImtController(deps) {
     document.getElementById("imtRmLookupResults").classList.add("hidden");
     document.getElementById("imtRmSearchInput").value = "";
 
+    const linkedRm = rec?.patientId ? getAllRekamMedisPatients().find(x => x.id === rec.patientId) : null;
+    syncSingleModalIdentityUi(linkedRm, Boolean(rec && !linkedRm));
     updateLivePreview();
     document.getElementById("modalImtRecord").classList.remove("hidden");
+  }
+
+  function syncSingleModalIdentityUi(rmPatient, forceShowManual = false) {
+    const card = document.getElementById("imtRmIdentityCard");
+    const manualWrap = document.getElementById("imtManualIdentityWrap");
+    if (!card || !manualWrap) return;
+    if (rmPatient) {
+      const dateVal = document.getElementById("imtDate")?.value || getState().todayIso;
+      const age = resolvePatientAgeYears(rmPatient, dateVal);
+      const cabang = inferCabangUnit(rmPatient);
+      const statusPeran = inferStatusPeran(rmPatient);
+      const divisi = inferPeranDivisi(rmPatient) || rmPatient.divisi || "";
+      const jkLabel = rmPatient.gender === "P" ? "♀️ Perempuan" : "♂️ Laki-laki";
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:800;font-size:14.5px;color:#0F172A;">
+              ${esc(rmPatient.name)} <span class="badge-soft mono" style="font-size:11px;">${esc(rmPatient.id)}</span>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px;">
+              <span class="badge-soft" style="background:#ECFDF5;color:#065F46;font-size:11px;">📍 ${esc(cabang)}</span>
+              <span class="badge-soft" style="font-size:11px;">🎓 ${esc(statusPeran)}</span>
+              ${divisi ? `<span class="badge-soft" style="font-size:11px;">🏛️ ${esc(divisi)}</span>` : ""}
+              <span class="badge-soft" style="font-size:11px;">${jkLabel}${age != null ? `, ${age} thn` : ""}</span>
+            </div>
+            <div class="muted-sm" style="font-size:11px;margin-top:4px;">✅ Cabang, Status Peran, JK &amp; Usia otomatis mengikuti Master Rekam Medis — cukup isi angka ukur di bawah.</div>
+          </div>
+          <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="app.toggleImtManualIdentity()">✏️ Ubah Manual</button>
+        </div>
+      `;
+      card.classList.remove("hidden");
+      manualWrap.classList.toggle("hidden", !forceShowManual);
+    } else {
+      card.classList.add("hidden");
+      card.innerHTML = "";
+      manualWrap.classList.toggle("hidden", !forceShowManual);
+    }
+  }
+
+  function toggleImtManualIdentity() {
+    const manualWrap = document.getElementById("imtManualIdentityWrap");
+    if (manualWrap) manualWrap.classList.toggle("hidden");
   }
 
   function searchRmForImt(query) {
@@ -2380,20 +2435,21 @@ export function createImtController(deps) {
     const hits = all.filter(p =>
       (p.name || "").toLowerCase().includes(q) ||
       (p.id || "").toLowerCase().includes(q) ||
-      (p.biodata?.namaKtp || "").toLowerCase().includes(q)
+      (p.biodata?.namaLengkap || p.biodata?.namaKtp || "").toLowerCase().includes(q)
     ).slice(0, 8);
 
     if (hits.length === 0) {
-      box.innerHTML = `<div class="muted-sm" style="padding:8px;">Tidak ditemukan di Direktori RM — silakan ketik nama manual di bawah.</div>`;
+      box.innerHTML = `<div class="muted-sm" style="padding:8px;">Tidak ditemukan di Direktori RM — klik <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" onclick="app.toggleImtManualIdentity()">Isi Manual</button></div>`;
       box.classList.remove("hidden");
       return;
     }
     box.innerHTML = hits.map(p => {
       const age = resolvePatientAgeYears(p, document.getElementById("imtDate").value);
+      const cabang = inferCabangUnit(p);
       return `
         <button type="button" class="rm-search-item" onclick="app.pickImtRmPatient('${esc(p.id)}')">
           <div><strong>${esc(p.name)}</strong> <span class="rm-id-tag">${esc(p.id)}</span></div>
-          <div class="muted-sm">${esc(p.divisi || p.group || "")} • ${p.gender === "P" ? "P" : "L"}${age != null ? ` • ${age} thn` : ""}</div>
+          <div class="muted-sm">📍 ${esc(cabang)} • ${esc(inferStatusPeran(p))} • ${p.gender === "P" ? "P" : "L"}${age != null ? ` • ${age} thn` : ""}</div>
         </button>
       `;
     }).join("");
@@ -2405,17 +2461,19 @@ export function createImtController(deps) {
     if (!p) return;
     const dateVal = document.getElementById("imtDate").value || getState().todayIso;
     const age = resolvePatientAgeYears(p, dateVal);
-    const rmRole = inferPondokRole(p);
+    const cabang = inferCabangUnit(p);
     document.getElementById("imtPatientId").value = p.id;
     document.getElementById("imtPatientName").value = p.name;
-    document.getElementById("imtKelompok").value = rmRole;
+    document.getElementById("imtKelompok").value = cabang;
     document.getElementById("imtGender").value = p.gender === "P" ? "P" : "L";
-    if (age != null) document.getElementById("imtAgeYears").value = age;
+    document.getElementById("imtAgeYears").value = age != null ? age : "";
     if (p.biodata?.waliHp) document.getElementById("imtWaliHp").value = p.biodata.waliHp;
     document.getElementById("imtRmLookupResults").classList.add("hidden");
     document.getElementById("imtRmSearchInput").value = "";
+    syncSingleModalIdentityUi(p, false);
     updateLivePreview();
-    showToast(`✅ Data ${p.name} (${rmRole}${age != null ? `, ${age} thn` : ""}) diisi otomatis!`);
+    setTimeout(() => document.getElementById("imtBb")?.focus(), 40);
+    showToast(`✅ ${p.name} (${cabang}${age != null ? `, ${age} thn` : ""}) — siap isi angka ukur!`);
   }
 
   function updateLivePreview() {
@@ -3414,6 +3472,477 @@ export function createImtController(deps) {
     }
   }
 
+  // ==================== MODE INPUT SATU PER SATU (PER CABANG / UNIT RM) ====================
+  function getSeqQueueAndStats() {
+    const allRm = (getAllRekamMedisPatients() || [])
+      .filter(p => p && p.id && p.name)
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id"));
+    const cabang = imtState.seqCabang || "Ashqaf Cheng Ho";
+    const dateVal = imtState.seqDate || getState().todayIso;
+    const monthId = dateVal.slice(0, 7);
+
+    const branchPatients = cabang === "semua"
+      ? allRm
+      : allRm.filter(p => inferCabangUnit(p) === cabang);
+
+    const checkedIdsThisMonth = new Set();
+    for (const r of imtState.records) {
+      if ((r.monthId || (r.date || "").slice(0, 7)) !== monthId) continue;
+      if (r.patientId) checkedIdsThisMonth.add(r.patientId);
+    }
+
+    const queue = branchPatients.filter(p => {
+      if (imtState.seqOnlyUnchecked && checkedIdsThisMonth.has(p.id)) return false;
+      return true;
+    });
+
+    const doneInBranch = branchPatients.filter(p => checkedIdsThisMonth.has(p.id)).length;
+    return {
+      allRm,
+      branchPatients,
+      queue,
+      checkedIdsThisMonth,
+      doneInBranch,
+      totalInBranch: branchPatients.length,
+      monthId,
+      dateVal
+    };
+  }
+
+  function getLatestImtForRmPatient(patient) {
+    if (!patient) return null;
+    const nik16 = String(patient.biodata?.nik || "").replace(/\D/g, "");
+    const hits = imtState.records
+      .filter(r => (nik16.length === 16 && r._rmNik16 === nik16) || (r.patientId && r.patientId === patient.id))
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    return hits[0] || null;
+  }
+
+  function openSeqModal() {
+    if (!canWriteClinical()) return;
+    if (!imtState.seqDate) imtState.seqDate = getState().todayIso;
+    if (CABANG_UNIT_OPTIONS.includes(imtState.filterKelompok)) {
+      imtState.seqCabang = imtState.filterKelompok;
+    }
+    imtState.seqIdx = 0;
+    imtState.seqSavedIds = [];
+    imtState.seqSkippedIds = [];
+    renderSeqModal();
+    document.getElementById("modalImtSeq")?.classList.remove("hidden");
+    setTimeout(() => document.getElementById("imtSeqBb")?.focus(), 80);
+  }
+
+  function setSeqCabang(val) {
+    imtState.seqCabang = val || "Ashqaf Cheng Ho";
+    imtState.seqIdx = 0;
+    imtState.seqSkippedIds = [];
+    renderSeqModal();
+  }
+
+  function setSeqDate(val) {
+    if (val && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+      imtState.seqDate = val;
+      imtState.seqIdx = 0;
+      renderSeqModal();
+    }
+  }
+
+  function setSeqPeriodType(val) {
+    imtState.seqPeriodType = val === "pekanan" ? "pekanan" : "bulanan";
+  }
+
+  function toggleSeqOnlyUnchecked(checked) {
+    imtState.seqOnlyUnchecked = Boolean(checked);
+    imtState.seqIdx = 0;
+    renderSeqModal();
+  }
+
+  function jumpSeqIndex(idx) {
+    const n = parseInt(idx, 10);
+    if (Number.isFinite(n) && n >= 0) {
+      imtState.seqIdx = n;
+      renderSeqModal();
+      setTimeout(() => document.getElementById("imtSeqBb")?.focus(), 40);
+    }
+  }
+
+  function stepSeq(delta) {
+    const { queue } = getSeqQueueAndStats();
+    if (!queue.length) return;
+    imtState.seqIdx = Math.max(0, Math.min(queue.length - 1, imtState.seqIdx + delta));
+    renderSeqModal();
+    setTimeout(() => document.getElementById("imtSeqBb")?.focus(), 40);
+  }
+
+  function skipSeqCurrent() {
+    const { queue } = getSeqQueueAndStats();
+    if (!queue.length) return;
+    const cur = queue[imtState.seqIdx];
+    if (cur && !imtState.seqSkippedIds.includes(cur.id)) {
+      imtState.seqSkippedIds.push(cur.id);
+    }
+    if (imtState.seqIdx < queue.length - 1) {
+      imtState.seqIdx += 1;
+      showToast(`⏭️ Melewati ${cur?.name || "santri"} — lanjut berikutnya.`);
+    } else {
+      showToast("ℹ️ Sudah berada di santri terakhir pada daftar ini.");
+    }
+    renderSeqModal();
+    setTimeout(() => document.getElementById("imtSeqBb")?.focus(), 40);
+  }
+
+  function useSeqPrevTb(tbVal) {
+    const el = document.getElementById("imtSeqTb");
+    if (el && tbVal != null) {
+      el.value = String(tbVal);
+      updateSeqLivePreview();
+      document.getElementById("imtSeqLp")?.focus();
+    }
+  }
+
+  function renderSeqModal() {
+    const body = document.getElementById("modalImtSeqBody");
+    if (!body) return;
+    const { allRm, queue, checkedIdsThisMonth, doneInBranch, totalInBranch, monthId, dateVal } = getSeqQueueAndStats();
+
+    const branchCounts = {};
+    for (const p of allRm) {
+      const c = inferCabangUnit(p);
+      branchCounts[c] = (branchCounts[c] || 0) + 1;
+    }
+
+    if (imtState.seqIdx >= queue.length) imtState.seqIdx = Math.max(0, queue.length - 1);
+    const cur = queue[imtState.seqIdx] || null;
+    const pct = totalInBranch > 0 ? Math.round((doneInBranch / totalInBranch) * 100) : 0;
+
+    let activeCardHtml = "";
+    if (!cur) {
+      activeCardHtml = `
+        <div class="imt-seq-done-box">
+          <div style="font-size:34px;margin-bottom:6px;">🎉</div>
+          <strong>Alhamdulillah! Semua santri di ${esc(imtState.seqCabang === "semua" ? "Seluruh Pondok" : imtState.seqCabang)} sudah terdata untuk ${esc(fmtMonthLabel(monthId))}!</strong>
+          <div class="muted-sm" style="margin-top:4px;">Terdata ${doneInBranch}/${totalInBranch} santri (${pct}%) • Tersimpan di sesi ini: ${imtState.seqSavedIds.length} santri.</div>
+          <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn-secondary" onclick="app.toggleImtSeqUnchecked(false)">📋 Lihat / Edit Semua Santri Cabang Ini</button>
+            <button type="button" class="btn-primary" onclick="app.closeModal('modalImtSeq')">✅ Selesai &amp; Lihat Rekap</button>
+          </div>
+        </div>
+      `;
+    } else {
+      const age = resolvePatientAgeYears(cur, dateVal);
+      const cabang = inferCabangUnit(cur);
+      const statusPeran = inferStatusPeran(cur);
+      const divisi = inferPeranDivisi(cur) || cur.divisi || "";
+      const jkLabel = cur.gender === "P" ? "♀️ Perempuan" : "♂️ Laki-laki";
+      const prevRec = getLatestImtForRmPatient(cur);
+      const alreadyThisMonth = checkedIdsThisMonth.has(cur.id);
+      const existingThisMonthRec = alreadyThisMonth
+        ? imtState.records.find(r => r.patientId === cur.id && (r.monthId || (r.date || "").slice(0, 7)) === monthId)
+        : null;
+
+      const prevHintHtml = prevRec
+        ? `
+          <div class="imt-seq-prev-hint">
+            <span>📌 <strong>Data Terakhir (${esc(fmtDateId(prevRec.date))}):</strong> BB ${fmtNumId(prevRec.bb)} kg${prevRec.tb != null ? ` • TB ${fmtNumId(prevRec.tb)} cm` : ""}${prevRec.lp != null ? ` • LP ${fmtNumId(prevRec.lp)} cm` : ""}${prevRec.sistolik ? ` • TD ${prevRec.sistolik}/${prevRec.diastolik}` : ""}</span>
+            ${prevRec.tb != null ? `<button type="button" class="ci-mini-btn" onclick="app.useImtSeqPrevTb(${prevRec.tb})">📏 Pakai TB ${fmtNumId(prevRec.tb)} cm</button>` : ""}
+          </div>
+        `
+        : `<div class="muted-sm" style="margin-top:6px;">ℹ️ Belum ada data antropometri sebelumnya untuk santri ini.</div>`;
+
+      activeCardHtml = `
+        <div class="imt-seq-progress-bar">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:5px;">
+            <span><strong>Antrean ${imtState.seqIdx + 1} dari ${queue.length}</strong> • Cabang ${doneInBranch}/${totalInBranch} selesai (${pct}%)</span>
+            <select class="select-input" style="max-width:230px;padding:4px 8px;font-size:12px;" onchange="app.jumpImtSeqIndex(this.value)" title="Lompat langsung ke nama santri">
+              ${queue.map((p, i) => `<option value="${i}" ${i === imtState.seqIdx ? "selected" : ""}>${i + 1}. ${esc(p.name)}${checkedIdsThisMonth.has(p.id) ? " ✅" : ""}</option>`).join("")}
+            </select>
+          </div>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        </div>
+
+        <div class="imt-seq-person-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#0F172A;">
+                ${esc(cur.name)} <span class="badge-soft mono" style="font-size:11px;">${esc(cur.id)}</span>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px;">
+                <span class="badge-soft" style="background:#ECFDF5;color:#065F46;font-size:11px;">📍 ${esc(cabang)}</span>
+                <span class="badge-soft" style="font-size:11px;">🎓 ${esc(statusPeran)}</span>
+                ${divisi ? `<span class="badge-soft" style="font-size:11px;">🏛️ ${esc(divisi)}</span>` : ""}
+                <span class="badge-soft" style="font-size:11px;">${jkLabel}${age != null ? `, ${age} thn` : " (Usia belum di RM)"}</span>
+              </div>
+            </div>
+            ${alreadyThisMonth ? `<span class="consent-pill-ok">✅ Sudah Dicek Bln Ini</span>` : `<span class="consent-pill-warn">⏳ Belum Dicek</span>`}
+          </div>
+          ${prevHintHtml}
+        </div>
+
+        <form id="imtSeqForm" onsubmit="app.submitImtSeqAndNext(event)" style="margin-top:10px;">
+          <div class="three-col-triage">
+            <div class="form-group">
+              <label>Berat Badan (kg) *</label>
+              <input type="text" id="imtSeqBb" inputmode="decimal" required value="${existingThisMonthRec?.bb != null ? esc(String(existingThisMonthRec.bb)) : ""}" placeholder="Contoh: 46,5" oninput="app.updateImtSeqLive()" />
+            </div>
+            <div class="form-group">
+              <label>Tinggi Badan (cm)</label>
+              <input type="text" id="imtSeqTb" inputmode="decimal" value="${existingThisMonthRec?.tb != null ? esc(String(existingThisMonthRec.tb)) : ""}" placeholder="Contoh: 158" oninput="app.updateImtSeqLive()" />
+            </div>
+            <div class="form-group">
+              <label>Lingkar Perut (cm)</label>
+              <input type="text" id="imtSeqLp" inputmode="decimal" value="${existingThisMonthRec?.lp != null ? esc(String(existingThisMonthRec.lp)) : ""}" placeholder="Contoh: 68,5" oninput="app.updateImtSeqLive()" />
+            </div>
+          </div>
+
+          <div class="four-col" style="margin-top:2px;">
+            <div class="form-group">
+              <label>Sistolik</label>
+              <input type="number" id="imtSeqSistolik" min="40" max="300" value="${existingThisMonthRec?.sistolik != null ? esc(String(existingThisMonthRec.sistolik)) : ""}" placeholder="115" oninput="app.updateImtSeqLive()" />
+            </div>
+            <div class="form-group">
+              <label>Diastolik</label>
+              <input type="number" id="imtSeqDiastolik" min="20" max="200" value="${existingThisMonthRec?.diastolik != null ? esc(String(existingThisMonthRec.diastolik)) : ""}" placeholder="75" oninput="app.updateImtSeqLive()" />
+            </div>
+            <div class="form-group">
+              <label>Nadi (bpm)</label>
+              <input type="number" id="imtSeqNadi" min="20" max="250" value="${existingThisMonthRec?.nadi != null ? esc(String(existingThisMonthRec.nadi)) : ""}" placeholder="78" oninput="app.updateImtSeqLive()" />
+            </div>
+            <div class="form-group">
+              <label>Suhu (°C)</label>
+              <input type="text" id="imtSeqSuhu" inputmode="decimal" value="${existingThisMonthRec?.suhu != null ? esc(String(existingThisMonthRec.suhu)) : ""}" placeholder="36,5" oninput="app.updateImtSeqLive()" />
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top:2px;">
+            <label>Catatan Singkat (Opsional)</label>
+            <input type="text" id="imtSeqNote" maxlength="400" value="${esc(existingThisMonthRec?.note || "")}" placeholder="Contoh: Sehat, nafsu makan baik" />
+          </div>
+
+          <div id="imtSeqLivePreview" style="margin:6px 0 10px;"></div>
+
+          <div class="imt-seq-footer">
+            <button type="button" class="btn-secondary" ${imtState.seqIdx <= 0 ? "disabled" : ""} onclick="app.stepImtSeq(-1)">⬅️ Sebelumnya</button>
+            <button type="button" class="btn-secondary" onclick="app.skipImtSeqCurrent()">⏭️ Lewati</button>
+            <button type="submit" id="btnImtSeqSaveNext" class="btn-primary" style="flex:1;min-width:210px;">✅ Simpan &amp; Lanjut Santri Berikutnya →</button>
+          </div>
+        </form>
+      `;
+    }
+
+    body.innerHTML = `
+      <div class="imt-seq-setup">
+        <div class="two-col">
+          <div class="form-group" style="margin-bottom:6px;">
+            <label>📍 Pilih Cabang / Unit Pondok (Sesuai RM)</label>
+            <select onchange="app.setImtSeqCabang(this.value)">
+              ${CABANG_UNIT_OPTIONS.map(c => `<option value="${esc(c)}" ${imtState.seqCabang === c ? "selected" : ""}>📍 ${esc(c)} (${branchCounts[c] || 0} RM)</option>`).join("")}
+              <option value="semua" ${imtState.seqCabang === "semua" ? "selected" : ""}>🏛️ Semua Santri RM (${allRm.length})</option>
+            </select>
+          </div>
+          <div class="two-col" style="gap:6px;">
+            <div class="form-group" style="margin-bottom:6px;">
+              <label>Tanggal Cek</label>
+              <input type="date" value="${esc(dateVal)}" onchange="app.setImtSeqDate(this.value)" />
+            </div>
+            <div class="form-group" style="margin-bottom:6px;">
+              <label>Jenis</label>
+              <select onchange="app.setImtSeqPeriodType(this.value)">
+                <option value="bulanan" ${imtState.seqPeriodType === "bulanan" ? "selected" : ""}>Bulanan</option>
+                <option value="pekanan" ${imtState.seqPeriodType === "pekanan" ? "selected" : ""}>Pekanan</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <label class="check-row" style="margin:0;font-size:12px;">
+          <input type="checkbox" ${imtState.seqOnlyUnchecked ? "checked" : ""} onchange="app.toggleImtSeqUnchecked(this.checked)" />
+          <span>Hanya tampilkan santri yang <strong>belum dicek bulan ${esc(fmtMonthLabel(monthId))}</strong></span>
+        </label>
+      </div>
+
+      ${activeCardHtml}
+    `;
+
+    if (cur) updateSeqLivePreview();
+  }
+
+  function updateSeqLivePreview() {
+    const box = document.getElementById("imtSeqLivePreview");
+    if (!box) return;
+    const { queue, dateVal } = getSeqQueueAndStats();
+    const cur = queue[imtState.seqIdx];
+    if (!cur) return;
+
+    const bb = parseDecimalInput(document.getElementById("imtSeqBb")?.value);
+    const tb = parseDecimalInput(document.getElementById("imtSeqTb")?.value);
+    const gender = cur.gender === "P" ? "P" : "L";
+    const cabang = inferCabangUnit(cur);
+    const ageYears = resolvePatientAgeYears(cur, dateVal);
+
+    if (!Number.isFinite(bb) || !Number.isFinite(tb) || bb < 2 || tb < 40) {
+      box.innerHTML = `<div class="muted-sm">Isi BB &amp; TB untuk melihat nilai IMT/U Kemenkes secara langsung.</div>`;
+      return;
+    }
+    const cls = classifyImt({ bb, tb, gender, ageYears, kelompok: cabang });
+    const sis = document.getElementById("imtSeqSistolik")?.value ? parseInt(document.getElementById("imtSeqSistolik").value, 10) : null;
+    const dia = document.getElementById("imtSeqDiastolik")?.value ? parseInt(document.getElementById("imtSeqDiastolik").value, 10) : null;
+    const bpInvalid = sis != null && dia != null && sis <= dia;
+    const flags = evaluateImtFlags({
+      gender,
+      ageYears,
+      lp: document.getElementById("imtSeqLp")?.value ? parseDecimalInput(document.getElementById("imtSeqLp").value) : null,
+      sistolik: bpInvalid ? null : sis,
+      diastolik: bpInvalid ? null : dia,
+      nadi: document.getElementById("imtSeqNadi")?.value ? parseInt(document.getElementById("imtSeqNadi").value, 10) : null,
+      suhu: document.getElementById("imtSeqSuhu")?.value ? parseDecimalInput(document.getElementById("imtSeqSuhu").value) : null
+    });
+    if (bpInvalid) flags.unshift(`Tensi terbalik (${sis}/${dia}) — Sistolik wajib lebih besar dari Diastolik!`);
+    box.innerHTML = `
+      <div class="imt-live-card is-${cls.tone}">
+        <strong>IMT ${fmtNumId(cls.imt)} — ${esc(cls.category)}</strong> <span class="badge-soft" style="font-size:10.5px;">${esc(cls.standardUsed)}</span>
+        ${flags.length > 0 ? `<div style="margin-top:4px;font-size:11.5px;">${flags.map(f => `• ⚠️ ${esc(f)}`).join("<br/>")}</div>` : ""}
+      </div>
+    `;
+  }
+
+  async function submitSeqAndNext(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!canWriteClinical() || imtState.saving) return;
+
+    const { queue, dateVal, monthId } = getSeqQueueAndStats();
+    const cur = queue[imtState.seqIdx];
+    if (!cur) return;
+
+    const bbParsed = parseDecimalInput(document.getElementById("imtSeqBb")?.value);
+    if (bbParsed == null || !Number.isFinite(bbParsed) || bbParsed < 2 || bbParsed > 300) {
+      showToast("⚠️ Berat Badan (BB) wajib angka antara 2–300 kg.");
+      return;
+    }
+    const bb = Math.round(bbParsed * 10) / 10;
+
+    const tbParsed = parseDecimalInput(document.getElementById("imtSeqTb")?.value);
+    if (tbParsed != null && (!Number.isFinite(tbParsed) || tbParsed < 40 || tbParsed > 250)) {
+      showToast("⚠️ Tinggi Badan (TB) harus antara 40–250 cm.");
+      return;
+    }
+    const tb = tbParsed != null ? Math.round(tbParsed * 10) / 10 : null;
+
+    const lpParsed = parseDecimalInput(document.getElementById("imtSeqLp")?.value);
+    if (lpParsed != null && (!Number.isFinite(lpParsed) || lpParsed < 20 || lpParsed > 200)) {
+      showToast("⚠️ Lingkar Perut (LP) harus antara 20–200 cm.");
+      return;
+    }
+    const lp = lpParsed != null ? Math.round(lpParsed * 10) / 10 : null;
+
+    const sisRaw = (document.getElementById("imtSeqSistolik")?.value || "").trim();
+    const diaRaw = (document.getElementById("imtSeqDiastolik")?.value || "").trim();
+    const nadiRaw = (document.getElementById("imtSeqNadi")?.value || "").trim();
+    const suhuParsed = parseDecimalInput(document.getElementById("imtSeqSuhu")?.value);
+
+    const sistolik = sisRaw !== "" ? parseInt(sisRaw, 10) : null;
+    const diastolik = diaRaw !== "" ? parseInt(diaRaw, 10) : null;
+    const nadi = nadiRaw !== "" ? parseInt(nadiRaw, 10) : null;
+    const suhu = suhuParsed != null ? Math.round(suhuParsed * 10) / 10 : null;
+
+    if ((sistolik != null && diastolik == null) || (sistolik == null && diastolik != null)) {
+      showToast("⚠️ Tensi harus diisi lengkap (Sistolik & Diastolik bersamaan).");
+      return;
+    }
+    if (sistolik != null && (sistolik < 40 || sistolik > 300)) { showToast("⚠️ Sistolik harus 40–300 mmHg."); return; }
+    if (diastolik != null && (diastolik < 20 || diastolik > 200)) { showToast("⚠️ Diastolik harus 20–200 mmHg."); return; }
+    if (sistolik != null && diastolik != null && sistolik <= diastolik) { showToast("⚠️ Sistolik harus lebih besar dari Diastolik."); return; }
+    if (nadi != null && (nadi < 20 || nadi > 250)) { showToast("⚠️ Nadi harus 20–250 bpm."); return; }
+    if (suhu != null && (!Number.isFinite(suhu) || suhu < 30 || suhu > 45)) { showToast("⚠️ Suhu harus 30–45°C."); return; }
+
+    const gender = cur.gender === "P" ? "P" : "L";
+    const cabang = inferCabangUnit(cur);
+    const ageYears = resolvePatientAgeYears(cur, dateVal);
+    const note = (document.getElementById("imtSeqNote")?.value || "").trim().slice(0, 400);
+    const waliHp = String(cur.biodata?.waliHp || cur.biodata?.noHp || "").slice(0, 30);
+
+    const cls = tb != null
+      ? classifyImt({ bb, tb, gender, ageYears, kelompok: cabang })
+      : {
+          imt: null,
+          category: "Menunggu TB",
+          standardUsed: (ageYears != null && ageYears <= 4)
+            ? "IMT/U (0-4 thn)"
+            : ((ageYears != null && ageYears <= 18) ? "IMT/U (5-18 thn)" : "IMT Dewasa")
+        };
+    if (cls.imt != null && (cls.imt < 5 || cls.imt > 80)) {
+      showToast(`⚠️ Hasil IMT tidak wajar (${cls.imt}). Periksa kembali BB & TB.`);
+      return;
+    }
+
+    const flags = evaluateImtFlags({ gender, ageYears, lp, sistolik, diastolik, nadi, suhu }).slice(0, 15);
+    const detId = buildDeterministicImtId(dateVal, cur.id, cur.name);
+    const existingCloud = imtState.cloudRecords.find(r => r.id === detId);
+    const email = getState().profile?.email || "petugas@gsm";
+
+    imtState.saving = true;
+    const btn = document.getElementById("btnImtSeqSaveNext");
+    if (btn) btn.disabled = true;
+
+    try {
+      await setDoc(doc(db, "imtRecords", detId), {
+        id: detId,
+        date: dateVal,
+        monthId,
+        periodType: imtState.seqPeriodType === "pekanan" ? "pekanan" : "bulanan",
+        kelompok: cabang.slice(0, 80),
+        patientId: cur.id.slice(0, 64),
+        patientName: cur.name.slice(0, 120),
+        gender,
+        ageYears: (ageYears != null && Number.isFinite(ageYears)) ? Math.max(0, Math.min(120, Math.round(ageYears))) : null,
+        bb,
+        tb,
+        lp,
+        sistolik,
+        diastolik,
+        nadi,
+        suhu,
+        imt: cls.imt ?? null,
+        imtCategory: String(cls.category || "Menunggu TB").slice(0, 60),
+        standardUsed: ["IMT/U (5-18 thn)", "IMT/U (0-4 thn)", "IMT Dewasa", "Menunggu Usia"].includes(cls.standardUsed) ? cls.standardUsed : "IMT Dewasa",
+        flags,
+        note,
+        waliHp,
+        createdBy: existingCloud?.createdBy || email,
+        updatedAt: new Date().toISOString(),
+        updatedBy: email
+      });
+
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "imt",
+          docId: detId,
+          action: existingCloud ? "update" : "create",
+          summary: `Input Berurutan (${cabang}) ${cur.name}: BB ${bb}kg, TB ${tb ?? "-"}cm, IMT ${cls.imt ?? "-"} (${cls.category})`,
+          after: { bb, tb, imt: cls.imt, imtCategory: cls.category, cabang }
+        });
+      }
+
+      if (!imtState.seqSavedIds.includes(cur.id)) imtState.seqSavedIds.push(cur.id);
+      imtState.selectedMonth = monthId;
+      imtState.endMonth = monthId;
+      if (imtState.startMonth > monthId) imtState.startMonth = monthId;
+
+      if (!imtState.seqOnlyUnchecked && imtState.seqIdx < queue.length - 1) {
+        imtState.seqIdx += 1;
+      }
+
+      showToast(`✅ ${cur.name} tersimpan (${cls.imt != null ? `IMT ${fmtNumId(cls.imt)} • ${cls.category}` : `BB ${bb} kg`})!`);
+      rebuildMergedRecords();
+      renderSeqModal();
+      setTimeout(() => document.getElementById("imtSeqBb")?.focus(), 60);
+    } catch (err) {
+      console.error("Seq IMT save error:", err);
+      showToast("❌ Gagal menyimpan: " + err.message);
+    } finally {
+      imtState.saving = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
   return {
     startListeners,
     cleanup,
@@ -3458,11 +3987,23 @@ export function createImtController(deps) {
     setReportFormat: (f) => { imtState.reportFormat = f; render(); },
     setViewMode: (v) => { imtState.viewMode = v; render(); },
     openModal,
+    toggleImtManualIdentity,
     searchRmForImt,
     pickRmPatient,
     updateLivePreview,
     submitRecord,
     deleteRecord,
+    openSeqModal,
+    setSeqCabang,
+    setSeqDate,
+    setSeqPeriodType,
+    toggleSeqOnlyUnchecked,
+    jumpSeqIndex,
+    stepSeq,
+    skipSeqCurrent,
+    useSeqPrevTb,
+    updateSeqLivePreview,
+    submitSeqAndNext,
     openWaPreview,
     switchWaPreviewFormat,
     copyWaPreviewText,

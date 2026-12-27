@@ -6323,3 +6323,51 @@ body {
   border: 1px solid #CBD5E1;
   border-left: 4px solid #059669;
 }
+
+/* ==================== V95: ANTROPOMETRI SINGLE-SOURCE RM & INPUT SATU PER SATU ==================== */
+.imt-seq-setup {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.imt-seq-progress-bar {
+  margin-bottom: 10px;
+}
+.imt-seq-person-card {
+  background: #F0FDF4;
+  border: 1px solid #86EFAC;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.imt-seq-prev-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #BBF7D0;
+  font-size: 11.5px;
+  color: #1E293B;
+}
+.imt-seq-footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid #E2E8F0;
+}
+.imt-seq-done-box {
+  text-align: center;
+  padding: 24px 16px;
+  border-radius: 14px;
+  background: #F0FDF4;
+  border: 1px dashed #6EE7B7;
+  color: #065F46;
+}

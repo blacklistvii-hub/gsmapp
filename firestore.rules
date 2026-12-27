@@ -304,7 +304,7 @@ service cloud.firestore {
                'checkinCount', 'updatedBy', 'dischargedDate', 'latestCheckin',
                'lastShiftChecked', 'updatedAt', 'gender', 'roleType', 'pondokRole',
                'alergi', 'riwayatKronis', 'pantangan', 'golDarah', 'biodata', 'careMode',
-               'noRm', 'ihsNumber', 'generalConsent'
+               'noRm', 'ihsNumber', 'generalConsent', 'cabangUnit'
              ]) &&
              data.keys().hasAll([
                'id', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
@@ -340,6 +340,7 @@ service cloud.firestore {
              (!('careMode' in data) || data.careMode in ['rawat_inap', 'rawat_jalan', 'rumah']) &&
              (!('noRm' in data) || (data.noRm is string && data.noRm.size() <= 40)) &&
              (!('ihsNumber' in data) || (data.ihsNumber is string && data.ihsNumber.size() <= 64)) &&
+             (!('cabangUnit' in data) || (data.cabangUnit is string && data.cabangUnit.size() <= 60)) &&
              (!('generalConsent' in data) || data.generalConsent == null || (data.generalConsent is map && data.generalConsent.size() <= 6)) &&
              (!('dischargedDate' in data) || data.dischargedDate == null ||
                isValidIsoDate(data.dischargedDate)) &&

@@ -299,6 +299,19 @@ export function inferPatientGender(p) {
   return "P";
 }
 
+export const CABANG_UNIT_OPTIONS = [
+  "Ashqaf Cheng Ho",
+  "Ashqaf Millenial",
+  "Maryam College",
+  "Maryam Kids",
+  "Baby Tahfidz",
+  "Khusnul Khotimah",
+  "Auladul Jannah",
+  "Madrasah Baitullah Generation",
+  "Pengurus / Pusat",
+  "Keluarga / Umum"
+];
+
 export const STATUS_PERAN_OPTIONS = [
   "Santri Belajar",
   "Santri Khidmat",
@@ -450,7 +463,26 @@ export function inferAshqafUnit(p) {
   return "";
 }
 
+export function inferCabangUnit(p) {
+  const explicit = String(p?.cabangUnit || "").trim();
+  if (explicit) return explicit;
+  const ashqaf = inferAshqafUnit(p);
+  if (ashqaf) return ashqaf;
+  const txt = `${p?.pondokRole || ""} ${p?.group || ""} ${p?.divisi || ""} ${p?.name || ""}`.toLowerCase();
+  if (/khusnul|husnul\s*kh[ao]timah|uti\s+|oma\s+|jiddah|lansia|\bbu\s+rini\b/i.test(txt)) return "Khusnul Khotimah";
+  if (/baby\s*tahfidz|\bbbt\b/i.test(txt)) return "Baby Tahfidz";
+  if (/madrasah\s+baitullah|\bmbg\b/i.test(txt)) return "Madrasah Baitullah Generation";
+  if (/auladul|aulaadul|\bsd\b/i.test(txt)) return "Auladul Jannah";
+  if (/maryam\s+kids|\bmk\s*akt/i.test(txt)) return "Maryam Kids";
+  if (/maryam\s+college|maryam/i.test(txt)) return "Maryam College";
+  if (/keluarga\s+pengurus|keluarga\s*\/\s*umum/i.test(txt)) return "Keluarga / Umum";
+  if (inferPatientRole(p) === "pengurus") return "Pengurus / Pusat";
+  return inferPatientGender(p) === "L" ? "Ashqaf Millenial" : "Maryam College";
+}
+
 export function inferPondokRole(p) {
+  const explicitCabang = String(p?.cabangUnit || "").trim();
+  if (explicitCabang && explicitCabang !== "Pengurus / Pusat") return explicitCabang;
   const pid = String(p?.id || "").trim();
   const rawPr = String(p?.pondokRole || "").trim();
   if (rawPr && PONDOK_ROLES.includes(rawPr) && rawPr !== "Ashqaf Millenial" && rawPr !== "Ashqaf Cheng Ho") {

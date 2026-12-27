@@ -35,9 +35,11 @@ import {
   formatMonthId,
   formatShortMonth,
   PONDOK_ROLES,
+  CABANG_UNIT_OPTIONS,
   STATUS_PERAN_OPTIONS,
   PERAN_PONDOK_DIVISI_OPTIONS,
   isPengurusStatusPeran,
+  inferCabangUnit,
   inferStatusPeran,
   inferPeranDivisi,
   classifyRakerUnit,
@@ -46,7 +48,7 @@ import {
   inferPondokRole,
   computeMonthlyRakerAnalytics,
   computeThreeMonthComparison
-} from "./raker.js?v=89";
+} from "./raker.js?v=95";
 import {
   parseWhatsAppText,
   buildMergePlan,
@@ -75,7 +77,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=92";
+import { createImtController } from "./imt-ui.js?v=95";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 import {
@@ -2983,6 +2985,7 @@ function renderCppt() {
   const cpptRole = inferPatientRole(p);
   const rawPondokRole = String(p?.pondokRole || "").trim();
   const cpptPondokRole = spList.includes(rawPondokRole) ? rawPondokRole : inferStatusPeran(p);
+  const cpptCabangUnit = inferCabangUnit(p);
   const cpptUnit = classifyRakerUnit(p);
   const cpptStatusPeran = cpptPondokRole;
   const rawDivisi = String(p?.divisi || "").trim();
@@ -2996,6 +2999,12 @@ function renderCppt() {
            <select onchange="app.updatePatientMeta('${esc(p.id)}','gender',this.value)">
              <option value="L" ${cpptGender === "L" ? "selected" : ""}>♂️ Laki-laki</option>
              <option value="P" ${cpptGender === "P" ? "selected" : ""}>♀️ Perempuan</option>
+           </select>
+         </label>
+         <label>Cabang / Unit:
+           <select onchange="app.updatePatientMeta('${esc(p.id)}','cabangUnit',this.value)">
+             ${!CABANG_UNIT_OPTIONS.includes(cpptCabangUnit) && cpptCabangUnit ? `<option value="${esc(cpptCabangUnit)}" selected>📍 ${esc(cpptCabangUnit)}</option>` : ""}
+             ${CABANG_UNIT_OPTIONS.map(c => `<option value="${esc(c)}" ${cpptCabangUnit === c ? "selected" : ""}>📍 ${esc(c)}</option>`).join("")}
            </select>
          </label>
          <label>Status Peran:
@@ -3333,6 +3342,7 @@ function renderCppt() {
           <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(cpptPeranDivisi || p.divisi || "Belum ditentukan")} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
             <span class="pill ${cpptGender === "L" ? "pill-male" : "pill-female"}">${cpptGender === "L" ? "♂️ Laki-laki" : "♀️ Perempuan"}</span>
+            <span class="pill" style="background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;">📍 ${esc(cpptCabangUnit)}</span>
             <span class="pill ${cpptRole === "pengurus" ? "pill-pengurus" : "pill-santri"}">${cpptRole === "pengurus" ? "👔" : "🎓"} ${esc(cpptPondokRole)}</span>
             ${(cpptPeranDivisi || cpptLegacyDivisi) ? `<span class="pill pill-pondok">🏛️ ${esc(cpptPeranDivisi || cpptLegacyDivisi)}</span>` : ""}
           </div>
@@ -5175,7 +5185,7 @@ function setRakerUnitGenderFilter(gFlt) {
 
 async function updatePatientMeta(patientId, field, value) {
   if (!canWriteClinical()) return;
-  if (field !== "gender" && field !== "roleType" && field !== "pondokRole" && field !== "divisi" && field !== "currentHariKe") return;
+  if (field !== "gender" && field !== "roleType" && field !== "pondokRole" && field !== "divisi" && field !== "currentHariKe" && field !== "cabangUnit") return;
   try {
     const nowIso = new Date().toISOString();
     const existingLive = state.patients.find(x => x.id === patientId);
@@ -5184,7 +5194,10 @@ async function updatePatientMeta(patientId, field, value) {
       updatedAt: nowIso,
       updatedBy: state.profile.email
     };
-    if (field === "currentHariKe") {
+    if (field === "cabangUnit") {
+      normalizedVal = String(value || "").trim().slice(0, 60);
+      patch.cabangUnit = normalizedVal;
+    } else if (field === "currentHariKe") {
       const hNum = Math.max(1, Math.min(3650, parseInt(value, 10) || 1));
       normalizedVal = hNum;
       patch.currentHariKe = hNum;
@@ -9255,11 +9268,24 @@ window.app = {
   setImtReportFormat: (f) => imtCtrl.setReportFormat(f),
   setImtViewMode: (v) => imtCtrl.setViewMode(v),
   openImtModal: (id) => imtCtrl.openModal(id),
+  toggleImtManualIdentity: () => imtCtrl.toggleImtManualIdentity(),
   searchRmForImt: (q) => imtCtrl.searchRmForImt(q),
   pickImtRmPatient: (id) => imtCtrl.pickRmPatient(id),
   updateImtLivePreview: () => imtCtrl.updateLivePreview(),
   submitImtRecord: (e, next) => imtCtrl.submitRecord(e, next),
   deleteImtRecord: (id) => imtCtrl.deleteRecord(id),
+  // Mode Input Satu per Satu Antropometri (Per Cabang / Unit)
+  openImtSeqModal: () => imtCtrl.openSeqModal(),
+  setImtSeqCabang: (v) => imtCtrl.setSeqCabang(v),
+  setImtSeqDate: (v) => imtCtrl.setSeqDate(v),
+  setImtSeqPeriodType: (v) => imtCtrl.setSeqPeriodType(v),
+  toggleImtSeqUnchecked: (v) => imtCtrl.toggleSeqOnlyUnchecked(v),
+  jumpImtSeqIndex: (i) => imtCtrl.jumpSeqIndex(i),
+  stepImtSeq: (d) => imtCtrl.stepSeq(d),
+  skipImtSeqCurrent: () => imtCtrl.skipSeqCurrent(),
+  useImtSeqPrevTb: (tb) => imtCtrl.useSeqPrevTb(tb),
+  updateImtSeqLive: () => imtCtrl.updateSeqLivePreview(),
+  submitImtSeqAndNext: (e) => imtCtrl.submitSeqAndNext(e),
   openImtWaPreview: (id) => imtCtrl.openWaPreview(id),
   switchImtWaPreviewFormat: (f) => imtCtrl.switchWaPreviewFormat(f),
   copyImtWaPreviewText: () => imtCtrl.copyWaPreviewText(),
