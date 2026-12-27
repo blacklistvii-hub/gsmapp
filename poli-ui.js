@@ -1234,7 +1234,7 @@ export function createPoliController(deps) {
         <div id="ptImtLiveBox" class="poli-live-box"></div>
         <label class="check-row" style="margin-top:6px;">
           <input type="checkbox" id="ptSyncImt" checked />
-          <span>☁️ Sinkronkan otomatis ke riwayat <strong>Antropometri (`imtRecords`)</strong> jika BB terisi</span>
+          <span>☁️ Sinkronkan otomatis ke riwayat <strong>Antropometri (IMT)</strong> jika BB terisi</span>
         </label>
 
         <!-- 3. TTV & EWS NEWS2 -->

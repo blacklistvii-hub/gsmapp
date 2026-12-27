@@ -89,7 +89,7 @@ import {
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
 } from "./poli-catalog.js?v=91";
-import { createPoliController } from "./poli-ui.js?v=92";
+import { createPoliController } from "./poli-ui.js?v=92b";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
