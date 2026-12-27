@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=79" />
+  <link rel="stylesheet" href="styles.css?v=80" />
 </head>
 <body>
 
@@ -3455,6 +3455,34 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=92b"></script>
+  <!-- ==================== MODAL: STASIUN 3 PEMERIKSAAN DOKTER / TERAPIS ==================== -->
+  <div id="modalPoliDoctor" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalPoliDoctor')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:1040px;width:96%;">
+      <div class="modal-header">
+        <div>
+          <h3>👨‍⚕️ Pemeriksaan Dokter / Terapis — SOAP, ICD-10, Order &amp; Resep (Stasiun 3)</h3>
+          <div class="muted-sm">Panel samping menampilkan hasil Triase, Alergi, dan riwayat RM/CPPT pasien secara langsung</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalPoliDoctor')">×</button>
+      </div>
+      <div id="modalPoliDoctorBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: STASIUN 4 PENANGANAN KHUSUS / PENUNJANG ==================== -->
+  <div id="modalPoliSpecialCare" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalPoliSpecialCare')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:740px;">
+      <div class="modal-header">
+        <div>
+          <h3>🧪 Penanganan Khusus &amp; Penunjang — ICD-9-CM, LOINC &amp; Rehab (Stasiun 4)</h3>
+          <div class="muted-sm">Input hasil Cek GCU/Lab, Nebulizer, Perawatan Luka, atau Terapi GSM (sinkron opsional ke rehabLogs)</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalPoliSpecialCare')">×</button>
+      </div>
+      <div id="modalPoliSpecialCareBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=93"></script>
 </body>
 </html>

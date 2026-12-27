@@ -88,8 +88,8 @@ import {
   cleanNik16,
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
-} from "./poli-catalog.js?v=91";
-import { createPoliController } from "./poli-ui.js?v=92b";
+} from "./poli-catalog.js?v=93";
+import { createPoliController } from "./poli-ui.js?v=93";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -601,12 +601,18 @@ const jobdeskCtrl = createJobdeskController({
 });
 
 const poliCtrl = createPoliController({
-  db, collection, doc, getDoc, setDoc, onSnapshot, runTransaction,
+  db, collection, doc, getDoc, getDocs, setDoc, onSnapshot, runTransaction,
   getState: () => state,
   getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
   getEffectiveStatusPeranList: () => getEffectiveStatusPeranList(),
   getEffectivePeranPondokList: () => getEffectivePeranPondokList(),
   isPengurusStatusPeran,
+  getRehabPrograms: () => rehabCtrl.getAllPrograms(),
+  getFinanceProducts: () => [
+    { id: "jahe-santri", name: "Jahe Santri" },
+    { id: "qaf-madu", name: "Qaf Madu" },
+    { id: "gurah-mata", name: "Gurah Mata" }
+  ],
   canWriteClinical,
   isAdmin,
   showToast,
@@ -9097,6 +9103,25 @@ window.app = {
   appendPoliTriageKeluhan: (t) => poliCtrl.appendTriageKeluhan(t),
   updatePoliTriageLive: () => poliCtrl.updateTriageLivePreview(),
   submitPoliTriage: (e) => poliCtrl.submitTriage(e),
+  openPoliDoctorModal: (id) => poliCtrl.openDoctorModal(id),
+  searchPoliIcd10: () => poliCtrl.searchPoliIcd10(),
+  pickPoliIcd10: (c) => poliCtrl.pickPoliIcd10(c),
+  addPoliCustomIcd10: () => poliCtrl.addPoliCustomIcd10(),
+  togglePoliIcdPrimary: (i) => poliCtrl.togglePrimaryIcd10(i),
+  removePoliIcd10: (i) => poliCtrl.removePoliIcd10(i),
+  addPoliSpecialOrder: (t) => poliCtrl.addSpecialOrder(t),
+  updatePoliOrderInstruction: (i, v) => poliCtrl.updateDoctorOrderInstruction(i, v),
+  removePoliOrder: (i) => poliCtrl.removeDoctorOrder(i),
+  searchPoliKfaRx: () => poliCtrl.searchKfaRx(),
+  pickPoliKfaRx: (c) => poliCtrl.pickKfaRx(c),
+  addPoliManualRxItem: () => poliCtrl.addManualRxItem(),
+  updatePoliRxField: (i, f, v) => poliCtrl.updateDoctorRxField(i, f, v),
+  removePoliRxItem: (i) => poliCtrl.removeDoctorRxItem(i),
+  submitPoliDoctor: (a) => poliCtrl.submitDoctorExam(a),
+  openPoliSpecialCareModal: (id) => poliCtrl.openSpecialCareModal(id),
+  togglePoliRehabSyncFields: () => poliCtrl.toggleRehabSyncFields(),
+  updatePoliSpecialField: (i, f, v) => poliCtrl.updateSpecialOrderField(i, f, v),
+  submitPoliSpecialCare: (m) => poliCtrl.submitSpecialCare(m),
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
   setWaMode, setWaAppVersion, renderWaAppReport,

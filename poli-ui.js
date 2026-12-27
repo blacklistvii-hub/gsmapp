@@ -8,13 +8,20 @@ import {
   E_ASHQAF_BRANCHES,
   DEFAULT_MASTER_POLI,
   ENCOUNTER_STATUSES,
+  ICD10_CATALOG,
+  ICD9CM_PROCEDURES,
+  LOINC_LAB_ITEMS,
+  KFA_MEDICATION_CATALOG,
+  SPECIAL_CARE_TEMPLATES,
+  searchIcd10,
+  searchKfaMedications,
   getBranchMeta,
   hasClinicalRole,
   cleanNik16,
   normalizeNameKey,
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
-} from "./poli-catalog.js?v=91";
+} from "./poli-catalog.js?v=93";
 import {
   KELUHAN_QUICK_TAGS,
   computeEwsNews2
@@ -101,12 +108,14 @@ const STATUS_SORT_ORDER = {
 
 export function createPoliController(deps) {
   const {
-    db, collection, doc, getDoc, setDoc, onSnapshot, runTransaction,
+    db, collection, doc, getDoc, getDocs, setDoc, onSnapshot, runTransaction,
     getState,
     getAllRekamMedisPatients,
     getEffectiveStatusPeranList,
     getEffectivePeranPondokList,
     isPengurusStatusPeran,
+    getRehabPrograms,
+    getFinanceProducts,
     canWriteClinical,
     isAdmin,
     showToast,
@@ -118,7 +127,9 @@ export function createPoliController(deps) {
 
   const pState = {
     encounters: [],
+    prescriptions: [],
     unsubEncounters: null,
+    unsubPrescriptions: null,
     selectedDate: getLocalTodayIso(),
     selectedBranch: "all",
     selectedPoli: "all",
@@ -131,6 +142,16 @@ export function createPoliController(deps) {
     selectedPoliId: "",
     // Stasiun 2 Triase modal state
     triageEncounterId: "",
+    // Stasiun 3 Dokter/Terapis modal state
+    doctorEncounterId: "",
+    docDraftIcd10: [],
+    docDraftOrders: [],
+    docDraftRxItems: [],
+    docPatientCheckins: [],
+    docHistoryLoading: false,
+    // Stasiun 4 Penanganan Khusus modal state
+    specialEncounterId: "",
+    specialDraftOrders: [],
     submitting: false
   };
 
@@ -153,6 +174,18 @@ export function createPoliController(deps) {
         console.warn("Encounters listener error:", err?.message || err);
       }
     );
+
+    pState.unsubPrescriptions = onSnapshot(
+      collection(db, "prescriptions"),
+      (snapshot) => {
+        pState.prescriptions = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+        const st = getState();
+        if (st.currentTab === "dashboard" && st.dashSubTab === "poli") render();
+      },
+      (err) => {
+        console.warn("Prescriptions listener error:", err?.message || err);
+      }
+    );
   }
 
   function cleanup() {
@@ -160,7 +193,12 @@ export function createPoliController(deps) {
       pState.unsubEncounters();
       pState.unsubEncounters = null;
     }
+    if (typeof pState.unsubPrescriptions === "function") {
+      pState.unsubPrescriptions();
+      pState.unsubPrescriptions = null;
+    }
     pState.encounters = [];
+    pState.prescriptions = [];
   }
 
   function getActivePoliList() {
@@ -200,6 +238,21 @@ export function createPoliController(deps) {
   function canUseTriage() {
     const st = getState();
     return canWriteClinical() && hasClinicalRole(st.profile, ["perawat", "dokter", "terapis"]);
+  }
+
+  function canUseDoctor() {
+    const st = getState();
+    return canWriteClinical() && hasClinicalRole(st.profile, ["dokter", "terapis"]);
+  }
+
+  function canUseSpecialCare() {
+    const st = getState();
+    return canWriteClinical() && hasClinicalRole(st.profile, ["terapis", "perawat", "dokter"]);
+  }
+
+  function getPrescriptionById(prescId) {
+    if (!prescId) return null;
+    return pState.prescriptions.find(x => x.id === prescId) || null;
   }
 
   // ==================== BOARD NAVIGATION & FILTERS ====================
@@ -386,10 +439,10 @@ export function createPoliController(deps) {
     const nikMasked = e.nik && e.nik.length === 16 ? `NIK ••••${e.nik.slice(-4)}` : (e.nik ? `NIK ${e.nik}` : "NIK belum diisi");
     const nextHint = {
       arrived: "🩺 Siap dipanggil ke Stasiun 2 (Antropometri, TTV & EWS NEWS2)",
-      triaged: "👨‍⚕️ Triase selesai — Menunggu Stasiun 3 (Pemeriksaan Dokter/Terapis — Fase 4)",
-      in_progress: "👨‍⚕️ Sedang diperiksa Dokter / Terapis",
-      special_care: "🧪 Menunggu tindakan di Stasiun 4 (Penanganan Khusus)",
-      pharmacy: "💊 Menunggu penyerahan obat di Stasiun 5 (Farmasi)",
+      triaged: "👨‍⚕️ Triase selesai — Siap dipanggil ke Stasiun 3 (Dokter / Terapis)",
+      in_progress: "👨‍⚕️ Sedang diperiksa Dokter / Terapis (SOAP & ICD-10)",
+      special_care: "🧪 Menunggu pelaksanaan tindakan / lab di Stasiun 4 (Penanganan Khusus)",
+      pharmacy: "💊 Resep siap diserahkan di Stasiun 5 (Farmasi & Edukasi — Fase 5)",
       finished: "🔒 Rekam kunjungan selesai & terkunci permanen",
       cancelled: `⛔ Dibatalkan${e.cancelReason ? `: ${e.cancelReason}` : ""}`
     }[e.status] || "";
@@ -421,6 +474,23 @@ export function createPoliController(deps) {
       `;
     }
 
+    // Compact Clinical (ICD-10 / Orders / Rx) strip once examined
+    let clinicalStripHtml = "";
+    const icds = Array.isArray(e.soapData?.icd10Codes) ? e.soapData.icd10Codes : [];
+    const orders = Array.isArray(e.specialOrders) ? e.specialOrders : [];
+    const rx = getPrescriptionById(e.prescriptionId);
+    if (icds.length || orders.length || rx) {
+      const doneOrders = orders.filter(o => o.done).length;
+      clinicalStripHtml = `
+        <div class="poli-triage-strip">
+          ${icds.map(d => `<span class="poli-icd-chip">${d.primary ? "⭐" : "•"} <strong class="mono">${esc(d.code)}</strong> ${esc(d.name)}</span>`).join("")}
+          ${orders.length ? `<span class="poli-order-chip">🧪 Penunjang: ${doneOrders}/${orders.length} selesai</span>` : ""}
+          ${rx && Array.isArray(rx.items) && rx.items.length ? `<span class="poli-rx-chip">💊 Resep: ${rx.items.length} item (${rx.status === "dispensed" ? "Sudah Diserahkan" : "Menunggu Farmasi"})</span>` : ""}
+          ${e.soapData?.sentToDailySick ? `<span class="poli-sync-chip">🛏️ Masuk Pantauan Data Sakit</span>` : ""}
+        </div>
+      `;
+    }
+
     return `
       <div class="poli-q-card status-${esc(e.status)}">
         <div class="poli-q-left">
@@ -441,12 +511,17 @@ export function createPoliController(deps) {
             </div>
             ${keluhanShow ? `<div class="poli-q-note">💬 ${td?.keluhanUtama ? "Keluhan Utama" : "Catatan Loket"}: ${esc(keluhanShow)}</div>` : ""}
             ${triageStripHtml}
+            ${clinicalStripHtml}
             <div class="poli-q-hint">${esc(nextHint)}</div>
           </div>
         </div>
         <div class="poli-q-actions">
           ${(e.status === "arrived" && canUseTriage()) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;" onclick="app.openPoliTriageModal('${esc(e.id)}')">🩺 Panggil &amp; Triase</button>` : ""}
-          ${(e.status === "triaged" && canUseTriage() && !e.locked) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliTriageModal('${esc(e.id)}')">✏️ Edit Triase</button>` : ""}
+          ${(e.status === "triaged" && canUseDoctor()) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#7C3AED;" onclick="app.openPoliDoctorModal('${esc(e.id)}')">👨‍⚕️ Periksa (Stasiun 3)</button>` : ""}
+          ${(e.status === "in_progress" && canUseDoctor() && !e.locked) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#7C3AED;" onclick="app.openPoliDoctorModal('${esc(e.id)}')">👨‍⚕️ Lanjutkan Periksa</button>` : ""}
+          ${(e.status === "special_care" && canUseSpecialCare() && !e.locked) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#0891B2;" onclick="app.openPoliSpecialCareModal('${esc(e.id)}')">🧪 Tindakan / Lab (Stasiun 4)</button>` : ""}
+          ${(e.status === "triaged" && canUseTriage() && !e.locked) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliTriageModal('${esc(e.id)}')">✏️ Triase</button>` : ""}
+          ${((e.status === "special_care" || e.status === "pharmacy") && canUseDoctor() && !e.locked) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliDoctorModal('${esc(e.id)}')">✏️ SOAP</button>` : ""}
           <button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openCppt('${esc(e.patientId)}')">🪪 Rekam Medis</button>
           ${(e.status === "arrived" && canUseLoket()) ? `<button type="button" class="btn-danger-outline" style="padding:6px 10px;font-size:12px;" onclick="app.cancelPoliEncounter('${esc(e.id)}')">⛔ Batal</button>` : ""}
         </div>
@@ -1550,12 +1625,986 @@ export function createPoliController(deps) {
     }
   }
 
+  // ==================== STASIUN 3: PEMERIKSAAN DOKTER / TERAPIS (SOAP + ICD-10 + ORDER + RESEP) ====================
+  async function openDoctorModal(encounterId) {
+    if (!canUseDoctor()) {
+      showToast("⚠️ Akun Anda belum memiliki peran klinis Dokter / Terapis.");
+      return;
+    }
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc) {
+      showToast("⚠️ Data kunjungan tidak ditemukan.");
+      return;
+    }
+    if (enc.locked) {
+      showToast("🔒 Kunjungan ini sudah selesai & terkunci.");
+      return;
+    }
+    const modal = document.getElementById("modalPoliDoctor");
+    const body = document.getElementById("modalPoliDoctorBody");
+    if (!modal || !body) return;
+
+    // Immediately advance triaged -> in_progress so queue board updates in real time across phones
+    if (enc.status === "triaged") {
+      const st = getState();
+      const nowIso = new Date().toISOString();
+      setDoc(doc(db, "encounters", enc.id), {
+        status: "in_progress",
+        examinedBy: st.profile.name || st.profile.email,
+        examinedAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy: st.profile.email
+      }, { merge: true }).catch(err => console.warn("Auto in_progress update:", err?.message));
+    }
+
+    pState.doctorEncounterId = enc.id;
+    pState.submitting = false;
+    const soap = enc.soapData || {};
+    pState.docDraftIcd10 = Array.isArray(soap.icd10Codes) ? soap.icd10Codes.map(x => ({ ...x })) : [];
+    pState.docDraftOrders = Array.isArray(enc.specialOrders) ? enc.specialOrders.map(x => ({ ...x })) : [];
+    const existingRx = getPrescriptionById(enc.prescriptionId);
+    pState.docDraftRxItems = Array.isArray(existingRx?.items) ? existingRx.items.map(x => ({ ...x })) : [];
+    pState.docPatientCheckins = [];
+    pState.docHistoryLoading = true;
+
+    renderDoctorModalBody(enc);
+    modal.classList.remove("hidden");
+
+    // Load patient's longitudinal checkins from patients/{id}/checkins in background
+    try {
+      const snap = await getDocs(collection(db, "patients", enc.patientId, "checkins"));
+      pState.docPatientCheckins = snap.docs
+        .map(d => ({ ...d.data(), id: d.id }))
+        .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (b.shift === "Malam" ? 1 : -1))
+        .slice(0, 6);
+    } catch (err) {
+      console.warn("Load checkins sidebar:", err?.message);
+      pState.docPatientCheckins = [];
+    } finally {
+      pState.docHistoryLoading = false;
+      renderDoctorHistorySidebar(enc);
+    }
+  }
+
+  function renderDoctorHistorySidebar(enc) {
+    const el = document.getElementById("pdHistorySidebarList");
+    if (!el) return;
+    if (pState.docHistoryLoading) {
+      el.innerHTML = `<div class="muted-sm">Memuat riwayat kunjungan &amp; CPPT...</div>`;
+      return;
+    }
+    const pastEncs = pState.encounters
+      .filter(x => x.id !== enc.id && x.patientId === enc.patientId && x.status !== "cancelled")
+      .slice(0, 4);
+    const checks = pState.docPatientCheckins || [];
+
+    if (!pastEncs.length && !checks.length) {
+      el.innerHTML = `<div class="muted-sm">Belum ada riwayat pemeriksaan sebelumnya di Cloud.</div>`;
+      return;
+    }
+
+    const encHtml = pastEncs.map(x => {
+      const dx = (x.soapData?.icd10Codes || []).map(d => `${d.code} ${d.name}`).join(", ");
+      return `
+        <div class="pd-hist-item">
+          <div class="pd-hist-top"><strong>${esc(formatDateIdShort(x.date))}</strong> • <span>${esc(x.poliName)}</span></div>
+          <div class="muted-sm">${esc(dx || x.triageData?.keluhanUtama || "Kunjungan Poli")}</div>
+        </div>
+      `;
+    }).join("");
+
+    const ciHtml = checks.map(c => `
+      <div class="pd-hist-item">
+        <div class="pd-hist-top"><strong>${esc(formatDateIdShort(c.date))} (${esc(c.shift || "")})</strong>${c.suhu ? ` • ${String(c.suhu).replace(".", ",")}°C` : ""}${c.sistolik ? ` • ${c.sistolik}/${c.diastolik}` : ""}</div>
+        <div class="muted-sm">S: ${esc(c.keluhan || "-")}${c.penanganan ? ` • P: ${esc(c.penanganan)}` : ""}</div>
+      </div>
+    `).join("");
+
+    el.innerHTML = `
+      ${pastEncs.length ? `<div class="pd-hist-sub">🏥 Riwayat Poli E-Ashqaf</div>${encHtml}` : ""}
+      ${checks.length ? `<div class="pd-hist-sub" style="margin-top:6px;">🩺 Riwayat Pantauan Harian (CPPT)</div>${ciHtml}` : ""}
+    `;
+  }
+
+  function buildDefaultObjectiveText(td) {
+    if (!td) return "";
+    const parts = [];
+    if (td.kesadaran) parts.push(`KU: ${td.kesadaran}`);
+    if (td.sistolik != null && td.diastolik != null) parts.push(`TD ${td.sistolik}/${td.diastolik} mmHg`);
+    if (td.nadi != null) parts.push(`N ${td.nadi}x/m`);
+    if (td.suhu != null) parts.push(`S ${String(td.suhu).replace(".", ",")}°C`);
+    if (td.rr != null) parts.push(`RR ${td.rr}x/m`);
+    if (td.spo2 != null) parts.push(`SpO2 ${td.spo2}%`);
+    if (td.bb != null) parts.push(`BB ${String(td.bb).replace(".", ",")} kg`);
+    if (td.tb != null) parts.push(`TB ${String(td.tb).replace(".", ",")} cm`);
+    if (td.imt != null) parts.push(`IMT ${String(td.imt).replace(".", ",")} (${td.imtCategory || ""})`);
+    return parts.join(", ");
+  }
+
+  function renderDoctorModalBody(enc) {
+    const body = document.getElementById("modalPoliDoctorBody");
+    if (!body) return;
+    const p = resolveEncounterPatient(enc);
+    const td = enc.triageData || {};
+    const soap = enc.soapData || {};
+    const gender = p?.gender === "P" ? "P" : "L";
+    const ageYears = p ? resolvePatientAgeYears(p, enc.date) : null;
+    const alergi = td.alergiText || p?.alergi || "";
+    const kronis = p?.riwayatKronis || "";
+
+    const defaultS = soap.s || [td.keluhanUtama || td.keluhanAwal || "", td.riwayatSingkat ? `Riwayat: ${td.riwayatSingkat}` : ""].filter(Boolean).join("\n");
+    const defaultO = soap.o || buildDefaultObjectiveText(td);
+    const defaultA = soap.a || "";
+    const defaultP = soap.p || "";
+
+    const ewsLvl = td.ewsLevel || "hijau";
+    const ewsCls = ewsLvl === "merah" ? "ews-red" : (ewsLvl === "kuning" ? "ews-amber" : "ews-green");
+
+    body.innerHTML = `
+      <div class="pd-layout">
+        <!-- LEFT PANEL: RINGKASAN TRIASE, ALERGI & RIWAYAT PASIEN -->
+        <aside class="pd-sidebar">
+          <div class="pd-side-card">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="poli-q-num st-in-progress mono" style="min-width:56px;padding:5px 8px;font-size:13px;">${esc(enc.queueNumber)}</span>
+              <div>
+                <div style="font-weight:800;font-size:14px;">${esc(enc.patientName)}</div>
+                <div class="muted-sm mono" style="font-size:11px;">${esc(enc.noRm || enc.patientId)} • ${gender === "P" ? "P" : "L"}${ageYears != null ? `, ${ageYears} thn` : ""}</div>
+              </div>
+            </div>
+            <div class="muted-sm" style="margin-top:6px;">🏥 <strong>${esc(enc.poliName)}</strong> • 🏛️ ${esc(enc.branchName || getBranchMeta(enc.branchId).short)}</div>
+            ${alergi ? `<div class="pd-allergy-box">🚨 <strong>ALERGI:</strong> ${esc(alergi)}</div>` : `<div class="muted-sm" style="margin-top:6px;">✅ Tidak ada riwayat alergi tercatat</div>`}
+            ${kronis ? `<div class="pd-kronis-box">🧬 <strong>Kronis:</strong> ${esc(kronis)}</div>` : ""}
+          </div>
+
+          <div class="pd-side-card">
+            <div class="pd-side-title">🩺 Hasil Triase (Stasiun 2)</div>
+            ${td.ewsScore != null ? `<div style="margin-bottom:6px;"><span class="poli-ews-chip ${ewsCls}">EWS ${td.ewsScore} • ${esc(td.ewsLabel || ewsLvl)}</span></div>` : ""}
+            <div class="pd-vital-grid">
+              <div><span>TD</span><strong>${td.sistolik != null ? `${td.sistolik}/${td.diastolik}` : "-"}</strong></div>
+              <div><span>Nadi</span><strong>${td.nadi != null ? `${td.nadi}x` : "-"}</strong></div>
+              <div><span>Suhu</span><strong>${td.suhu != null ? `${String(td.suhu).replace(".", ",")}°C` : "-"}</strong></div>
+              <div><span>RR</span><strong>${td.rr != null ? `${td.rr}x` : "-"}</strong></div>
+              <div><span>SpO2</span><strong>${td.spo2 != null ? `${td.spo2}%` : "-"}</strong></div>
+              <div><span>Nyeri</span><strong>${td.nyeri != null ? `${td.nyeri}/10` : "-"}</strong></div>
+              <div><span>BB/TB</span><strong>${td.bb != null ? `${String(td.bb).replace(".", ",")}kg` : "-"}/${td.tb != null ? `${String(td.tb).replace(".", ",")}cm` : "-"}</strong></div>
+              <div><span>IMT</span><strong>${td.imt != null ? String(td.imt).replace(".", ",") : "-"}</strong></div>
+            </div>
+            ${td.keluhanUtama ? `<div class="muted-sm" style="margin-top:6px;"><strong>Keluhan:</strong> ${esc(td.keluhanUtama)}</div>` : ""}
+          </div>
+
+          <div class="pd-side-card">
+            <div class="pd-side-title">📜 Riwayat Pasien (RM &amp; CPPT)</div>
+            <div id="pdHistorySidebarList" class="pd-hist-list">
+              <div class="muted-sm">Memuat riwayat...</div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- RIGHT PANEL: FORM SOAP, ICD-10, ORDER PENUNJANG & RESEP -->
+        <div class="pd-main">
+          <div class="form-section-title" style="margin-top:0;">1️⃣ Catatan Klinis SOAP</div>
+          <div class="two-col">
+            <div class="form-group">
+              <label>S — Subjective (Anamnesis / Keluhan) *</label>
+              <textarea id="pdSoapS" rows="3" maxlength="1000" placeholder="Keluhan utama, onset, faktor memperberat/memperingan...">${esc(defaultS)}</textarea>
+            </div>
+            <div class="form-group">
+              <label>O — Objective (Pemeriksaan Fisik &amp; TTV)</label>
+              <textarea id="pdSoapO" rows="3" maxlength="1000" placeholder="Hasil pemeriksaan fisik, auskultasi, palpasi, status lokalis...">${esc(defaultO)}</textarea>
+            </div>
+          </div>
+
+          <!-- A — ASSESSMENT + ICD-10 SEARCH -->
+          <div class="form-group">
+            <label>A — Assessment / Diagnosis Berstandar ICD-10 *</label>
+            <div style="display:flex;gap:6px;">
+              <input type="search" id="pdIcdSearch" placeholder="🔍 Cari kode atau nama penyakit ICD-10 (mis: ISPA, maag, J06, demam, frozen shoulder, gigi...)" oninput="app.searchPoliIcd10()" style="flex:1;" />
+            </div>
+            <div id="pdIcdResults" class="pd-lookup-list hidden"></div>
+            <div id="pdIcdSelectedList" class="pd-selected-chips"></div>
+            <input type="text" id="pdSoapA" maxlength="500" value="${esc(defaultA)}" placeholder="Catatan tambahan diagnosis / diagnosis banding (opsional)" style="margin-top:6px;" />
+          </div>
+
+          <div class="form-group">
+            <label>P — Plan (Rencana Terapi, Tindakan &amp; Edukasi)</label>
+            <textarea id="pdSoapP" rows="2" maxlength="1000" placeholder="Rencana pengobatan, istirahat, pantangan, edukasi kontrol...">${esc(defaultP)}</textarea>
+          </div>
+
+          <!-- 2. ORDER PENANGANAN KHUSUS (STASIUN 4) -->
+          <div class="form-section-title" style="margin-top:12px;">2️⃣ Order Penanganan Khusus / Penunjang (Stasiun 4 — Opsional)</div>
+          <div class="poli-quick-tags">
+            ${SPECIAL_CARE_TEMPLATES.map(t => `<button type="button" class="poli-qtag-btn" onclick="app.addPoliSpecialOrder('${esc(t.type)}')">+ ${esc(t.label)}</button>`).join("")}
+          </div>
+          <div id="pdOrdersList" class="pd-dynamic-list"></div>
+
+          <!-- 3. RESEP OBAT & HERBAL (STASIUN 5 FARMASI) -->
+          <div class="form-section-title" style="margin-top:12px;">3️⃣ Resep Obat &amp; Herbal (Stasiun 5 Farmasi — Opsional)</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <input type="search" id="pdRxSearch" placeholder="🔍 Cari Obat KFA / Herbal GSM (mis: Paracetamol, Antasida, Qaf Madu, Jahe Santri...)" oninput="app.searchPoliKfaRx()" style="flex:1;min-width:220px;" />
+            <button type="button" class="btn-secondary" style="padding:7px 11px;font-size:12px;" onclick="app.addPoliManualRxItem()">+ Tulis Obat Manual</button>
+          </div>
+          <div id="pdRxSearchResults" class="pd-lookup-list hidden"></div>
+          <div id="pdRxItemsList" class="pd-dynamic-list"></div>
+
+          <!-- JEMBATAN OPSIONAL KE TAB DATA SAKIT -->
+          <div class="consent-box" style="margin-top:12px;background:#EFF6FF;border-color:#BFDBFE;">
+            <label class="check-row" style="margin:0;align-items:flex-start;">
+              <input type="checkbox" id="pdSendToDailySick" ${soap.sentToDailySick ? "checked" : ""} style="margin-top:3px;" />
+              <span>
+                <strong>🛏️ Masukkan ke Pantauan Harian (Tab Data Sakit) — Opsional</strong><br />
+                <span class="muted-sm">Centang HANYA jika pasien butuh istirahat &amp; observasi rutin Shift Pagi/Malam (akan ikut masuk Laporan WA Pengasuh). Biarkan kosong untuk rawat jalan biasa.</span>
+              </span>
+            </label>
+          </div>
+
+          <!-- 4 TOMBOL TINDAK LANJUT -->
+          <div class="pd-action-bar">
+            <button type="button" class="btn-secondary" onclick="app.submitPoliDoctor('draft')">💾 Simpan Draft</button>
+            <button type="button" class="btn-primary" style="background:#0891B2;" onclick="app.submitPoliDoctor('special_care')">🧪 Kirim ke Penanganan Khusus</button>
+            <button type="button" class="btn-primary" style="background:#059669;" onclick="app.submitPoliDoctor('pharmacy')">💊 Kirim ke Farmasi</button>
+            <button type="button" class="btn-primary" style="background:#166534;" onclick="app.submitPoliDoctor('finished')">✅ Selesai Tanpa Obat/Tindakan</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    renderDoctorSelectedIcd10();
+    renderDoctorOrdersList();
+    renderDoctorRxList();
+  }
+
+  function searchPoliIcd10() {
+    const inp = document.getElementById("pdIcdSearch");
+    const box = document.getElementById("pdIcdResults");
+    if (!inp || !box) return;
+    const q = inp.value.trim();
+    if (!q) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+    const items = searchIcd10(q, 10);
+    box.classList.remove("hidden");
+    if (!items.length) {
+      box.innerHTML = `
+        <div class="pd-lookup-empty">
+          Tidak ada di katalog lokal.
+          <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:11px;margin-left:6px;" onclick="app.addPoliCustomIcd10()">+ Pakai "${esc(q)}"</button>
+        </div>
+      `;
+      return;
+    }
+    box.innerHTML = items.map(it => `
+      <button type="button" class="pd-lookup-row" onclick="app.pickPoliIcd10('${esc(it.code)}')">
+        <span><strong class="mono">${esc(it.code)}</strong> — ${esc(it.name)}</span>
+        <span class="badge-soft" style="font-size:10px;">${esc(it.group)}</span>
+      </button>
+    `).join("");
+  }
+
+  function pickPoliIcd10(code) {
+    const found = ICD10_CATALOG.find(x => x.code === code);
+    if (!found) return;
+    if (!pState.docDraftIcd10.some(x => x.code === found.code)) {
+      pState.docDraftIcd10.push({
+        code: found.code,
+        name: found.name,
+        primary: pState.docDraftIcd10.length === 0
+      });
+    }
+    const inp = document.getElementById("pdIcdSearch");
+    const box = document.getElementById("pdIcdResults");
+    if (inp) inp.value = "";
+    if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
+    renderDoctorSelectedIcd10();
+  }
+
+  function addPoliCustomIcd10() {
+    const inp = document.getElementById("pdIcdSearch");
+    const txt = (inp?.value || "").trim().slice(0, 100);
+    if (!txt) return;
+    pState.docDraftIcd10.push({
+      code: "LAIN",
+      name: txt,
+      primary: pState.docDraftIcd10.length === 0
+    });
+    if (inp) inp.value = "";
+    document.getElementById("pdIcdResults")?.classList.add("hidden");
+    renderDoctorSelectedIcd10();
+  }
+
+  function togglePrimaryIcd10(idx) {
+    pState.docDraftIcd10 = pState.docDraftIcd10.map((x, i) => ({ ...x, primary: i === idx }));
+    renderDoctorSelectedIcd10();
+  }
+
+  function removePoliIcd10(idx) {
+    pState.docDraftIcd10.splice(idx, 1);
+    if (pState.docDraftIcd10.length && !pState.docDraftIcd10.some(x => x.primary)) {
+      pState.docDraftIcd10[0].primary = true;
+    }
+    renderDoctorSelectedIcd10();
+  }
+
+  function renderDoctorSelectedIcd10() {
+    const el = document.getElementById("pdIcdSelectedList");
+    if (!el) return;
+    if (!pState.docDraftIcd10.length) {
+      el.innerHTML = `<div class="muted-sm" style="margin-top:4px;">Belum ada diagnosis ICD-10 dipilih. Ketik di kolom pencarian di atas untuk memilih.</div>`;
+      return;
+    }
+    el.innerHTML = pState.docDraftIcd10.map((d, idx) => `
+      <span class="pd-icd-tag ${d.primary ? "is-primary" : ""}">
+        <button type="button" class="pd-icd-star" onclick="app.togglePoliIcdPrimary(${idx})" title="Jadikan Diagnosis Utama">${d.primary ? "⭐ Utama" : "Sekunder"}</button>
+        <strong class="mono">${esc(d.code)}</strong> ${esc(d.name)}
+        <button type="button" class="pd-chip-x" onclick="app.removePoliIcd10(${idx})">×</button>
+      </span>
+    `).join("");
+  }
+
+  function addSpecialOrder(type) {
+    const tpl = SPECIAL_CARE_TEMPLATES.find(t => t.type === type) || SPECIAL_CARE_TEMPLATES[0];
+    const icd9Obj = ICD9CM_PROCEDURES.find(x => x.code === tpl.defaultIcd9);
+    const loincObj = LOINC_LAB_ITEMS.find(x => x.code === tpl.defaultLoinc);
+    pState.docDraftOrders.push({
+      id: `ord-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      type: tpl.type,
+      label: tpl.label,
+      instruction: "",
+      icd9Code: icd9Obj?.code || "",
+      icd9Name: icd9Obj?.name || "",
+      loincCode: loincObj?.code || "",
+      loincName: loincObj?.name || "",
+      labValue: "",
+      labUnit: loincObj?.unit || tpl.defaultUnit || "",
+      resultNote: "",
+      done: false
+    });
+    renderDoctorOrdersList();
+  }
+
+  function updateDoctorOrderInstruction(idx, val) {
+    if (pState.docDraftOrders[idx]) {
+      pState.docDraftOrders[idx].instruction = String(val || "").slice(0, 240);
+    }
+  }
+
+  function removeDoctorOrder(idx) {
+    pState.docDraftOrders.splice(idx, 1);
+    renderDoctorOrdersList();
+  }
+
+  function renderDoctorOrdersList() {
+    const el = document.getElementById("pdOrdersList");
+    if (!el) return;
+    if (!pState.docDraftOrders.length) {
+      el.innerHTML = `<div class="muted-sm">Tidak ada order penunjang/tindakan khusus. Klik tombol di atas jika butuh Cek GCU, Lab, Nebu, Luka, atau Terapi GSM.</div>`;
+      return;
+    }
+    el.innerHTML = pState.docDraftOrders.map((o, idx) => `
+      <div class="pd-dyn-row">
+        <div style="flex:1;min-width:200px;">
+          <div style="font-weight:700;font-size:12.5px;">${esc(o.label)} ${o.icd9Code ? `<span class="badge-soft mono" style="font-size:10px;">ICD-9: ${esc(o.icd9Code)}</span>` : ""}</div>
+          <input type="text" value="${esc(o.instruction || "")}" placeholder="Instruksi khusus untuk perawat/terapis (mis: cek GDS + asam urat / nebu 1 ampul)..." oninput="app.updatePoliOrderInstruction(${idx}, this.value)" style="margin-top:4px;width:100%;" />
+        </div>
+        <button type="button" class="au-del" style="padding:5px 8px;" onclick="app.removePoliOrder(${idx})">Hapus</button>
+      </div>
+    `).join("");
+  }
+
+  function searchKfaRx() {
+    const inp = document.getElementById("pdRxSearch");
+    const box = document.getElementById("pdRxSearchResults");
+    if (!inp || !box) return;
+    const q = inp.value.trim();
+    if (!q) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+    const items = searchKfaMedications(q, 10);
+    box.classList.remove("hidden");
+    if (!items.length) {
+      box.innerHTML = `<div class="pd-lookup-empty">Obat tidak ditemukan di katalog KFA — klik "+ Tulis Obat Manual".</div>`;
+      return;
+    }
+    box.innerHTML = items.map(m => `
+      <button type="button" class="pd-lookup-row" onclick="app.pickPoliKfaRx('${esc(m.kfaCode)}')">
+        <span><strong>${esc(m.namaObat)}</strong> <span class="muted-sm">(${esc(m.aturanPakai)})</span></span>
+        <span class="badge-soft mono" style="font-size:10px;">${esc(m.kfaCode)}</span>
+      </button>
+    `).join("");
+  }
+
+  function pickKfaRx(kfaCode) {
+    const m = KFA_MEDICATION_CATALOG.find(x => x.kfaCode === kfaCode);
+    if (!m) return;
+    pState.docDraftRxItems.push({
+      namaObat: m.namaObat,
+      kfaCode: m.kfaCode,
+      dosis: m.dosis,
+      aturanPakai: m.aturanPakai,
+      qty: m.defaultQty || 1,
+      productId: ""
+    });
+    const inp = document.getElementById("pdRxSearch");
+    const box = document.getElementById("pdRxSearchResults");
+    if (inp) inp.value = "";
+    if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
+    renderDoctorRxList();
+  }
+
+  function addManualRxItem() {
+    pState.docDraftRxItems.push({
+      namaObat: "",
+      kfaCode: "",
+      dosis: "",
+      aturanPakai: "3x1 sesudah makan",
+      qty: 1,
+      productId: ""
+    });
+    renderDoctorRxList();
+  }
+
+  function updateDoctorRxField(idx, field, val) {
+    const item = pState.docDraftRxItems[idx];
+    if (!item) return;
+    if (field === "qty") {
+      item.qty = Math.max(1, Math.min(999, parseInt(val, 10) || 1));
+    } else {
+      item[field] = String(val || "").slice(0, 140);
+    }
+  }
+
+  function removeDoctorRxItem(idx) {
+    pState.docDraftRxItems.splice(idx, 1);
+    renderDoctorRxList();
+  }
+
+  function renderDoctorRxList() {
+    const el = document.getElementById("pdRxItemsList");
+    if (!el) return;
+    if (!pState.docDraftRxItems.length) {
+      el.innerHTML = `<div class="muted-sm">Belum ada item resep. Cari obat KFA / herbal GSM di atas jika pasien membutuhkan obat.</div>`;
+      return;
+    }
+    const finProducts = typeof getFinanceProducts === "function" ? (getFinanceProducts() || []) : [];
+    el.innerHTML = pState.docDraftRxItems.map((it, idx) => `
+      <div class="pd-rx-card">
+        <div class="pd-rx-grid">
+          <input type="text" value="${esc(it.namaObat)}" placeholder="Nama Obat / Herbal *" oninput="app.updatePoliRxField(${idx}, 'namaObat', this.value)" />
+          <input type="text" class="mono" value="${esc(it.kfaCode)}" placeholder="Kode KFA (opsional)" oninput="app.updatePoliRxField(${idx}, 'kfaCode', this.value)" />
+          <input type="text" value="${esc(it.dosis)}" placeholder="Dosis (500 mg)" oninput="app.updatePoliRxField(${idx}, 'dosis', this.value)" />
+          <input type="number" min="1" max="999" value="${esc(it.qty || 1)}" placeholder="Qty" oninput="app.updatePoliRxField(${idx}, 'qty', this.value)" />
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center;">
+          <input type="text" value="${esc(it.aturanPakai)}" placeholder="Aturan pakai (mis: 3x1 sesudah makan)" oninput="app.updatePoliRxField(${idx}, 'aturanPakai', this.value)" style="flex:1;min-width:180px;" />
+          ${finProducts.length ? `
+            <select onchange="app.updatePoliRxField(${idx}, 'productId', this.value)" style="max-width:180px;font-size:11.5px;" title="Tautan produk Finance GSM (opsional)">
+              <option value="">-- Tanpa Tautan Produk --</option>
+              ${finProducts.map(fp => `<option value="${esc(fp.id)}" ${it.productId === fp.id ? "selected" : ""}>📦 ${esc(fp.name)}</option>`).join("")}
+            </select>
+          ` : ""}
+          <button type="button" class="au-del" style="padding:5px 8px;" onclick="app.removePoliRxItem(${idx})">Hapus</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  async function submitDoctorExam(nextAction) {
+    if (pState.submitting || !canUseDoctor()) return;
+    const enc = pState.encounters.find(x => x.id === pState.doctorEncounterId);
+    if (!enc || enc.locked) {
+      showToast("⚠️ Kunjungan tidak ditemukan atau sudah terkunci.");
+      return;
+    }
+
+    const sVal = (document.getElementById("pdSoapS")?.value || "").trim().slice(0, 1000);
+    const oVal = (document.getElementById("pdSoapO")?.value || "").trim().slice(0, 1000);
+    const aVal = (document.getElementById("pdSoapA")?.value || "").trim().slice(0, 500);
+    const pVal = (document.getElementById("pdSoapP")?.value || "").trim().slice(0, 1000);
+    const sendToDailySick = Boolean(document.getElementById("pdSendToDailySick")?.checked);
+
+    const cleanRxItems = pState.docDraftRxItems
+      .map(it => ({
+        namaObat: String(it.namaObat || "").trim().slice(0, 120),
+        kfaCode: String(it.kfaCode || "").trim().slice(0, 40),
+        dosis: String(it.dosis || "").trim().slice(0, 40),
+        aturanPakai: String(it.aturanPakai || "").trim().slice(0, 140),
+        qty: Math.max(1, Math.min(999, parseInt(it.qty, 10) || 1)),
+        productId: String(it.productId || "").trim().slice(0, 64)
+      }))
+      .filter(it => it.namaObat);
+
+    if (nextAction !== "draft") {
+      if (!sVal) { showToast("⚠️ Kolom S (Subjective / Anamnesis) wajib diisi."); return; }
+      if (!pState.docDraftIcd10.length && !aVal) {
+        showToast("⚠️ Pilih minimal 1 Diagnosis ICD-10 atau isi kolom Assessment (A).");
+        return;
+      }
+      if (nextAction === "special_care" && !pState.docDraftOrders.length) {
+        showToast("⚠️ Tambahkan minimal 1 Order Penanganan Khusus / Penunjang dulu sebelum mengirim ke Stasiun 4.");
+        return;
+      }
+      if (nextAction === "pharmacy" && !cleanRxItems.length) {
+        showToast("⚠️ Tambahkan minimal 1 item Resep Obat/Herbal dulu sebelum mengirim ke Stasiun 5 Farmasi.");
+        return;
+      }
+      if (nextAction === "finished") {
+        if (!confirm(`Selesaikan kunjungan ${enc.queueNumber} (${enc.patientName}) tanpa obat/tindakan tambahan?\nSetelah selesai, rekam kunjungan akan dikunci permanen (perubahan hanya lewat Adendum).`)) {
+          return;
+        }
+      }
+    }
+
+    const st = getState();
+    const nowIso = new Date().toISOString();
+    pState.submitting = true;
+
+    try {
+      // 1. Create or update Prescription doc if any Rx items exist
+      let prescriptionId = enc.prescriptionId || null;
+      if (cleanRxItems.length) {
+        if (!prescriptionId) {
+          prescriptionId = `rx-${enc.date.replace(/-/g, "")}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`.slice(0, 80);
+        }
+        const existingRx = getPrescriptionById(prescriptionId);
+        await setDoc(doc(db, "prescriptions", prescriptionId), {
+          id: prescriptionId,
+          encounterId: enc.id,
+          patientId: enc.patientId,
+          patientName: enc.patientName,
+          noRm: enc.noRm || enc.patientId,
+          date: enc.date,
+          poliId: enc.poliId,
+          poliName: enc.poliName,
+          items: cleanRxItems,
+          status: existingRx?.status === "dispensed" ? "dispensed" : "pending",
+          prescribedBy: st.profile.name || st.profile.email,
+          prescribedAt: existingRx?.prescribedAt || nowIso,
+          dispensedBy: existingRx?.dispensedBy || null,
+          dispensedAt: existingRx?.dispensedAt || null,
+          educationNotes: existingRx?.educationNotes || "",
+          followUpDate: existingRx?.followUpDate || "",
+          adendums: Array.isArray(existingRx?.adendums) ? existingRx.adendums : [],
+          createdBy: existingRx?.createdBy || st.profile.email,
+          updatedAt: nowIso,
+          updatedBy: st.profile.email
+        });
+      }
+
+      // 2. Optional 1-click bridge to Tab Data Sakit (only when doctor explicitly checked it!)
+      if (sendToDailySick && nextAction !== "draft") {
+        await bridgeEncounterToDailySick(enc, { sVal, aVal, pVal, icd10Codes: pState.docDraftIcd10, rxItems: cleanRxItems, nowIso });
+      }
+
+      // 3. Save Encounter SOAP, orders, prescriptionId & transition status
+      const nextStatus = nextAction === "draft" ? "in_progress" : nextAction;
+      const isFinishing = nextStatus === "finished";
+      const soapData = {
+        s: sVal,
+        o: oVal,
+        a: aVal,
+        p: pVal,
+        icd10Codes: pState.docDraftIcd10.slice(0, 10),
+        sentToDailySick: sendToDailySick
+      };
+
+      const encPatch = {
+        status: nextStatus,
+        soapData,
+        specialOrders: pState.docDraftOrders.slice(0, 25),
+        prescriptionId,
+        examinedBy: st.profile.name || st.profile.email,
+        examinedAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy: st.profile.email
+      };
+      if (isFinishing) {
+        encPatch.locked = true;
+        encPatch.lockedAt = nowIso;
+        encPatch.lockedBy = st.profile.email;
+      }
+
+      await setDoc(doc(db, "encounters", enc.id), encPatch, { merge: true });
+
+      const dxSummary = pState.docDraftIcd10.map(d => d.code).join(", ") || aVal.slice(0, 40) || "-";
+      writeAuditLog({
+        entity: "encounter",
+        docId: enc.id,
+        action: isFinishing ? "lock" : "update",
+        summary: `Dokter/Terapis ${enc.queueNumber} (${enc.patientName}) -> ${nextStatus} • Dx: ${dxSummary}${cleanRxItems.length ? ` • ${cleanRxItems.length} obat` : ""}`,
+        after: { status: nextStatus, icd10: dxSummary, orders: pState.docDraftOrders.length, rxItems: cleanRxItems.length, locked: isFinishing }
+      });
+
+      closeModal("modalPoliDoctor");
+      const msgMap = {
+        draft: `💾 Draft pemeriksaan ${enc.queueNumber} tersimpan`,
+        special_care: `🧪 ${enc.queueNumber} dikirim ke Stasiun 4 (Penanganan Khusus)`,
+        pharmacy: `💊 ${enc.queueNumber} & ${cleanRxItems.length} resep dikirim ke Stasiun 5 (Farmasi)`,
+        finished: `✅ Kunjungan ${enc.queueNumber} selesai & terkunci permanen`
+      };
+      showToast(msgMap[nextAction] || "✅ Pemeriksaan tersimpan!");
+    } catch (err) {
+      console.error("Poli doctor exam error:", err);
+      showToast("❌ Gagal menyimpan pemeriksaan: " + err.message);
+    } finally {
+      pState.submitting = false;
+    }
+  }
+
+  async function bridgeEncounterToDailySick(enc, { sVal, aVal, pVal, icd10Codes, rxItems, nowIso }) {
+    const st = getState();
+    const liveP = st.patients.find(x => x.id === enc.patientId);
+    if (!liveP) return;
+    const td = enc.triageData || {};
+    const shift = st.currentShift === "Malam" ? "Malam" : "Pagi";
+    const checkinId = `${enc.date}_${shift}`;
+    const timeStr = formatTimeWib(nowIso) || "08:00";
+    const triageVal = td.ewsLevel === "merah" ? "merah" : (td.ewsLevel === "kuning" ? "kuning" : "hijau");
+    const dxStr = (icd10Codes || []).map(d => `${d.code} ${d.name}`).join("; ") || aVal;
+    const rxStr = (rxItems || []).map(r => r.namaObat).join(", ");
+    const penangananStr = [rxStr, pVal].filter(Boolean).join(" • ").slice(0, 500) || `Periksa ${enc.poliName}`;
+    const keluhanStr = (sVal || td.keluhanUtama || "Kunjungan Poli E-Ashqaf").slice(0, 500);
+    const hariKe = liveP.status === "aktif" ? Math.max(1, parseInt(liveP.currentHariKe, 10) || 1) : 1;
+
+    const ciPayload = {
+      id: checkinId,
+      date: enc.date,
+      shift,
+      time: timeStr,
+      petugas: String(st.profile.name || st.profile.email).slice(0, 100),
+      hariKe,
+      keluhan: keluhanStr,
+      penanganan: penangananStr,
+      hasilBerobat: dxStr ? `${enc.poliName}: ${dxStr}`.slice(0, 500) : "",
+      perkembangan: "Masuk observasi harian dari Poli E-Ashqaf",
+      catatan: `No. Antrean ${enc.queueNumber} (${enc.poliName})`,
+      ttvVerified: Boolean(td.suhu != null || td.sistolik != null),
+      suhu: td.suhu != null ? td.suhu : null,
+      sistolik: td.sistolik != null ? td.sistolik : null,
+      diastolik: td.diastolik != null ? td.diastolik : null,
+      nadi: td.nadi != null ? td.nadi : null,
+      rr: td.rr != null ? td.rr : null,
+      spo2: td.spo2 != null ? td.spo2 : null,
+      kesadaran: ["Sadar", "Lemah", "Mengantuk", "Bingung"].includes(td.kesadaran) ? td.kesadaran : "Sadar",
+      nyeri: td.nyeri != null ? td.nyeri : null,
+      ewsScore: td.ewsScore != null ? td.ewsScore : null,
+      createdBy: st.profile.email,
+      updatedAt: nowIso
+    };
+
+    await setDoc(doc(db, "patients", enc.patientId, "checkins", checkinId), ciPayload);
+    await setDoc(doc(db, "patients", enc.patientId), {
+      status: "aktif",
+      triage: triageVal,
+      lastSeen: enc.date,
+      currentHariKe: hariKe,
+      dischargedDate: null,
+      checkinCount: Math.max(1, (parseInt(liveP.checkinCount, 10) || 0) + 1),
+      latestCheckin: {
+        date: enc.date,
+        shift,
+        time: timeStr,
+        keluhan: keluhanStr,
+        penanganan: penangananStr,
+        suhu: ciPayload.suhu,
+        sistolik: ciPayload.sistolik,
+        diastolik: ciPayload.diastolik,
+        nadi: ciPayload.nadi
+      },
+      updatedAt: nowIso,
+      updatedBy: st.profile.email
+    }, { merge: true });
+  }
+
+  // ==================== STASIUN 4: PENANGANAN KHUSUS / PENUNJANG (ICD-9-CM, LOINC & REHAB SYNC) ====================
+  function openSpecialCareModal(encounterId) {
+    if (!canUseSpecialCare()) {
+      showToast("⚠️ Akun Anda belum memiliki peran klinis Terapis / Perawat / Penunjang.");
+      return;
+    }
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc || enc.locked) {
+      showToast("⚠️ Kunjungan tidak ditemukan atau sudah terkunci.");
+      return;
+    }
+    const modal = document.getElementById("modalPoliSpecialCare");
+    const body = document.getElementById("modalPoliSpecialCareBody");
+    if (!modal || !body) return;
+
+    pState.specialEncounterId = enc.id;
+    pState.specialDraftOrders = Array.isArray(enc.specialOrders) ? enc.specialOrders.map(x => ({ ...x })) : [];
+    pState.submitting = false;
+
+    const allRehab = typeof getRehabPrograms === "function" ? (getRehabPrograms() || []) : [];
+    const matchingRehab = allRehab.filter(prog =>
+      prog.status === "aktif" && (
+        (prog.patientId && prog.patientId === enc.patientId) ||
+        normalizeNameKey(prog.patientName) === normalizeNameKey(enc.patientName)
+      )
+    );
+    const hasRx = Boolean(enc.prescriptionId && getPrescriptionById(enc.prescriptionId)?.items?.length);
+    const dxList = (enc.soapData?.icd10Codes || []).map(d => `${d.code} ${d.name}`).join(", ");
+
+    const rehabSyncHtml = matchingRehab.length ? `
+      <div class="consent-box" style="margin-top:12px;">
+        <label class="check-row" style="margin:0;align-items:flex-start;">
+          <input type="checkbox" id="psSyncRehab" checked style="margin-top:3px;" onchange="app.togglePoliRehabSyncFields()" />
+          <span>
+            <strong>🦴 Sinkronkan ke Log Program Fisioterapi / Kronis (rehabLogs)</strong><br />
+            <span class="muted-sm">Pasien ini terdeteksi memiliki program aktif di Tab Fisioterapi &amp; Kronis!</span>
+          </span>
+        </label>
+        <div id="psRehabSyncFields" class="two-col" style="margin-top:8px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Program Fisioterapi / Kronis</label>
+            <select id="psRehabProgramId">
+              ${matchingRehab.map(pr => `<option value="${esc(pr.id)}">${esc(pr.patientName)} — ${esc(pr.diagnosis)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Jenis Log Rehab</label>
+            <select id="psRehabLogType">
+              <option value="fisio">🦴 Sesi Fisioterapi</option>
+              <option value="gcu">🩸 Cek GCU</option>
+              <option value="lab">🧪 Uji Lab</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    ` : "";
+
+    body.innerHTML = `
+      <div class="poli-triage-banner">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="poli-q-num st-special mono" style="min-width:58px;padding:6px 10px;">${esc(enc.queueNumber)}</span>
+          <div>
+            <div style="font-weight:800;font-size:15px;">${esc(enc.patientName)} <span class="badge-soft mono" style="font-size:11px;">${esc(enc.noRm || enc.patientId)}</span></div>
+            <div class="muted-sm">🏥 ${esc(enc.poliName)} • Dx: <strong>${esc(dxList || enc.soapData?.a || "-")}</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-section-title" style="margin-top:12px;">🧪 Daftar Order Penanganan Khusus &amp; Input Hasil (ICD-9-CM / LOINC)</div>
+      <div id="psOrdersContainer" class="pd-dynamic-list"></div>
+
+      ${rehabSyncHtml}
+
+      <div class="pd-action-bar" style="margin-top:14px;">
+        <button type="button" class="btn-secondary" onclick="app.submitPoliSpecialCare('save')">💾 Simpan Progres</button>
+        ${hasRx
+          ? `<button type="button" class="btn-primary" style="background:#059669;" onclick="app.submitPoliSpecialCare('pharmacy')">💊 Selesai Tindakan → Lanjut ke Farmasi</button>`
+          : `<button type="button" class="btn-primary" style="background:#166534;" onclick="app.submitPoliSpecialCare('finished')">✅ Selesai Tindakan &amp; Kunci Kunjungan</button>`
+        }
+      </div>
+    `;
+
+    renderSpecialCareOrders();
+    modal.classList.remove("hidden");
+  }
+
+  function toggleRehabSyncFields() {
+    const chk = document.getElementById("psSyncRehab");
+    const box = document.getElementById("psRehabSyncFields");
+    if (box) box.classList.toggle("hidden", !chk?.checked);
+  }
+
+  function updateSpecialOrderField(idx, field, val) {
+    const o = pState.specialDraftOrders[idx];
+    if (!o) return;
+    if (field === "done") {
+      o.done = Boolean(val);
+    } else if (field === "icd9Code") {
+      const found = ICD9CM_PROCEDURES.find(x => x.code === val);
+      o.icd9Code = val;
+      o.icd9Name = found?.name || "";
+    } else if (field === "loincCode") {
+      const found = LOINC_LAB_ITEMS.find(x => x.code === val);
+      o.loincCode = val;
+      o.loincName = found?.name || "";
+      if (found?.unit && !o.labUnit) o.labUnit = found.unit;
+      renderSpecialCareOrders();
+    } else {
+      o[field] = String(val || "").slice(0, 300);
+    }
+  }
+
+  function renderSpecialCareOrders() {
+    const el = document.getElementById("psOrdersContainer");
+    if (!el) return;
+    if (!pState.specialDraftOrders.length) {
+      el.innerHTML = `<div class="muted-sm">Tidak ada order tindakan khusus tercatat pada kunjungan ini.</div>`;
+      return;
+    }
+    el.innerHTML = pState.specialDraftOrders.map((o, idx) => `
+      <div class="ps-order-card ${o.done ? "is-done" : ""}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <label class="check-row" style="margin:0;font-weight:800;">
+            <input type="checkbox" ${o.done ? "checked" : ""} onchange="app.updatePoliSpecialField(${idx}, 'done', this.checked)" />
+            <span>${esc(o.label)}</span>
+          </label>
+          <span class="badge-soft" style="font-size:10.5px;">${o.done ? "✅ Selesai" : "⏳ Menunggu"}</span>
+        </div>
+        ${o.instruction ? `<div class="muted-sm" style="margin:4px 0 6px;">📋 Instruksi Dokter: <em>${esc(o.instruction)}</em></div>` : ""}
+        <div class="two-col" style="margin-top:6px;">
+          <div class="form-group" style="margin-bottom:6px;">
+            <label style="font-size:11.5px;">Kode Tindakan (ICD-9-CM)</label>
+            <select onchange="app.updatePoliSpecialField(${idx}, 'icd9Code', this.value)">
+              <option value="">-- Tanpa Kode Tindakan --</option>
+              ${ICD9CM_PROCEDURES.map(p => `<option value="${esc(p.code)}" ${o.icd9Code === p.code ? "selected" : ""}>${esc(p.code)} — ${esc(p.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:6px;">
+            <label style="font-size:11.5px;">Kode Parameter Lab (LOINC)</label>
+            <select onchange="app.updatePoliSpecialField(${idx}, 'loincCode', this.value)">
+              <option value="">-- Bukan Hasil Lab --</option>
+              ${LOINC_LAB_ITEMS.map(l => `<option value="${esc(l.code)}" ${o.loincCode === l.code ? "selected" : ""}>${esc(l.code)} — ${esc(l.name)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        ${o.loincCode ? `
+          <div class="two-col">
+            <div class="form-group" style="margin-bottom:6px;">
+              <label style="font-size:11.5px;">Nilai Hasil Lab / GCU</label>
+              <input type="text" value="${esc(o.labValue || "")}" placeholder="Contoh: 185 atau 6.2 atau Negatif" oninput="app.updatePoliSpecialField(${idx}, 'labValue', this.value)" />
+            </div>
+            <div class="form-group" style="margin-bottom:6px;">
+              <label style="font-size:11.5px;">Satuan</label>
+              <input type="text" value="${esc(o.labUnit || "")}" placeholder="mg/dL, %, g/dL" oninput="app.updatePoliSpecialField(${idx}, 'labUnit', this.value)" />
+            </div>
+          </div>
+        ` : ""}
+        <div class="form-group" style="margin-bottom:0;">
+          <label style="font-size:11.5px;">Catatan / Hasil Pelaksanaan Tindakan</label>
+          <input type="text" value="${esc(o.resultNote || "")}" placeholder="Contoh: Nebu lancar SpO2 99% / ROM bahu meningkat / luka bersih terbalut" oninput="app.updatePoliSpecialField(${idx}, 'resultNote', this.value)" />
+        </div>
+      </div>
+    `).join("");
+  }
+
+  async function submitSpecialCare(mode) {
+    if (pState.submitting || !canUseSpecialCare()) return;
+    const enc = pState.encounters.find(x => x.id === pState.specialEncounterId);
+    if (!enc || enc.locked) {
+      showToast("⚠️ Kunjungan tidak ditemukan atau sudah terkunci.");
+      return;
+    }
+
+    const st = getState();
+    const nowIso = new Date().toISOString();
+    const updatedOrders = pState.specialDraftOrders.map(o => ({
+      ...o,
+      done: mode === "save" ? Boolean(o.done) : true,
+      completedBy: (o.done || mode !== "save") ? (o.completedBy || st.profile.name || st.profile.email) : "",
+      completedAt: (o.done || mode !== "save") ? (o.completedAt || nowIso) : ""
+    }));
+
+    if (mode === "finished") {
+      if (!confirm(`Selesaikan tindakan & kunci permanen kunjungan ${enc.queueNumber} (${enc.patientName})?`)) return;
+    }
+
+    pState.submitting = true;
+    try {
+      // Optional sync to /rehabLogs if checkbox present & checked
+      let syncedRehabId = "";
+      const syncRehabChk = document.getElementById("psSyncRehab");
+      if (mode !== "save" && syncRehabChk?.checked) {
+        const progId = document.getElementById("psRehabProgramId")?.value || "";
+        const logType = document.getElementById("psRehabLogType")?.value || "fisio";
+        if (progId) {
+          const logId = `rlog-poli-${enc.date.replace(/-/g, "")}-${Date.now().toString(36)}`.slice(0, 80);
+          const timeStr = formatTimeWib(nowIso) || "09:00";
+          const summaryNotes = updatedOrders.map(o => `${o.label}${o.labValue ? `: ${o.labValue} ${o.labUnit || ""}` : ""}${o.resultNote ? ` (${o.resultNote})` : ""}`).join(" | ").slice(0, 400);
+          const baseRehab = {
+            id: logId,
+            programId: progId,
+            patientId: String(enc.patientId || "").slice(0, 64),
+            patientName: String(enc.patientName || "Pasien").slice(0, 120),
+            logType: ["fisio", "gcu", "lab"].includes(logType) ? logType : "fisio",
+            date: enc.date,
+            monthId: enc.date.slice(0, 7),
+            time: timeStr,
+            petugas: String(st.profile.name || st.profile.email).slice(0, 100),
+            notes: `Sinkron Stasiun 4 E-Ashqaf (${enc.queueNumber}): ${summaryNotes}`.slice(0, 500),
+            createdBy: st.profile.email,
+            updatedAt: nowIso,
+            updatedBy: st.profile.email
+          };
+          // Extract numeric GCU values if LOINC matches
+          if (baseRehab.logType === "gcu") {
+            for (const o of updatedOrders) {
+              const numVal = parseDec(o.labValue);
+              if (numVal == null || Number.isNaN(numVal)) continue;
+              if (["2339-0", "1558-6", "1521-4"].includes(o.loincCode) && numVal >= 20 && numVal <= 1000) {
+                baseRehab.gulaDarah = numVal;
+                baseRehab.glucoseCondition = o.loincCode === "1558-6" ? "GDP" : (o.loincCode === "1521-4" ? "G2PP" : "GDS");
+              } else if (o.loincCode === "3084-1" && numVal >= 0 && numVal <= 30) {
+                baseRehab.asamUrat = numVal;
+              } else if (o.loincCode === "2093-3" && numVal >= 50 && numVal <= 600) {
+                baseRehab.kolesterol = numVal;
+              }
+            }
+          } else if (baseRehab.logType === "fisio") {
+            baseRehab.modalities = updatedOrders.map(o => o.icd9Name || o.label).slice(0, 10);
+            baseRehab.romProgress = (updatedOrders.map(o => o.resultNote).filter(Boolean).join("; ") || "Sesi terapi E-Ashqaf selesai").slice(0, 300);
+          } else if (baseRehab.logType === "lab") {
+            baseRehab.labSummary = summaryNotes.slice(0, 400);
+          }
+          await setDoc(doc(db, "rehabLogs", logId), baseRehab);
+          syncedRehabId = logId;
+        }
+      }
+
+      const nextStatus = mode === "save" ? "special_care" : mode;
+      const isFinishing = nextStatus === "finished";
+      const patch = {
+        status: nextStatus,
+        specialOrders: updatedOrders,
+        specialCareBy: st.profile.name || st.profile.email,
+        specialCareAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy: st.profile.email
+      };
+      if (isFinishing) {
+        patch.locked = true;
+        patch.lockedAt = nowIso;
+        patch.lockedBy = st.profile.email;
+      }
+
+      await setDoc(doc(db, "encounters", enc.id), patch, { merge: true });
+
+      writeAuditLog({
+        entity: "encounter",
+        docId: enc.id,
+        action: isFinishing ? "lock" : "update",
+        summary: `Stasiun 4 ${enc.queueNumber} (${enc.patientName}) -> ${nextStatus}${syncedRehabId ? " • Sync RehabLog" : ""}`,
+        after: { status: nextStatus, ordersDone: updatedOrders.filter(o => o.done).length, syncedRehabId, locked: isFinishing }
+      });
+
+      closeModal("modalPoliSpecialCare");
+      const toastMsg = mode === "save"
+        ? `💾 Progres tindakan ${enc.queueNumber} tersimpan`
+        : (mode === "pharmacy"
+          ? `💊 Tindakan selesai! ${enc.queueNumber} masuk Stasiun 5 (Farmasi)${syncedRehabId ? " + tersinkron ke Rehab" : ""}`
+          : `✅ Tindakan selesai & kunjungan ${enc.queueNumber} terkunci${syncedRehabId ? " + tersinkron ke Rehab" : ""}`);
+      showToast(toastMsg);
+    } catch (err) {
+      console.error("Poli special care save error:", err);
+      showToast("❌ Gagal menyimpan hasil tindakan: " + err.message);
+    } finally {
+      pState.submitting = false;
+    }
+  }
+
   return {
     startListeners,
     cleanup,
     render,
     getBadgeCount,
     getEncountersForPatient,
+    getPrescriptionById,
     setDate,
     shiftDate,
     resetDateToday,
@@ -1576,6 +2625,25 @@ export function createPoliController(deps) {
     openTriageModal,
     appendTriageKeluhan,
     updateTriageLivePreview,
-    submitTriage
+    submitTriage,
+    openDoctorModal,
+    searchPoliIcd10,
+    pickPoliIcd10,
+    addPoliCustomIcd10,
+    togglePrimaryIcd10,
+    removePoliIcd10,
+    addSpecialOrder,
+    updateDoctorOrderInstruction,
+    removeDoctorOrder,
+    searchKfaRx,
+    pickKfaRx,
+    addManualRxItem,
+    updateDoctorRxField,
+    removeDoctorRxItem,
+    submitDoctorExam,
+    openSpecialCareModal,
+    toggleRehabSyncFields,
+    updateSpecialOrderField,
+    submitSpecialCare
   };
 }
