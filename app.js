@@ -89,7 +89,7 @@ import {
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
 } from "./poli-catalog.js?v=93";
-import { createPoliController } from "./poli-ui.js?v=93";
+import { createPoliController } from "./poli-ui.js?v=94";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -621,6 +621,7 @@ const poliCtrl = createPoliController({
   writeAuditLog,
   onPoliChanged: () => {
     updateDashSubTabBadges();
+    if (state.currentTab === "cppt") renderCppt();
   }
 });
 
@@ -3319,6 +3320,10 @@ function renderCppt() {
     </div>
   `;
 
+  const poliHistoryCardHtml = (typeof poliCtrl.renderCpptHistoryCard === "function")
+    ? poliCtrl.renderCpptHistoryCard(p)
+    : "";
+
   wrap.innerHTML = `
     <div class="cppt-hero">
       <div class="cppt-hero-top">
@@ -3342,6 +3347,7 @@ function renderCppt() {
     </div>
 
     ${todayFlowsheetHtml}
+    ${poliHistoryCardHtml}
     ${rehabHistoryCardHtml}
     ${imtHistoryCardHtml}
     ${historyCardHtml}
@@ -9122,6 +9128,18 @@ window.app = {
   togglePoliRehabSyncFields: () => poliCtrl.toggleRehabSyncFields(),
   updatePoliSpecialField: (i, f, v) => poliCtrl.updateSpecialOrderField(i, f, v),
   submitPoliSpecialCare: (m) => poliCtrl.submitSpecialCare(m),
+  openPoliPharmacyModal: (id) => poliCtrl.openPharmacyModal(id),
+  updatePoliPharmacyField: (i, f, v) => poliCtrl.updatePharmacyField(i, f, v),
+  appendPoliPharmacyEdu: (idx) => poliCtrl.appendPharmacyEdu(idx),
+  setPoliFollowUpDays: (d) => poliCtrl.setFollowUpDays(d),
+  submitPoliPharmacy: (e) => poliCtrl.submitPharmacyDispense(e),
+  openPoliAdendumModal: (id) => poliCtrl.openAdendumModal(id),
+  submitPoliAdendum: (e) => poliCtrl.submitAdendum(e),
+  printPoliResume: (id) => poliCtrl.printEncounterResume(id),
+  openPoliFhirModal: (id) => poliCtrl.openFhirPreviewModal(id),
+  copyPoliFhirJson: () => poliCtrl.copyFhirJson(),
+  downloadPoliFhirJson: () => poliCtrl.downloadFhirJson(),
+  markPoliHubSynced: (id) => poliCtrl.markHubSynced(id),
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
   setWaMode, setWaAppVersion, renderWaAppReport,

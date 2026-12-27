@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=80" />
+  <link rel="stylesheet" href="styles.css?v=81" />
 </head>
 <body>
 
@@ -3483,6 +3483,48 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=93"></script>
+  <!-- ==================== MODAL: STASIUN 5 PENGAMBILAN OBAT & EDUKASI (FARMASI) ==================== -->
+  <div id="modalPoliPharmacy" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalPoliPharmacy')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:720px;">
+      <div class="modal-header">
+        <div>
+          <h3>💊 Penyerahan Obat, Edukasi &amp; Jadwal Kontrol (Stasiun 5 Farmasi)</h3>
+          <div class="muted-sm">Verifikasi resep KFA/Herbal, catat edukasi pasien, tentukan tanggal kontrol &amp; kunci kunjungan</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalPoliPharmacy')">×</button>
+      </div>
+      <div id="modalPoliPharmacyBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ADENDUM REKAM MEDIS (KUNJUNGAN TERKUNCI) ==================== -->
+  <div id="modalPoliAdendum" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalPoliAdendum')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <h3>📝 Adendum Rekam Medis Kunjungan Poli</h3>
+          <div class="muted-sm">Penambahan catatan susulan resmi untuk kunjungan yang sudah terkunci (tercatat di Audit Log)</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalPoliAdendum')">×</button>
+      </div>
+      <div id="modalPoliAdendumBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: STASIUN 6 PRATINJAU & VALIDASI GSM HUB JSON (ADMIN) ==================== -->
+  <div id="modalPoliFhir" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalPoliFhir')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:780px;width:96%;">
+      <div class="modal-header">
+        <div>
+          <h3>🧬 Pratinjau &amp; Validasi GSM Hub JSON (Standar HL7 FHIR R4 Privat)</h3>
+          <div class="muted-sm">Format pertukaran data internal E-Ashqaf Cabang → GSM App Pusat (100% privat pondok)</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalPoliFhir')">×</button>
+      </div>
+      <div id="modalPoliFhirBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=94"></script>
 </body>
 </html>

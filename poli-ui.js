@@ -32,6 +32,11 @@ import {
   resolvePatientAgeYears,
   buildDeterministicImtId
 } from "./imt-ui.js?v=92";
+import {
+  validateEncounterForGsmHub,
+  mapEncounterToGsmHubFhirBundle,
+  buildEncounterResumePrintHtml
+} from "./gsmHubMapper.js?v=94";
 
 function parseDec(val) {
   const s = String(val ?? "").trim().replace(",", ".");
@@ -152,6 +157,11 @@ export function createPoliController(deps) {
     // Stasiun 4 Penanganan Khusus modal state
     specialEncounterId: "",
     specialDraftOrders: [],
+    // Stasiun 5 Farmasi, Adendum & Stasiun 6 GSM Hub Preview state
+    pharmacyEncounterId: "",
+    pharmacyDraftItems: [],
+    adendumEncounterId: "",
+    fhirPreviewEncounterId: "",
     submitting: false
   };
 
@@ -248,6 +258,11 @@ export function createPoliController(deps) {
   function canUseSpecialCare() {
     const st = getState();
     return canWriteClinical() && hasClinicalRole(st.profile, ["terapis", "perawat", "dokter"]);
+  }
+
+  function canUsePharmacy() {
+    const st = getState();
+    return canWriteClinical() && hasClinicalRole(st.profile, ["farmasi", "dokter", "perawat"]);
   }
 
   function getPrescriptionById(prescId) {
@@ -442,8 +457,8 @@ export function createPoliController(deps) {
       triaged: "👨‍⚕️ Triase selesai — Siap dipanggil ke Stasiun 3 (Dokter / Terapis)",
       in_progress: "👨‍⚕️ Sedang diperiksa Dokter / Terapis (SOAP & ICD-10)",
       special_care: "🧪 Menunggu pelaksanaan tindakan / lab di Stasiun 4 (Penanganan Khusus)",
-      pharmacy: "💊 Resep siap diserahkan di Stasiun 5 (Farmasi & Edukasi — Fase 5)",
-      finished: "🔒 Rekam kunjungan selesai & terkunci permanen",
+      pharmacy: "💊 Resep siap diverifikasi & diserahkan di Stasiun 5 (Farmasi & Edukasi)",
+      finished: `🔒 Selesai & Terkunci${e.followUpDate ? ` • 📅 Kontrol: ${formatDateIdShort(e.followUpDate)}` : ""}${e.fhirSync?.status === "synced" ? " • ☁️ Terverifikasi GSM Pusat" : ""}`,
       cancelled: `⛔ Dibatalkan${e.cancelReason ? `: ${e.cancelReason}` : ""}`
     }[e.status] || "";
 
@@ -520,6 +535,10 @@ export function createPoliController(deps) {
           ${(e.status === "triaged" && canUseDoctor()) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#7C3AED;" onclick="app.openPoliDoctorModal('${esc(e.id)}')">👨‍⚕️ Periksa (Stasiun 3)</button>` : ""}
           ${(e.status === "in_progress" && canUseDoctor() && !e.locked) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#7C3AED;" onclick="app.openPoliDoctorModal('${esc(e.id)}')">👨‍⚕️ Lanjutkan Periksa</button>` : ""}
           ${(e.status === "special_care" && canUseSpecialCare() && !e.locked) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#0891B2;" onclick="app.openPoliSpecialCareModal('${esc(e.id)}')">🧪 Tindakan / Lab (Stasiun 4)</button>` : ""}
+          ${(e.status === "pharmacy" && canUsePharmacy() && !e.locked) ? `<button type="button" class="btn-primary" style="padding:7px 12px;font-size:12px;background:#059669;" onclick="app.openPoliPharmacyModal('${esc(e.id)}')">💊 Serah Obat &amp; Edukasi</button>` : ""}
+          ${(e.status === "finished") ? `<button type="button" class="btn-primary" style="padding:6px 10px;font-size:12px;background:#0F766E;" onclick="app.printPoliResume('${esc(e.id)}')">🖨️ Resume / Kontrol</button>` : ""}
+          ${(e.status === "finished" && canWriteClinical()) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliAdendumModal('${esc(e.id)}')">📝 Adendum${Array.isArray(e.adendums) && e.adendums.length ? ` (${e.adendums.length})` : ""}</button>` : ""}
+          ${(e.status === "finished" && isAdmin()) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliFhirModal('${esc(e.id)}')">🧬 GSM Hub JSON</button>` : ""}
           ${(e.status === "triaged" && canUseTriage() && !e.locked) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliTriageModal('${esc(e.id)}')">✏️ Triase</button>` : ""}
           ${((e.status === "special_care" || e.status === "pharmacy") && canUseDoctor() && !e.locked) ? `<button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openPoliDoctorModal('${esc(e.id)}')">✏️ SOAP</button>` : ""}
           <button type="button" class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="app.openCppt('${esc(e.patientId)}')">🪪 Rekam Medis</button>
@@ -2598,6 +2617,606 @@ export function createPoliController(deps) {
     }
   }
 
+  // ==================== STASIUN 5: PENGAMBILAN OBAT, EDUKASI & KARTU KONTROL ====================
+  const PHARMACY_EDU_PRESETS = [
+    "Minum obat/herbal rutin sesuai aturan pakai & dosis.",
+    "Antibiotik wajib dihabiskan meski keluhan sudah membaik.",
+    "Perbanyak minum air putih hangat dan istirahat cukup.",
+    "Hindari makanan pedas, asam, berminyak & minuman dingin sementara.",
+    "Segera kembali ke GSM bila demam tidak turun >3 hari atau keluhan memberat."
+  ];
+
+  function openPharmacyModal(encounterId) {
+    if (!canUsePharmacy()) {
+      showToast("⚠️ Akun Anda belum memiliki peran klinis Farmasi / Penyerahan Obat.");
+      return;
+    }
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc || enc.locked) {
+      showToast("⚠️ Kunjungan tidak ditemukan atau sudah selesai & terkunci.");
+      return;
+    }
+    const modal = document.getElementById("modalPoliPharmacy");
+    const body = document.getElementById("modalPoliPharmacyBody");
+    if (!modal || !body) return;
+
+    const p = resolveEncounterPatient(enc);
+    const rx = getPrescriptionById(enc.prescriptionId);
+    pState.pharmacyEncounterId = enc.id;
+    pState.pharmacyDraftItems = Array.isArray(rx?.items)
+      ? rx.items.map(it => ({ ...it, verified: true }))
+      : [];
+    pState.submitting = false;
+
+    const alergi = enc.triageData?.alergiText || p?.alergi || "";
+    const dxList = (enc.soapData?.icd10Codes || []).map(d => `${d.code} ${d.name}`).join(", ");
+    const eduInit = rx?.educationNotes || enc.educationNote || "";
+    const followInit = rx?.followUpDate || enc.followUpDate || "";
+
+    body.innerHTML = `
+      <form onsubmit="app.submitPoliPharmacy(event)">
+        <div class="poli-triage-banner">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="poli-q-num st-pharmacy mono" style="min-width:58px;padding:6px 10px;">${esc(enc.queueNumber)}</span>
+            <div>
+              <div style="font-weight:800;font-size:15px;">${esc(enc.patientName)} <span class="badge-soft mono" style="font-size:11px;">${esc(enc.noRm || enc.patientId)}</span></div>
+              <div class="muted-sm">🏥 ${esc(enc.poliName)} • Pemeriksa: <strong>${esc(enc.examinedBy || "-")}</strong> • Dx: <strong>${esc(dxList || enc.soapData?.a || "-")}</strong></div>
+            </div>
+          </div>
+          ${alergi ? `<div class="pd-allergy-box" style="margin-top:8px;">🚨 <strong>CEK ALERGI SEBELUM SERAH OBAT:</strong> ${esc(alergi)}</div>` : `<div class="muted-sm" style="margin-top:6px;">✅ Tidak ada catatan alergi obat pada RM</div>`}
+        </div>
+
+        <div class="form-section-title" style="margin-top:12px;">1️⃣ Verifikasi Daftar Resep Obat &amp; Herbal (KFA)</div>
+        <div id="phRxItemsContainer" class="pd-dynamic-list"></div>
+
+        <div class="form-section-title" style="margin-top:12px;">2️⃣ Edukasi Pasien &amp; Jadwal Kontrol Kembali</div>
+        <div class="form-group">
+          <label>Edukasi Aturan Minum, Pantangan &amp; Tanda Bahaya *</label>
+          <div class="poli-quick-tags">
+            ${PHARMACY_EDU_PRESETS.map((txt, i) => `<button type="button" class="poli-qtag-btn" onclick="app.appendPoliPharmacyEdu(${i})">+ ${esc(txt.slice(0, 38))}…</button>`).join("")}
+          </div>
+          <textarea id="phEducationNotes" rows="3" required maxlength="1000" placeholder="Catat edukasi yang disampaikan ke pasien / wali...">${esc(eduInit)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label>📅 Kapan Harus Kembali / Tanggal Kontrol (Opsional)</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <input type="date" id="phFollowUpDate" value="${esc(followInit)}" style="max-width:190px;" />
+            <button type="button" class="poli-qtag-btn" onclick="app.setPoliFollowUpDays(3)">+3 Hari</button>
+            <button type="button" class="poli-qtag-btn" onclick="app.setPoliFollowUpDays(7)">+7 Hari</button>
+            <button type="button" class="poli-qtag-btn" onclick="app.setPoliFollowUpDays(14)">+14 Hari</button>
+            <button type="button" class="poli-qtag-btn" onclick="app.setPoliFollowUpDays(30)">+30 Hari</button>
+          </div>
+        </div>
+
+        <div class="consent-box" style="background:#FEF3C7;border-color:#FCD34D;">
+          <span style="font-size:12px;color:#92400E;">🔒 <strong>Kunci Rekam Medis Otomatis:</strong> Setelah tombol di bawah diklik, resep ditandai <em>Diserahkan</em> dan kunjungan dikunci permanen (perubahan susulan hanya lewat Adendum tercatat di Audit Log).</span>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalPoliPharmacy')">Batal</button>
+          <button type="submit" id="btnSubmitPoliPharmacy" class="btn-primary" style="background:#059669;">✅ Serahkan Obat &amp; Selesaikan Kunjungan</button>
+        </div>
+      </form>
+    `;
+
+    renderPharmacyItems();
+    modal.classList.remove("hidden");
+  }
+
+  function renderPharmacyItems() {
+    const el = document.getElementById("phRxItemsContainer");
+    if (!el) return;
+    if (!pState.pharmacyDraftItems.length) {
+      el.innerHTML = `<div class="muted-sm">Tidak ada item obat tercatat pada resep ini. Anda tetap dapat mencatat edukasi &amp; menyelesaikan kunjungan.</div>`;
+      return;
+    }
+    el.innerHTML = pState.pharmacyDraftItems.map((it, idx) => `
+      <div class="ps-order-card ${it.verified ? "is-done" : ""}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <label class="check-row" style="margin:0;font-weight:800;">
+            <input type="checkbox" ${it.verified ? "checked" : ""} onchange="app.updatePoliPharmacyField(${idx}, 'verified', this.checked)" />
+            <span>💊 ${esc(it.namaObat)} ${it.dosis ? `(${esc(it.dosis)})` : ""}</span>
+          </label>
+          <span class="badge-soft mono" style="font-size:11px;">Qty: ${esc(it.qty || 1)}</span>
+        </div>
+        <div class="two-col" style="margin-top:6px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label style="font-size:11px;">Kode KFA / Herbal</label>
+            <input type="text" class="mono" value="${esc(it.kfaCode || "")}" placeholder="Kode KFA" oninput="app.updatePoliPharmacyField(${idx}, 'kfaCode', this.value)" />
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label style="font-size:11px;">Aturan Pakai (Etiket Obat)</label>
+            <input type="text" value="${esc(it.aturanPakai || "")}" oninput="app.updatePoliPharmacyField(${idx}, 'aturanPakai', this.value)" />
+          </div>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function updatePharmacyField(idx, field, val) {
+    const it = pState.pharmacyDraftItems[idx];
+    if (!it) return;
+    if (field === "verified") {
+      it.verified = Boolean(val);
+      renderPharmacyItems();
+    } else {
+      it[field] = String(val || "").slice(0, 140);
+    }
+  }
+
+  function appendPharmacyEdu(presetIdx) {
+    const txt = PHARMACY_EDU_PRESETS[presetIdx];
+    const el = document.getElementById("phEducationNotes");
+    if (!txt || !el) return;
+    const cur = el.value.trim();
+    if (!cur.includes(txt)) {
+      el.value = cur ? `${cur}\n• ${txt}` : `• ${txt}`;
+    }
+    el.focus();
+  }
+
+  function setFollowUpDays(days) {
+    const enc = pState.encounters.find(x => x.id === pState.pharmacyEncounterId);
+    const baseIso = enc?.date || getLocalTodayIso();
+    const targetIso = addDaysIso(baseIso, Number(days) || 3);
+    const el = document.getElementById("phFollowUpDate");
+    if (el) el.value = targetIso;
+  }
+
+  async function submitPharmacyDispense(e) {
+    e.preventDefault();
+    if (pState.submitting || !canUsePharmacy()) return;
+    const enc = pState.encounters.find(x => x.id === pState.pharmacyEncounterId);
+    if (!enc || enc.locked) {
+      showToast("⚠️ Kunjungan tidak ditemukan atau sudah terkunci.");
+      return;
+    }
+
+    const eduNotes = (document.getElementById("phEducationNotes")?.value || "").trim().slice(0, 1000);
+    const followUpDate = (document.getElementById("phFollowUpDate")?.value || "").trim().slice(0, 10);
+    if (!eduNotes) {
+      showToast("⚠️ Catatan Edukasi Pasien wajib diisi sebelum menyerahkan obat.");
+      return;
+    }
+    if (pState.pharmacyDraftItems.some(it => !it.verified)) {
+      if (!confirm("Ada item obat yang belum dicentang verifikasinya. Yakin tetap menyerahkan obat & menyelesaikan kunjungan?")) return;
+    }
+
+    const st = getState();
+    const nowIso = new Date().toISOString();
+    const actorName = st.profile.name || st.profile.email;
+
+    pState.submitting = true;
+    const btn = document.getElementById("btnSubmitPoliPharmacy");
+    if (btn) btn.disabled = true;
+
+    try {
+      const cleanItems = pState.pharmacyDraftItems.map(it => ({
+        namaObat: String(it.namaObat || "").trim().slice(0, 120),
+        kfaCode: String(it.kfaCode || "").trim().slice(0, 40),
+        dosis: String(it.dosis || "").trim().slice(0, 40),
+        aturanPakai: String(it.aturanPakai || "").trim().slice(0, 140),
+        qty: Math.max(1, Math.min(999, parseInt(it.qty, 10) || 1)),
+        productId: String(it.productId || "").trim().slice(0, 64)
+      }));
+
+      if (enc.prescriptionId) {
+        const existingRx = getPrescriptionById(enc.prescriptionId);
+        await setDoc(doc(db, "prescriptions", enc.prescriptionId), {
+          id: enc.prescriptionId,
+          encounterId: enc.id,
+          patientId: enc.patientId,
+          patientName: enc.patientName,
+          noRm: enc.noRm || enc.patientId,
+          date: enc.date,
+          poliId: enc.poliId,
+          poliName: enc.poliName,
+          items: cleanItems,
+          status: "dispensed",
+          prescribedBy: existingRx?.prescribedBy || enc.examinedBy || actorName,
+          prescribedAt: existingRx?.prescribedAt || enc.examinedAt || nowIso,
+          dispensedBy: actorName,
+          dispensedAt: nowIso,
+          educationNotes: eduNotes,
+          followUpDate,
+          adendums: Array.isArray(existingRx?.adendums) ? existingRx.adendums : [],
+          createdBy: existingRx?.createdBy || st.profile.email,
+          updatedAt: nowIso,
+          updatedBy: st.profile.email
+        });
+        writeAuditLog({
+          entity: "prescription",
+          docId: enc.prescriptionId,
+          action: "dispense",
+          summary: `Serahkan ${cleanItems.length} item obat (${enc.queueNumber} — ${enc.patientName})${followUpDate ? ` • Kontrol ${followUpDate}` : ""}`,
+          after: { itemsCount: cleanItems.length, followUpDate }
+        });
+      }
+
+      await setDoc(doc(db, "encounters", enc.id), {
+        status: "finished",
+        locked: true,
+        lockedAt: nowIso,
+        lockedBy: st.profile.email,
+        dispensedBy: actorName,
+        dispensedAt: nowIso,
+        educationNote: eduNotes,
+        followUpDate,
+        fhirSync: {
+          status: "pending",
+          encounterIhsId: "",
+          lastSyncedAt: null
+        },
+        updatedAt: nowIso,
+        updatedBy: st.profile.email
+      }, { merge: true });
+
+      writeAuditLog({
+        entity: "encounter",
+        docId: enc.id,
+        action: "lock",
+        summary: `Kunjungan ${enc.queueNumber} (${enc.patientName}) SELESAI & TERKUNCI setelah penyerahan obat`,
+        after: { status: "finished", locked: true, followUpDate }
+      });
+
+      closeModal("modalPoliPharmacy");
+      showToast(`✅ Obat diserahkan & kunjungan ${enc.queueNumber} selesai terkunci! Kartu Kontrol siap dicetak.`);
+    } catch (err) {
+      console.error("Pharmacy dispense error:", err);
+      showToast("❌ Gagal menyelesaikan penyerahan obat: " + err.message);
+    } finally {
+      pState.submitting = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ==================== ADENDUM REKAM MEDIS (APPEND-ONLY UNTUK KUNJUNGAN TERKUNCI) ====================
+  function openAdendumModal(encounterId) {
+    if (!canWriteClinical()) return;
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc) return;
+    const modal = document.getElementById("modalPoliAdendum");
+    const body = document.getElementById("modalPoliAdendumBody");
+    if (!modal || !body) return;
+
+    pState.adendumEncounterId = enc.id;
+    const list = Array.isArray(enc.adendums) ? enc.adendums : [];
+
+    body.innerHTML = `
+      <div class="poli-triage-banner">
+        <strong>🔒 ${esc(enc.queueNumber)} — ${esc(enc.patientName)}</strong> (${esc(enc.poliName)} • ${esc(formatDateIdShort(enc.date))})
+        <div class="muted-sm" style="margin-top:3px;">Rekam kunjungan ini sudah terkunci permanen. Penambahan informasi susulan dilakukan secara resmi melalui Adendum &amp; tercatat di Audit Log.</div>
+      </div>
+
+      ${list.length ? `
+        <div class="form-section-title" style="margin-top:10px;">📜 Riwayat Adendum (${list.length})</div>
+        <div class="pd-dynamic-list">
+          ${list.map(a => `
+            <div class="pd-hist-item">
+              <div class="pd-hist-top"><strong>[${esc(a.category || "Adendum")}]</strong> • ${esc(a.authorName || a.authorEmail)} • ${esc(formatDateIdShort(String(a.createdAt || "").slice(0, 10)))}</div>
+              <div style="margin-top:3px;">${esc(a.note)}</div>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+
+      <form onsubmit="app.submitPoliAdendum(event)" style="margin-top:12px;">
+        <div class="form-group">
+          <label>Kategori Adendum *</label>
+          <select id="paCategory">
+            <option value="Tambahan Catatan Klinis">Tambahan Catatan Klinis</option>
+            <option value="Koreksi Diagnosis">Koreksi / Klarifikasi Diagnosis</option>
+            <option value="Hasil Lab Susulan">Hasil Lab / Penunjang Susulan</option>
+            <option value="Klarifikasi Obat & Edukasi">Klarifikasi Obat &amp; Edukasi</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Isi Catatan Adendum *</label>
+          <textarea id="paNote" rows="3" required maxlength="600" placeholder="Tuliskan catatan tambahan atau klarifikasi klinis secara jelas..."></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('modalPoliAdendum')">Tutup</button>
+          <button type="submit" id="btnSubmitPoliAdendum" class="btn-primary">📝 Simpan Adendum Permanen</button>
+        </div>
+      </form>
+    `;
+
+    modal.classList.remove("hidden");
+  }
+
+  async function submitAdendum(e) {
+    e.preventDefault();
+    if (pState.submitting || !canWriteClinical()) return;
+    const enc = pState.encounters.find(x => x.id === pState.adendumEncounterId);
+    if (!enc) return;
+    const category = (document.getElementById("paCategory")?.value || "Tambahan Catatan Klinis").trim().slice(0, 80);
+    const note = (document.getElementById("paNote")?.value || "").trim().slice(0, 600);
+    if (!note) { showToast("⚠️ Isi catatan adendum wajib diisi."); return; }
+
+    const st = getState();
+    const nowIso = new Date().toISOString();
+    const prevList = Array.isArray(enc.adendums) ? enc.adendums : [];
+    if (prevList.length >= 30) {
+      showToast("⚠️ Batas maksimum 30 adendum per kunjungan tercapai.");
+      return;
+    }
+
+    const newItem = {
+      id: `adn-${Date.now().toString(36)}`,
+      category,
+      note,
+      authorName: st.profile.name || st.profile.email,
+      authorEmail: st.profile.email,
+      createdAt: nowIso
+    };
+
+    pState.submitting = true;
+    const btn = document.getElementById("btnSubmitPoliAdendum");
+    if (btn) btn.disabled = true;
+
+    try {
+      // ONLY affects ['adendums', 'updatedAt', 'updatedBy'] — strictly satisfies locked: true rule!
+      await setDoc(doc(db, "encounters", enc.id), {
+        adendums: [...prevList, newItem],
+        updatedAt: nowIso,
+        updatedBy: st.profile.email
+      }, { merge: true });
+
+      writeAuditLog({
+        entity: "encounter",
+        docId: enc.id,
+        action: "adendum",
+        summary: `Adendum [${category}] pada ${enc.queueNumber} (${enc.patientName}): ${note.slice(0, 120)}`,
+        after: newItem
+      });
+
+      closeModal("modalPoliAdendum");
+      showToast("✅ Adendum Rekam Medis tersimpan & tercatat di Audit Log!");
+    } catch (err) {
+      console.error("Adendum error:", err);
+      showToast("❌ Gagal menyimpan adendum: " + err.message);
+    } finally {
+      pState.submitting = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ==================== CETAK RESUME MEDIS & KARTU KONTROL ====================
+  function printEncounterResume(encounterId) {
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc) {
+      showToast("⚠️ Data kunjungan tidak ditemukan.");
+      return;
+    }
+    const patient = resolveEncounterPatient(enc);
+    const prescription = getPrescriptionById(enc.prescriptionId);
+    const html = buildEncounterResumePrintHtml({ encounter: enc, patient, prescription });
+    const win = window.open("", "_blank", "width=820,height=920");
+    if (!win) {
+      showToast("⚠️ Pop-up diblokir browser — izinkan pop-up untuk mencetak Resume Medis.");
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+
+  // ==================== STASIUN 6: PRATINJAU & VALIDASI GSM HUB JSON (HL7 FHIR PRIVAT) ====================
+  function getPractitionerProfile(enc) {
+    const st = getState();
+    const list = st.allowedUsers || [];
+    const byEmail = list.find(u => u.email === enc.updatedBy || u.email === enc.createdBy);
+    const byName = list.find(u => u.name && u.name === enc.examinedBy);
+    return byName || byEmail || st.profile || null;
+  }
+
+  function openFhirPreviewModal(encounterId) {
+    if (!isAdmin()) {
+      showToast("⚠️ Pratinjau & validasi JSON GSM Hub khusus Admin.");
+      return;
+    }
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc) return;
+    const modal = document.getElementById("modalPoliFhir");
+    const body = document.getElementById("modalPoliFhirBody");
+    if (!modal || !body) return;
+
+    pState.fhirPreviewEncounterId = enc.id;
+    const st = getState();
+    const patient = resolveEncounterPatient(enc);
+    const prescription = getPrescriptionById(enc.prescriptionId);
+    const practitioner = getPractitionerProfile(enc);
+    const poli = (st.masterPoli || []).find(x => x.id === enc.poliId) || null;
+
+    const validation = validateEncounterForGsmHub({ encounter: enc, patient, prescription, practitioner });
+    const bundle = mapEncounterToGsmHubFhirBundle({ encounter: enc, patient, prescription, practitioner, poli });
+    const jsonStr = JSON.stringify(bundle, null, 2);
+    const syncedBadge = enc.fhirSync?.status === "synced"
+      ? `<span class="consent-pill-ok">☁️ Terverifikasi GSM Pusat (${esc(enc.fhirSync.encounterIhsId || "OK")})</span>`
+      : `<span class="consent-pill-warn">⏳ Pending Verifikasi GSM Pusat</span>`;
+
+    body.innerHTML = `
+      <div class="poli-triage-banner">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div>
+            <strong>🧬 ${esc(enc.queueNumber)} — ${esc(enc.patientName)}</strong> (${esc(enc.poliName)})
+            <div class="muted-sm">Standar Pertukaran Data HL7 FHIR R4 Privat • <strong>E-Ashqaf Cabang → GSM App Pusat</strong> (Non-Pemerintah)</div>
+          </div>
+          ${syncedBadge}
+        </div>
+      </div>
+
+      <div class="poli-live-box ${validation.ready ? "is-ok" : "is-danger"}" style="margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong>${validation.ready ? "✅ DATA SIAP SINKRON KE GSM APP PUSAT" : "⚠️ ADA FIELD WAJIB YANG BELUM LENGKAP"}</strong>
+          <span class="badge-soft mono">Kelengkapan: ${validation.scorePct}% • ${bundle?.total || 0} Resource FHIR</span>
+        </div>
+        ${validation.missingRequired.length ? `
+          <div style="margin-top:6px;">
+            <strong style="color:#991B1B;">Wajib Dilengkapi:</strong>
+            <ul style="margin:3px 0 0 18px;padding:0;">${validation.missingRequired.map(m => `<li>${esc(m)}</li>`).join("")}</ul>
+          </div>
+        ` : ""}
+        ${validation.warnings.length ? `
+          <div style="margin-top:6px;color:#92400E;">
+            <strong>Disarankan (Opsional):</strong>
+            <ul style="margin:3px 0 0 18px;padding:0;">${validation.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
+          </div>
+        ` : ""}
+        ${validation.passed.length ? `
+          <div style="margin-top:6px;color:#166534;font-size:11.5px;">
+            <strong>Lolos (${validation.passed.length}):</strong> ${esc(validation.passed.join(" • "))}
+          </div>
+        ` : ""}
+      </div>
+
+      <div class="form-group" style="margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+          <label style="margin:0;">Payload JSON HL7 FHIR R4 (Patient, Encounter, Observation, Condition, Procedure, Medication)</label>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn-secondary" style="padding:5px 10px;font-size:11.5px;" onclick="app.copyPoliFhirJson()">📋 Salin JSON</button>
+            <button type="button" class="btn-secondary" style="padding:5px 10px;font-size:11.5px;" onclick="app.downloadPoliFhirJson()">⬇️ Unduh .json</button>
+          </div>
+        </div>
+        <textarea id="pfJsonOutput" rows="13" readonly class="mono" style="font-size:11px;line-height:1.4;background:#0F172A;color:#E2E8F0;border-radius:10px;padding:10px;">${esc(jsonStr)}</textarea>
+      </div>
+
+      <div class="muted-sm" style="font-size:11.5px;margin-top:6px;">
+        🔒 <strong>Arsitektur Keamanan Privat:</strong> Tidak ada kredensial/API pemerintah di aplikasi ini. Saat cabang E-Ashqaf mulai berjalan multi-server, pengiriman payload JSON ini ke GSM App Pusat akan diproses melalui <em>Firebase Cloud Functions + Secret Manager</em>.
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" onclick="app.closeModal('modalPoliFhir')">Tutup</button>
+        ${validation.ready ? `<button type="button" class="btn-primary" onclick="app.markPoliHubSynced('${esc(enc.id)}')">☁️ Tandai Terverifikasi GSM Pusat</button>` : ""}
+      </div>
+    `;
+
+    modal.classList.remove("hidden");
+  }
+
+  function copyFhirJson() {
+    const el = document.getElementById("pfJsonOutput");
+    if (!el) return;
+    const txt = el.value;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast("📋 Payload JSON GSM Hub (FHIR R4) disalin!"));
+    } else {
+      el.select();
+      document.execCommand("copy");
+      showToast("📋 Payload JSON GSM Hub disalin!");
+    }
+  }
+
+  function downloadFhirJson() {
+    const el = document.getElementById("pfJsonOutput");
+    if (!el) return;
+    const enc = pState.encounters.find(x => x.id === pState.fhirPreviewEncounterId);
+    const fname = `gsm-hub-fhir-${enc?.date || "visit"}-${enc?.queueNumber || "enc"}.json`;
+    const blob = new Blob([el.value], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`⬇️ Mengunduh ${fname}`);
+  }
+
+  async function markHubSynced(encounterId) {
+    if (!isAdmin()) return;
+    const enc = pState.encounters.find(x => x.id === encounterId);
+    if (!enc) return;
+    const st = getState();
+    const nowIso = new Date().toISOString();
+    const hubId = enc.fhirSync?.encounterIhsId || `GSM-HUB-${enc.date.replace(/-/g, "")}-${enc.queueNumber}`;
+    try {
+      // ONLY updates ['fhirSync', 'updatedAt', 'updatedBy'] — allowed even when locked == true!
+      await setDoc(doc(db, "encounters", enc.id), {
+        fhirSync: {
+          status: "synced",
+          encounterIhsId: hubId,
+          lastSyncedAt: nowIso
+        },
+        updatedAt: nowIso,
+        updatedBy: st.profile.email
+      }, { merge: true });
+      writeAuditLog({
+        entity: "encounter",
+        docId: enc.id,
+        action: "update",
+        summary: `Verifikasi GSM Hub Pusat untuk ${enc.queueNumber} (${hubId})`
+      });
+      closeModal("modalPoliFhir");
+      showToast(`☁️ Kunjungan ${enc.queueNumber} terverifikasi GSM App Pusat (${hubId})!`);
+    } catch (err) {
+      showToast("❌ Gagal memperbarui status GSM Hub: " + err.message);
+    }
+  }
+
+  // ==================== INTEGRASI #view-cppt (REKAM MEDIS PASIEN) ====================
+  function renderCpptHistoryCard(patient) {
+    const list = getEncountersForPatient(patient)
+      .filter(e => e.status !== "cancelled")
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.queueSeq) || 0) - (Number(a.queueSeq) || 0));
+
+    if (!list.length) return "";
+
+    return `
+      <div class="card-block" style="margin-top:12px;">
+        <div class="card-block-head">
+          <div>
+            <h3>🏥 Riwayat Kunjungan Poli E-Ashqaf (Terintegrasi GSM App Pusat)</h3>
+            <p class="muted-sm">Kunjungan Rawat Jalan berstandar SOAP, ICD-10, Tindakan, Resep &amp; Kartu Kontrol</p>
+          </div>
+          <span class="badge-soft">${list.length} Kunjungan</span>
+        </div>
+        <div class="pd-dynamic-list" style="margin-top:8px;">
+          ${list.map(e => {
+            const stMeta = ENCOUNTER_STATUSES.find(s => s.id === e.status) || ENCOUNTER_STATUSES[0];
+            const icds = Array.isArray(e.soapData?.icd10Codes) ? e.soapData.icd10Codes : [];
+            const orders = Array.isArray(e.specialOrders) ? e.specialOrders : [];
+            const rx = getPrescriptionById(e.prescriptionId);
+            const adendums = Array.isArray(e.adendums) ? e.adendums : [];
+            const td = e.triageData || {};
+            const ttv = [
+              td.sistolik != null ? `TD ${td.sistolik}/${td.diastolik}` : "",
+              td.suhu != null ? `S ${String(td.suhu).replace(".", ",")}°C` : "",
+              td.nadi != null ? `N ${td.nadi}` : "",
+              td.imt != null ? `IMT ${String(td.imt).replace(".", ",")}` : ""
+            ].filter(Boolean).join(" • ");
+
+            return `
+              <div class="cppt-poli-row">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <span class="badge-soft mono" style="font-size:11px;font-weight:800;">${esc(e.queueNumber)}</span>
+                    <strong>${esc(formatDateIdShort(e.date))}</strong> • <span>${esc(e.poliName)}</span>
+                    <span class="muted-sm">(${esc(e.branchName || getBranchMeta(e.branchId).short)})</span>
+                  </div>
+                  <span class="poli-st-badge ${esc(stMeta.badgeClass)}">${stMeta.icon} ${esc(stMeta.label)}</span>
+                </div>
+                ${ttv ? `<div class="muted-sm" style="margin-top:4px;">🩺 ${esc(ttv)}</div>` : ""}
+                ${icds.length ? `<div style="margin-top:4px;font-size:12.5px;"><strong>Dx ICD-10:</strong> ${esc(icds.map(d => `${d.code} ${d.name}`).join("; "))}</div>` : ""}
+                ${orders.length ? `<div class="muted-sm" style="margin-top:3px;">🧪 Tindakan/Lab: ${esc(orders.map(o => `${o.label}${o.labValue ? ` (${o.labValue} ${o.labUnit || ""})` : ""}`).join(", "))}</div>` : ""}
+                ${rx?.items?.length ? `<div class="muted-sm" style="margin-top:3px;">💊 Obat (${rx.items.length}): ${esc(rx.items.map(it => `${it.namaObat} [${it.aturanPakai}]`).join("; "))}</div>` : ""}
+                ${(rx?.followUpDate || e.followUpDate) ? `<div style="margin-top:3px;font-size:12px;color:#065F46;font-weight:700;">📅 Jadwal Kontrol: ${esc(formatDateIdShort(rx?.followUpDate || e.followUpDate))}</div>` : ""}
+                ${adendums.length ? `<div style="margin-top:4px;font-size:11.5px;color:#92400E;">📝 ${adendums.length} Adendum: ${esc(adendums[adendums.length - 1].note)}</div>` : ""}
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;" class="no-print">
+                  <button type="button" class="btn-secondary" style="padding:5px 9px;font-size:11.5px;" onclick="app.printPoliResume('${esc(e.id)}')">🖨️ Cetak Resume / Kartu Kontrol</button>
+                  ${(e.locked && canWriteClinical()) ? `<button type="button" class="btn-secondary" style="padding:5px 9px;font-size:11.5px;" onclick="app.openPoliAdendumModal('${esc(e.id)}')">📝 + Adendum</button>` : ""}
+                  ${isAdmin() ? `<button type="button" class="btn-secondary" style="padding:5px 9px;font-size:11.5px;" onclick="app.openPoliFhirModal('${esc(e.id)}')">🧬 Pratinjau GSM Hub JSON</button>` : ""}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
   return {
     startListeners,
     cleanup,
@@ -2605,6 +3224,7 @@ export function createPoliController(deps) {
     getBadgeCount,
     getEncountersForPatient,
     getPrescriptionById,
+    renderCpptHistoryCard,
     setDate,
     shiftDate,
     resetDateToday,
@@ -2644,6 +3264,18 @@ export function createPoliController(deps) {
     openSpecialCareModal,
     toggleRehabSyncFields,
     updateSpecialOrderField,
-    submitSpecialCare
+    submitSpecialCare,
+    openPharmacyModal,
+    updatePharmacyField,
+    appendPharmacyEdu,
+    setFollowUpDays,
+    submitPharmacyDispense,
+    openAdendumModal,
+    submitAdendum,
+    printEncounterResume,
+    openFhirPreviewModal,
+    copyFhirJson,
+    downloadFhirJson,
+    markHubSynced
   };
 }
