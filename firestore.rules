@@ -276,7 +276,10 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidAllowedUser(data, emailDocId) {
-      return data.keys().hasOnly(['email', 'name', 'role', 'active', 'addedAt', 'addedBy']) &&
+      return data.keys().hasOnly([
+               'email', 'name', 'role', 'active', 'addedAt', 'addedBy',
+               'clinicalRoles', 'nikNakes', 'ihsPractitionerId', 'updatedAt', 'updatedBy'
+             ]) &&
              data.keys().hasAll(['email', 'name', 'role', 'active', 'addedAt', 'addedBy']) &&
              emailDocId.size() >= 5 && emailDocId.size() <= 120 &&
              emailDocId == emailDocId.lower() &&
@@ -286,7 +289,12 @@ service cloud.firestore {
              data.role in ['admin', 'petugas', 'pimpinan'] &&
              data.active is bool &&
              (data.addedAt is timestamp || (data.addedAt is string && data.addedAt.size() >= 1 && data.addedAt.size() <= 64)) &&
-             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 120;
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 120 &&
+             (!('clinicalRoles' in data) || (data.clinicalRoles is list && data.clinicalRoles.size() <= 10)) &&
+             (!('nikNakes' in data) || (data.nikNakes is string && data.nikNakes.size() <= 20)) &&
+             (!('ihsPractitionerId' in data) || (data.ihsPractitionerId is string && data.ihsPractitionerId.size() <= 64)) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120));
     }
 
     function isValidPatient(data, patientId) {
@@ -295,7 +303,8 @@ service cloud.firestore {
                'triage', 'status', 'trend', 'flags', 'currentHariKe', 'isCluster',
                'checkinCount', 'updatedBy', 'dischargedDate', 'latestCheckin',
                'lastShiftChecked', 'updatedAt', 'gender', 'roleType', 'pondokRole',
-               'alergi', 'riwayatKronis', 'pantangan', 'golDarah', 'biodata', 'careMode'
+               'alergi', 'riwayatKronis', 'pantangan', 'golDarah', 'biodata', 'careMode',
+               'noRm', 'ihsNumber', 'generalConsent'
              ]) &&
              data.keys().hasAll([
                'id', 'name', 'group', 'divisi', 'firstSeen', 'lastSeen',
@@ -329,6 +338,9 @@ service cloud.firestore {
              (!('golDarah' in data) || (data.golDarah is string && data.golDarah.size() <= 10)) &&
              (!('biodata' in data) || data.biodata == null || (data.biodata is map && data.biodata.size() <= 16)) &&
              (!('careMode' in data) || data.careMode in ['rawat_inap', 'rawat_jalan', 'rumah']) &&
+             (!('noRm' in data) || (data.noRm is string && data.noRm.size() <= 40)) &&
+             (!('ihsNumber' in data) || (data.ihsNumber is string && data.ihsNumber.size() <= 64)) &&
+             (!('generalConsent' in data) || data.generalConsent == null || (data.generalConsent is map && data.generalConsent.size() <= 6)) &&
              (!('dischargedDate' in data) || data.dischargedDate == null ||
                isValidIsoDate(data.dischargedDate)) &&
              (!('latestCheckin' in data) || data.latestCheckin == null ||
@@ -747,9 +759,13 @@ service cloud.firestore {
              data.keys().hasOnly(['id', 'entity', 'docId', 'action', 'summary', 'actorEmail', 'actorName', 'before', 'after', 'createdAt']) &&
              data.keys().hasAll(['id', 'entity', 'docId', 'action', 'summary', 'actorEmail', 'actorName', 'createdAt']) &&
              data.id == logId &&
-             data.entity in ['patient', 'checkin', 'biodata', 'medicalProfile', 'imt', 'financeSale', 'financeExpense', 'p3ai', 'archive', 'rehabProgram', 'rehabLog'] &&
+             data.entity in [
+               'patient', 'checkin', 'biodata', 'medicalProfile', 'imt',
+               'financeSale', 'financeExpense', 'p3ai', 'archive', 'rehabProgram', 'rehabLog',
+               'masterPoli', 'encounter', 'prescription', 'allowedUser'
+             ] &&
              data.docId is string && data.docId.size() >= 1 && data.docId.size() <= 100 &&
-             data.action in ['create', 'update', 'delete', 'migrate', 'discharge', 'import'] &&
+             data.action in ['create', 'update', 'delete', 'migrate', 'discharge', 'import', 'adendum', 'dispense', 'lock', 'cancel'] &&
              data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
              data.actorEmail is string && data.actorEmail == userEmail() &&
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
@@ -986,6 +1002,120 @@ service cloud.firestore {
              data.keys().hasAll(['statusPeranList', 'peranPondokList', 'updatedAt', 'updatedBy']) &&
              data.statusPeranList is list && data.statusPeranList.size() >= 1 && data.statusPeranList.size() <= 60 &&
              data.peranPondokList is list && data.peranPondokList.size() >= 1 && data.peranPondokList.size() <= 80 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidMasterPoli(data, poliId) {
+      return poliId.size() >= 1 && poliId.size() <= 64 &&
+             data.keys().hasOnly([
+               'id', 'code', 'name', 'prefix', 'category', 'description',
+               'active', 'order', 'locationIhsId', 'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll(['id', 'code', 'name', 'prefix', 'active', 'order', 'updatedAt', 'updatedBy']) &&
+             data.id == poliId &&
+             data.code is string && data.code.size() >= 1 && data.code.size() <= 20 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.prefix is string && data.prefix.size() >= 1 && data.prefix.size() <= 6 &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+             data.active is bool &&
+             data.order is int && data.order >= 0 && data.order <= 999 &&
+             (!('locationIhsId' in data) || (data.locationIhsId is string && data.locationIhsId.size() <= 64)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120)) &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidEncounter(data, encounterId) {
+      return encounterId.size() >= 1 && encounterId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'queueNumber', 'queueSeq', 'date', 'patientId', 'patientName', 'noRm', 'nik',
+               'poliId', 'poliName', 'status',
+               'triageData', 'soapData', 'specialOrders', 'prescriptionId',
+               'followUpDate', 'educationNote', 'fhirSync',
+               'locked', 'lockedAt', 'lockedBy', 'adendums',
+               'registeredBy', 'registeredAt', 'triagedBy', 'triagedAt',
+               'examinedBy', 'examinedAt', 'specialCareBy', 'specialCareAt',
+               'dispensedBy', 'dispensedAt', 'cancelReason',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'queueNumber', 'date', 'patientId', 'patientName',
+               'poliId', 'poliName', 'status', 'locked', 'fhirSync',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == encounterId &&
+             data.queueNumber is string && data.queueNumber.size() >= 1 && data.queueNumber.size() <= 24 &&
+             (!('queueSeq' in data) || (data.queueSeq is int && data.queueSeq >= 1 && data.queueSeq <= 9999)) &&
+             isValidIsoDate(data.date) &&
+             data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 64 &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120 &&
+             (!('noRm' in data) || (data.noRm is string && data.noRm.size() <= 40)) &&
+             (!('nik' in data) || (data.nik is string && data.nik.size() <= 20)) &&
+             data.poliId is string && data.poliId.size() >= 1 && data.poliId.size() <= 64 &&
+             data.poliName is string && data.poliName.size() >= 1 && data.poliName.size() <= 100 &&
+             data.status in ['arrived', 'triaged', 'in_progress', 'special_care', 'pharmacy', 'finished', 'cancelled'] &&
+             (!('triageData' in data) || data.triageData == null || (data.triageData is map && data.triageData.size() <= 35)) &&
+             (!('soapData' in data) || data.soapData == null || (data.soapData is map && data.soapData.size() <= 25)) &&
+             (!('specialOrders' in data) || (data.specialOrders is list && data.specialOrders.size() <= 25)) &&
+             (!('prescriptionId' in data) || data.prescriptionId == null || (data.prescriptionId is string && data.prescriptionId.size() <= 80)) &&
+             (!('followUpDate' in data) || data.followUpDate == null || data.followUpDate == '' || isValidIsoDate(data.followUpDate)) &&
+             (!('educationNote' in data) || (data.educationNote is string && data.educationNote.size() <= 1000)) &&
+             data.fhirSync is map && data.fhirSync.size() <= 10 &&
+             data.locked is bool &&
+             (!('lockedAt' in data) || data.lockedAt == null || (data.lockedAt is string && data.lockedAt.size() <= 64)) &&
+             (!('lockedBy' in data) || data.lockedBy == null || (data.lockedBy is string && data.lockedBy.size() <= 120)) &&
+             (!('adendums' in data) || (data.adendums is list && data.adendums.size() <= 30)) &&
+             (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 300)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidPrescription(data, prescriptionId) {
+      return prescriptionId.size() >= 1 && prescriptionId.size() <= 80 &&
+             data.keys().hasOnly([
+               'id', 'encounterId', 'patientId', 'patientName', 'noRm', 'date',
+               'poliId', 'poliName', 'items', 'status',
+               'prescribedBy', 'prescribedAt', 'dispensedBy', 'dispensedAt',
+               'educationNotes', 'followUpDate', 'adendums',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.keys().hasAll([
+               'id', 'encounterId', 'patientId', 'date', 'items', 'status',
+               'createdBy', 'updatedAt', 'updatedBy'
+             ]) &&
+             data.id == prescriptionId &&
+             data.encounterId is string && data.encounterId.size() >= 1 && data.encounterId.size() <= 80 &&
+             data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 64 &&
+             (!('patientName' in data) || (data.patientName is string && data.patientName.size() <= 120)) &&
+             (!('noRm' in data) || (data.noRm is string && data.noRm.size() <= 40)) &&
+             isValidIsoDate(data.date) &&
+             (!('poliId' in data) || (data.poliId is string && data.poliId.size() <= 64)) &&
+             (!('poliName' in data) || (data.poliName is string && data.poliName.size() <= 100)) &&
+             data.items is list && data.items.size() <= 40 &&
+             data.status in ['pending', 'dispensed', 'cancelled'] &&
+             (!('prescribedBy' in data) || (data.prescribedBy is string && data.prescribedBy.size() <= 120)) &&
+             (!('prescribedAt' in data) || (data.prescribedAt is string && data.prescribedAt.size() <= 64)) &&
+             (!('dispensedBy' in data) || data.dispensedBy == null || (data.dispensedBy is string && data.dispensedBy.size() <= 120)) &&
+             (!('dispensedAt' in data) || data.dispensedAt == null || (data.dispensedAt is string && data.dispensedAt.size() <= 64)) &&
+             (!('educationNotes' in data) || (data.educationNotes is string && data.educationNotes.size() <= 1000)) &&
+             (!('followUpDate' in data) || data.followUpDate == null || data.followUpDate == '' || isValidIsoDate(data.followUpDate)) &&
+             (!('adendums' in data) || (data.adendums is list && data.adendums.size() <= 20)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120 &&
+             (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
+    }
+
+    function isValidPoliQueueCounter(data, counterId) {
+      return counterId.size() >= 1 && counterId.size() <= 80 &&
+             data.keys().hasOnly(['id', 'date', 'poliId', 'lastSeq', 'updatedAt', 'updatedBy']) &&
+             data.keys().hasAll(['id', 'date', 'poliId', 'lastSeq', 'updatedAt', 'updatedBy']) &&
+             data.id == counterId &&
+             isValidIsoDate(data.date) &&
+             data.poliId is string && data.poliId.size() >= 1 && data.poliId.size() <= 64 &&
+             data.lastSeq is int && data.lastSeq >= 1 && data.lastSeq <= 9999 &&
              (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64)) &&
              data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120;
     }
@@ -1340,6 +1470,83 @@ service cloud.firestore {
       allow update: if isAdmin() &&
                        isValidFinanceCapitalTx(request.resource.data, txId) &&
                        areImmutableFieldsUnchanged(['id', 'createdBy']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 27. e-Puskesmas & SATUSEHAT — Master Poli / Unit Layanan Aktif
+    match /masterPoli/{poliId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isAdmin() &&
+                       isValidMasterPoli(request.resource.data, poliId);
+
+      allow update: if isAdmin() &&
+                       isValidMasterPoli(request.resource.data, poliId) &&
+                       areImmutableFieldsUnchanged(['id']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 28. e-Puskesmas & SATUSEHAT — Kunjungan Klinis Berantai (Encounters)
+    match /encounters/{encounterId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidEncounter(request.resource.data, encounterId) &&
+                       request.resource.data.locked == false;
+
+      allow update: if isClinicalWriter() &&
+                       isValidEncounter(request.resource.data, encounterId) &&
+                       areImmutableFieldsUnchanged(['id', 'date', 'patientId', 'queueNumber', 'createdBy']) &&
+                       (
+                         resource.data.locked == false ||
+                         (
+                           request.resource.data.locked == true &&
+                           request.resource.data.status == resource.data.status &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adendums', 'fhirSync', 'updatedAt', 'updatedBy']) &&
+                           (
+                             !('adendums' in request.resource.data) ||
+                             !('adendums' in resource.data) ||
+                             request.resource.data.adendums.size() >= resource.data.adendums.size()
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin() && resource.data.locked == false;
+    }
+
+    // 29. e-Puskesmas & SATUSEHAT — Resep Obat & Herbal (Prescriptions)
+    match /prescriptions/{prescriptionId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidPrescription(request.resource.data, prescriptionId);
+
+      allow update: if isClinicalWriter() &&
+                       isValidPrescription(request.resource.data, prescriptionId) &&
+                       areImmutableFieldsUnchanged(['id', 'encounterId', 'patientId', 'date', 'createdBy']) &&
+                       (
+                         resource.data.status != 'dispensed' ||
+                         (
+                           request.resource.data.status == 'dispensed' &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adendums', 'updatedAt', 'updatedBy'])
+                         )
+                       );
+
+      allow delete: if isAdmin() && resource.data.status != 'dispensed';
+    }
+
+    // 30. e-Puskesmas — Atomic Queue Counter per Poli per Hari
+    match /poliQueueCounters/{counterId} {
+      allow read: if isAuthorizedReader();
+
+      allow create: if isClinicalWriter() &&
+                       isValidPoliQueueCounter(request.resource.data, counterId);
+
+      allow update: if isClinicalWriter() &&
+                       isValidPoliQueueCounter(request.resource.data, counterId) &&
+                       areImmutableFieldsUnchanged(['id', 'date', 'poliId']);
 
       allow delete: if isAdmin();
     }

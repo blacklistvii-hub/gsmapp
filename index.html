@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=76" />
+  <link rel="stylesheet" href="styles.css?v=77" />
 </head>
 <body>
 
@@ -1315,34 +1315,116 @@
 
         <!-- Admin Only: Manage Allowed Google Accounts (5 HP Petugas + Atasan) -->
         <div id="adminStaffSection" class="hidden" style="margin-top:14px;">
-          <div class="form-section-title" style="margin-top:0;">👥 Kelola Gmail Petugas &amp; Pengawas (Multi-HP)</div>
+          <div class="form-section-title" style="margin-top:0;">👥 Kelola Gmail Petugas, Peran Klinis &amp; Nakes (RBAC + SATUSEHAT)</div>
           <form class="add-user-form" onsubmit="app.addAllowedUser(event)">
+            <input type="hidden" id="auEditingEmail" value="" />
             <div class="two-col">
               <div class="form-group">
                 <label>Email Google *</label>
                 <input type="email" id="auEmail" required placeholder="petugas@gmail.com" />
               </div>
               <div class="form-group">
-                <label>Nama Panggilan *</label>
-                <input type="text" id="auName" required placeholder="Malika / Ust. Nurul" />
+                <label>Nama Panggilan / Lengkap *</label>
+                <input type="text" id="auName" required placeholder="Malika / dr. Ahmad / Ust. Nurul" />
               </div>
             </div>
             <div class="two-col">
               <div class="form-group">
-                <label>Peran Akses</label>
+                <label>Peran Dasar (Sistem)</label>
                 <select id="auRole">
                   <option value="petugas">🩺 Petugas GSM (Input &amp; Cek)</option>
                   <option value="pimpinan">👔 Pengawas / Wakil Pengasuh (Pantau Saja)</option>
-                  <option value="admin">🛡️ Admin (Kelola Petugas)</option>
+                  <option value="admin">🛡️ Admin (Kelola Penuh)</option>
                 </select>
               </div>
-              <div class="form-group" style="display:flex;align-items:flex-end;">
-                <button type="submit" class="btn-primary btn-full" style="padding:10px;">+ Tambah Akses</button>
+              <div class="form-group">
+                <label>NIK Nakes (16 Digit — Opsional)</label>
+                <input type="text" id="auNikNakes" maxlength="20" inputmode="numeric" placeholder="Untuk SATUSEHAT Practitioner" />
               </div>
+            </div>
+            <div class="form-group">
+              <label>IHS Practitioner ID SATUSEHAT (Opsional)</label>
+              <input type="text" id="auIhsPractitionerId" maxlength="64" placeholder="Contoh: N10000001 (isi jika sudah punya IHS Nakes)" />
+            </div>
+            <div class="form-group">
+              <label>Peran Klinis e-Puskesmas (Bisa pilih lebih dari 1)</label>
+              <div class="clin-role-grid" id="auClinicalRolesGrid">
+                <label class="clin-role-chip"><input type="checkbox" name="auClinRole" value="loket" /> 🪟 Loket</label>
+                <label class="clin-role-chip"><input type="checkbox" name="auClinRole" value="perawat" /> 🩺 Perawat</label>
+                <label class="clin-role-chip"><input type="checkbox" name="auClinRole" value="dokter" /> 👨‍⚕️ Dokter</label>
+                <label class="clin-role-chip"><input type="checkbox" name="auClinRole" value="terapis" /> 🤲 Terapis</label>
+                <label class="clin-role-chip"><input type="checkbox" name="auClinRole" value="farmasi" /> 💊 Farmasi</label>
+                <label class="clin-role-chip"><input type="checkbox" name="auClinRole" value="kasir" /> 🧾 Kasir</label>
+              </div>
+              <small class="ref-hint">Admin otomatis memiliki seluruh peran klinis. Untuk petugas, centang stasiun pelayanan yang ditugaskan.</small>
+            </div>
+            <div class="two-col" style="margin-top:6px;">
+              <button type="submit" id="btnAuSubmit" class="btn-primary btn-full" style="padding:10px;">+ Tambah / Simpan Akses</button>
+              <button type="button" id="btnAuCancelEdit" class="btn-secondary btn-full hidden" style="padding:10px;" onclick="app.cancelEditAllowedUser()">Batal Edit</button>
             </div>
           </form>
 
           <div id="allowedUsersList" class="allowed-users-list"></div>
+
+          <!-- Admin Only: Kelola Master Poli / Unit Layanan (e-Puskesmas & SATUSEHAT) -->
+          <div id="masterPoliSection" class="poli-mgmt-box" style="margin-top:16px;">
+            <div class="poli-mgmt-head">
+              <div>
+                <div class="form-section-title" style="margin:0;">🏥 Kelola Master Poli / Unit Layanan (e-Puskesmas)</div>
+                <div class="muted-sm" id="masterPoliCountMeta">Memuat daftar poli...</div>
+              </div>
+              <button type="button" class="btn-secondary" style="padding:6px 10px;font-size:11.5px;white-space:nowrap;" onclick="app.seedDefaultMasterPoli()">✨ Muat 8 Poli Default</button>
+            </div>
+            <form class="add-user-form" style="margin-top:10px;" onsubmit="app.saveMasterPoli(event)">
+              <input type="hidden" id="mpPoliId" value="" />
+              <div class="two-col">
+                <div class="form-group">
+                  <label>Nama Poli / Unit *</label>
+                  <input type="text" id="mpPoliName" required maxlength="100" placeholder="Contoh: Poli Umum" />
+                </div>
+                <div class="form-group">
+                  <label>Kode Poli * (2–6 huruf)</label>
+                  <input type="text" id="mpPoliCode" required maxlength="20" placeholder="Contoh: UMU" style="text-transform:uppercase;" />
+                </div>
+              </div>
+              <div class="two-col">
+                <div class="form-group">
+                  <label>Prefix Antrean * (1–4 huruf)</label>
+                  <input type="text" id="mpPoliPrefix" required maxlength="6" placeholder="Contoh: U (hasil: U-001)" style="text-transform:uppercase;" />
+                </div>
+                <div class="form-group">
+                  <label>Kategori &amp; Urutan</label>
+                  <div style="display:flex;gap:6px;">
+                    <select id="mpPoliCategory" style="flex:1;">
+                      <option value="Medis">Medis</option>
+                      <option value="KIA & Lansia">KIA &amp; Lansia</option>
+                      <option value="Thibbun & Rehab">Thibbun &amp; Rehab</option>
+                      <option value="Penunjang">Penunjang</option>
+                    </select>
+                    <input type="number" id="mpPoliOrder" min="1" max="999" value="1" style="width:72px;" title="Urutan tampil" />
+                  </div>
+                </div>
+              </div>
+              <div class="two-col">
+                <div class="form-group">
+                  <label>IHS Location ID SATUSEHAT (Opsional)</label>
+                  <input type="text" id="mpPoliIhsLoc" maxlength="64" placeholder="ID Lokasi Ruangan SATUSEHAT" />
+                </div>
+                <div class="form-group">
+                  <label>Deskripsi Singkat (Opsional)</label>
+                  <input type="text" id="mpPoliDesc" maxlength="240" placeholder="Layanan utama poli ini" />
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <label class="check-row" style="margin:0;"><input type="checkbox" id="mpPoliActive" checked /> Poli Aktif (Tampil di Loket)</label>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" id="btnMpCancelEdit" class="btn-secondary hidden" style="padding:7px 11px;font-size:12px;" onclick="app.resetMasterPoliForm()">Batal</button>
+                  <button type="submit" id="btnMpSave" class="btn-primary" style="padding:7px 14px;font-size:12px;">+ Simpan Poli</button>
+                </div>
+              </div>
+            </form>
+            <div id="masterPoliList" class="allowed-users-list" style="margin-top:10px;"></div>
+          </div>
 
           <div class="sync-info-box" style="margin-top:14px;">
             <strong>🔒 Keamanan Data Privat &amp; Impor WhatsApp</strong>
@@ -2091,14 +2173,25 @@
       </div>
       <form class="modal-body" onsubmit="app.submitBiodata(event)">
         <input type="hidden" id="bdPatientId" />
+        <div id="bdDuplicateAlert" class="dup-alert-box hidden"></div>
+        <div class="two-col">
+          <div class="form-group">
+            <label>Nomor Rekam Medis (No. RM) *</label>
+            <input type="text" id="bdNoRm" maxlength="40" placeholder="Otomatis: GSM-RM-xxx" class="mono" />
+          </div>
+          <div class="form-group">
+            <label>IHS Number SATUSEHAT (Opsional)</label>
+            <input type="text" id="bdIhsNumber" maxlength="64" placeholder="Contoh: P02478375538" class="mono" />
+          </div>
+        </div>
         <div class="two-col">
           <div class="form-group">
             <label>Nama Lengkap (Sesuai KTP / KK)</label>
-            <input type="text" id="bdNamaLengkap" maxlength="120" placeholder="Contoh: Yulia Rahmawati" />
+            <input type="text" id="bdNamaLengkap" maxlength="120" placeholder="Contoh: Yulia Rahmawati" oninput="app.checkBiodataDuplicateLive()" />
           </div>
           <div class="form-group">
             <label>NIK (16 Digit KTP / KK)</label>
-            <input type="text" id="bdNik" maxlength="20" inputmode="numeric" placeholder="Contoh: 617101xxxxxxxxxx" />
+            <input type="text" id="bdNik" maxlength="20" inputmode="numeric" placeholder="Contoh: 617101xxxxxxxxxx" oninput="app.checkBiodataDuplicateLive()" />
           </div>
         </div>
         <div class="two-col">
@@ -2108,7 +2201,7 @@
           </div>
           <div class="form-group">
             <label>Tanggal Lahir</label>
-            <input type="date" id="bdTanggalLahir" />
+            <input type="date" id="bdTanggalLahir" onchange="app.checkBiodataDuplicateLive()" />
           </div>
         </div>
         <div class="two-col">
@@ -2176,6 +2269,16 @@
             <label>No. HP Wali / Kontak Darurat</label>
             <input type="tel" id="bdWaliHp" maxlength="30" placeholder="Contoh: 0813xxxxxxxx" />
           </div>
+        </div>
+        <div class="consent-box">
+          <label class="check-row" style="margin:0;align-items:flex-start;">
+            <input type="checkbox" id="bdGeneralConsentAgreed" style="margin-top:3px;" />
+            <span>
+              <strong>Persetujuan Umum Pelayanan &amp; Rekam Medis (General Consent)</strong><br />
+              <span class="muted-sm">Pasien/Wali menyetujui pemeriksaan medis di Griya Sehat Maryam dan pencatatan Rekam Medis Elektronik (termasuk kesiapan integrasi SATUSEHAT Kemenkes RI).</span>
+            </span>
+          </label>
+          <div id="bdGeneralConsentMeta" class="muted-sm" style="margin-top:6px;"></div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalBiodata')">Batal</button>
@@ -3322,6 +3425,6 @@
   <!-- Local SheetJS library for native offline .xlsx/.xls Excel reading -->
   <script src="vendor/xlsx.full.min.js?v=79" defer></script>
   <!-- Private archives (masyarakat-rm, archive2026, imtArchive2026, initialNov2026) now load exclusively from authenticated Cloud Firestore /privateArchives -->
-  <script type="module" src="app.js?v=89"></script>
+  <script type="module" src="app.js?v=90"></script>
 </body>
 </html>

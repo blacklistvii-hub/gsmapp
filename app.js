@@ -77,6 +77,17 @@ import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=89";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
+import {
+  CLINICAL_ROLES,
+  DEFAULT_MASTER_POLI,
+  normalizeClinicalRoles,
+  getClinicalRoleMeta,
+  hasClinicalRole,
+  slugifyPoliId,
+  cleanNik16,
+  generateNoRmForPatient,
+  findDuplicatePatientsByNikOrDob
+} from "./poli-catalog.js?v=90";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -455,6 +466,8 @@ const state = {
   unsubUsers: null,
   unsubRaker: null,
   unsubRmRoleOptions: null,
+  unsubMasterPoli: null,
+  masterPoli: [],
   customStatusPeran: null,   // null = use STATUS_PERAN_OPTIONS defaults
   customPeranPondok: null,   // null = use PERAN_PONDOK_DIVISI_OPTIONS defaults
   rmRoleDraftStatus: [],
@@ -780,10 +793,11 @@ function copyPendingEmail() {
 }
 
 function cleanupListeners() {
-  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker, state.unsubPresence, state.unsubRmRoleOptions].forEach(fn => {
+  [state.unsubPatients, state.unsubDaily, state.unsubCppt, state.unsubUsers, state.unsubRaker, state.unsubPresence, state.unsubRmRoleOptions, state.unsubMasterPoli].forEach(fn => {
     if (typeof fn === "function") fn();
   });
-  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = state.unsubPresence = state.unsubRmRoleOptions = null;
+  state.unsubPatients = state.unsubDaily = state.unsubCppt = state.unsubUsers = state.unsubRaker = state.unsubPresence = state.unsubRmRoleOptions = state.unsubMasterPoli = null;
+  state.masterPoli = [];
   if (state.presenceHeartbeatTimer) { clearInterval(state.presenceHeartbeatTimer); state.presenceHeartbeatTimer = null; }
   if (state.presenceRefreshTimer) { clearInterval(state.presenceRefreshTimer); state.presenceRefreshTimer = null; }
   state.presenceList = [];
@@ -1008,14 +1022,20 @@ async function handleSignedInUser(user) {
       state.profile = {
         email: emailLower,
         name: data.name || user.displayName || "Syam Ajmal",
-        role: "admin"
+        role: "admin",
+        clinicalRoles: normalizeClinicalRoles(data.clinicalRoles),
+        nikNakes: String(data.nikNakes || ""),
+        ihsPractitionerId: String(data.ihsPractitionerId || "")
       };
     } else if (snap.exists() && snap.data().active === true) {
       const data = snap.data();
       state.profile = {
         email: emailLower,
         name: data.name || user.displayName || emailLower.split("@")[0],
-        role: data.role || "petugas"
+        role: data.role || "petugas",
+        clinicalRoles: normalizeClinicalRoles(data.clinicalRoles),
+        nikNakes: String(data.nikNakes || ""),
+        ihsPractitionerId: String(data.ihsPractitionerId || "")
       };
     } else {
       // Signed in with Google, but not whitelisted yet
@@ -1165,6 +1185,22 @@ function startRealtimeListeners() {
       if (state.currentTab === "cppt") renderCppt();
     },
     (err) => console.warn("RM role options listener:", err?.message)
+  );
+
+  // 11. Master Poli / Unit Layanan (e-Puskesmas & SATUSEHAT)
+  if (typeof state.unsubMasterPoli === "function") {
+    state.unsubMasterPoli();
+    state.unsubMasterPoli = null;
+  }
+  state.unsubMasterPoli = onSnapshot(
+    collection(db, "masterPoli"),
+    (snapshot) => {
+      state.masterPoli = snapshot.docs
+        .map(d => ({ ...d.data(), id: d.id }))
+        .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name || "").localeCompare(String(b.name || "")));
+      renderMasterPoliList();
+    },
+    (err) => console.warn("Master Poli listener:", err?.message)
   );
 }
 
@@ -3211,13 +3247,23 @@ function renderCppt() {
       <div class="rm-bio-val ${val ? "" : "is-empty"}">${esc(val || "Belum diisi")}</div>
     </div>
   `;
+  const gc = p.generalConsent || null;
+  const gcBadgeHtml = gc?.agreed
+    ? `<span class="consent-pill-ok">✅ General Consent Disetujui${gc.agreedAt ? ` (${formatDateId(String(gc.agreedAt).slice(0, 10))})` : ""}</span>`
+    : `<span class="consent-pill-warn">⚠️ General Consent Belum Tercatat</span>`;
+  const effectiveNoRm = String(p.noRm || p.id || "").trim();
   const biodataCardHtml = `
     <div class="rm-biodata-box">
       <div class="rm-biodata-head">
-        <strong>🪪 Biodata Identitas Pasien (Standar Rekam Medis)</strong>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong>🪪 Biodata Identitas Pasien (Standar Rekam Medis)</strong>
+          ${gcBadgeHtml}
+        </div>
         ${canWriteClinical() ? `<button type="button" class="btn-sm btn-sm-primary no-print" onclick="app.openBiodataModal('${esc(p.id)}')">✏️ Edit Biodata</button>` : ""}
       </div>
       <div class="rm-bio-grid">
+        ${bioCell("No. Rekam Medis (No. RM)", effectiveNoRm)}
+        ${bioCell("IHS Number SATUSEHAT", p.ihsNumber || "")}
         ${bioCell("Nama Lengkap (KTP/KK)", bio.namaLengkap || p.name)}
         ${bioCell("NIK (16 Digit)", bio.nik || "")}
         ${bioCell("Tempat / Tgl Lahir", ttlStr)}
@@ -3237,7 +3283,7 @@ function renderCppt() {
     <div class="cppt-hero">
       <div class="cppt-hero-top">
         <div>
-          <div class="cppt-id">No. RM: ${esc(p.id)}</div>
+          <div class="cppt-id">No. RM: ${esc(effectiveNoRm)}${p.ihsNumber ? ` • IHS: ${esc(p.ihsNumber)}` : ""}</div>
           <div class="cppt-name">${esc(getRmOfficialName(p))}${(p._aliasNames && p._aliasNames.length) ? ` <span class="muted-sm" style="font-size:12.5px;font-weight:600;">(Panggilan: ${esc(p._aliasNames.join(", "))})</span>` : ""}</div>
           <div class="muted-sm">${esc(cpptPondokRole)} • ${esc(cpptPeranDivisi || p.divisi || "Belum ditentukan")} • Unit: <strong>${esc(cpptUnit)}</strong> • Masuk: ${formatDateId(p.firstSeen)}${ageStr ? ` • Usia: <strong>${ageStr}</strong>` : ""}</div>
           <div class="p-demo-pills" style="margin-top:6px;">
@@ -3285,8 +3331,12 @@ function openBiodataModal(patientId) {
   const p = findPatientAnywhere(patientId);
   if (!p) return;
   const b = p.biodata || {};
+  const allRm = getAllRekamMedisPatients();
+  const autoNoRm = generateNoRmForPatient(p, allRm);
   document.getElementById("bdPatientId").value = p.id;
-  document.getElementById("bdModalSub").textContent = `${p.name} (RM: ${p.id}) • Tersimpan permanen ke Rekam Medis Cloud`;
+  document.getElementById("bdModalSub").textContent = `${p.name} (RM: ${autoNoRm}) • Tersimpan permanen ke Rekam Medis Cloud`;
+  document.getElementById("bdNoRm").value = autoNoRm;
+  document.getElementById("bdIhsNumber").value = p.ihsNumber || "";
   document.getElementById("bdNamaLengkap").value = b.namaLengkap || "";
   document.getElementById("bdNik").value = b.nik || "";
   document.getElementById("bdTempatLahir").value = b.tempatLahir || "";
@@ -3300,19 +3350,71 @@ function openBiodataModal(patientId) {
   document.getElementById("bdPekerjaan").value = b.pekerjaan || "";
   document.getElementById("bdWaliNama").value = b.waliNama || "";
   document.getElementById("bdWaliHp").value = b.waliHp || "";
+  const gc = p.generalConsent || null;
+  const gcChk = document.getElementById("bdGeneralConsentAgreed");
+  const gcMeta = document.getElementById("bdGeneralConsentMeta");
+  if (gcChk) gcChk.checked = Boolean(gc?.agreed);
+  if (gcMeta) {
+    gcMeta.textContent = gc?.agreed
+      ? `✅ Tercatat disetujui pada ${gc.agreedAt ? formatDateId(String(gc.agreedAt).slice(0, 10)) : "-"} oleh ${gc.recordedBy || "-"}`
+      : "Centang jika pasien/wali telah menyetujui General Consent pelayanan & RME.";
+  }
+  checkBiodataDuplicateLive();
   document.getElementById("modalBiodata").classList.remove("hidden");
+}
+
+function checkBiodataDuplicateLive() {
+  const alertEl = document.getElementById("bdDuplicateAlert");
+  if (!alertEl) return [];
+  const patientId = document.getElementById("bdPatientId")?.value || "";
+  const nik = document.getElementById("bdNik")?.value || "";
+  const name = document.getElementById("bdNamaLengkap")?.value || "";
+  const tanggalLahir = document.getElementById("bdTanggalLahir")?.value || "";
+  const dups = findDuplicatePatientsByNikOrDob({ nik, name, tanggalLahir }, getAllRekamMedisPatients(), patientId);
+  if (!dups.length) {
+    alertEl.classList.add("hidden");
+    alertEl.innerHTML = "";
+    return [];
+  }
+  alertEl.classList.remove("hidden");
+  alertEl.innerHTML = `
+    <strong>⚠️ Terdeteksi Potensi Duplikasi Identitas RM!</strong>
+    <ul style="margin:4px 0 0 18px;padding:0;font-size:12px;">
+      ${dups.slice(0, 3).map(d => `<li><strong>${esc(d.patient.name)}</strong> (${esc(d.patient.noRm || d.patient.id)}) — ${esc(d.reasons.join(" & "))}</li>`).join("")}
+    </ul>
+  `;
+  return dups;
 }
 
 async function submitBiodata(e) {
   e.preventDefault();
   if (!canWriteClinical()) return;
   const btn = document.getElementById("btnSaveBiodata");
+  const patientId = document.getElementById("bdPatientId").value;
+  const cleanNik = cleanNik16(document.getElementById("bdNik").value);
+  if (cleanNik && cleanNik.length !== 16) {
+    showToast("⚠️ NIK harus tepat 16 digit angka (atau kosongkan jika belum ada).");
+    return;
+  }
+  const dups = checkBiodataDuplicateLive();
+  if (dups.length) {
+    const summaryDup = dups.map(d => `${d.patient.name} (${d.patient.noRm || d.patient.id}): ${d.reasons.join(", ")}`).join("\n");
+    if (!confirm(`⚠️ PERINGATAN DUPLIKASI RM (NIK / Tanggal Lahir):\n${summaryDup}\n\nYakin tetap menyimpan perubahan ini? (Disarankan tekan Batal dan periksa RM yang sudah ada)`)) {
+      return;
+    }
+  }
   btn.disabled = true;
   try {
-    const patientId = document.getElementById("bdPatientId").value;
+    const existingLive = state.patients.find(x => x.id === patientId);
+    const existingAny = findPatientAnywhere(patientId);
+    const noRmVal = (document.getElementById("bdNoRm")?.value || "").trim().slice(0, 40)
+      || generateNoRmForPatient(existingAny || { id: patientId }, getAllRekamMedisPatients());
+    const ihsVal = (document.getElementById("bdIhsNumber")?.value || "").trim().slice(0, 64);
+    const gcChecked = Boolean(document.getElementById("bdGeneralConsentAgreed")?.checked);
+    const prevGc = existingAny?.generalConsent || null;
     const biodata = {
       namaLengkap: document.getElementById("bdNamaLengkap").value.trim().slice(0, 120),
-      nik: document.getElementById("bdNik").value.replace(/[^\d]/g, "").slice(0, 20),
+      nik: cleanNik,
       tempatLahir: document.getElementById("bdTempatLahir").value.trim().slice(0, 80),
       tanggalLahir: document.getElementById("bdTanggalLahir").value.trim().slice(0, 10),
       agama: document.getElementById("bdAgama").value.trim().slice(0, 30),
@@ -3326,13 +3428,22 @@ async function submitBiodata(e) {
       waliHp: document.getElementById("bdWaliHp").value.trim().slice(0, 30)
     };
     const nowIso = new Date().toISOString();
+    const generalConsent = gcChecked
+      ? {
+          agreed: true,
+          agreedAt: (prevGc?.agreed && prevGc?.agreedAt) ? prevGc.agreedAt : nowIso,
+          recordedBy: (prevGc?.agreed && prevGc?.recordedBy) ? prevGc.recordedBy : state.profile.email
+        }
+      : { agreed: false, agreedAt: null, recordedBy: state.profile.email };
     const patch = {
+      noRm: noRmVal,
+      ihsNumber: ihsVal,
+      generalConsent,
       biodata,
       updatedAt: nowIso,
       updatedBy: state.profile.email
     };
 
-    const existingLive = state.patients.find(x => x.id === patientId);
     if (existingLive) {
       await setDoc(doc(db, "patients", patientId), patch, { merge: true });
     } else {
@@ -8278,20 +8389,30 @@ async function submitDischarge(e) {
   }
 }
 
-// ==================== ADMIN: MANAGE ALLOWED GOOGLE USERS ====================
+// ==================== ADMIN: MANAGE ALLOWED GOOGLE USERS & MASTER POLI ====================
 function openStaffModal() {
   document.getElementById("profileNameText").textContent = state.profile?.name || "-";
   document.getElementById("profileEmailMeta").textContent = state.profile?.email || "-";
   const roleDesc = {
-    admin: "🛡️ Admin GSM (Akses Penuh + Kelola Petugas)",
+    admin: "🛡️ Admin GSM (Akses Penuh + Semua Stasiun Poli)",
     petugas: "🩺 Petugas GSM (Input Cek Harian & Pasien)",
     pimpinan: "👔 Pengawas / Wakil Pengasuh (Mode Pantau Saja)"
   }[state.profile?.role] || "";
-  document.getElementById("profileRoleText").textContent = roleDesc;
+  const clinLabels = normalizeClinicalRoles(state.profile?.clinicalRoles)
+    .map(id => {
+      const m = getClinicalRoleMeta(id);
+      return m ? `${m.icon} ${m.short}` : id;
+    });
+  document.getElementById("profileRoleText").textContent = clinLabels.length
+    ? `${roleDesc} • Klinis: ${clinLabels.join(", ")}`
+    : roleDesc;
   document.getElementById("auditLogStaffSection")?.classList.toggle("hidden", !isFinanceOrAuditViewer());
   document.getElementById("adminStaffSection").classList.toggle("hidden", !isAdmin());
   if (isAdmin()) {
+    cancelEditAllowedUser();
+    resetMasterPoliForm();
     renderAllowedUsersList();
+    renderMasterPoliList();
     const metaEl = document.getElementById("privateArchiveStatusMeta");
     if (metaEl) {
       const s = state.privateArchivesLoaded || {};
@@ -8304,6 +8425,62 @@ function openStaffModal() {
   document.getElementById("modalStaff").classList.remove("hidden");
 }
 
+function getSelectedClinicalRolesFromForm() {
+  return normalizeClinicalRoles(
+    Array.from(document.querySelectorAll('input[name="auClinRole"]:checked')).map(el => el.value)
+  );
+}
+
+function setClinicalRolesInForm(roles = []) {
+  const set = new Set(normalizeClinicalRoles(roles));
+  document.querySelectorAll('input[name="auClinRole"]').forEach(el => {
+    el.checked = set.has(el.value);
+  });
+}
+
+function editAllowedUser(email) {
+  if (!isAdmin()) return;
+  const u = state.allowedUsers.find(x => x.email === email);
+  if (!u) return;
+  const emailEl = document.getElementById("auEmail");
+  document.getElementById("auEditingEmail").value = u.email;
+  if (emailEl) {
+    emailEl.value = u.email;
+    emailEl.readOnly = true;
+  }
+  document.getElementById("auName").value = u.name || "";
+  document.getElementById("auRole").value = u.role || "petugas";
+  document.getElementById("auNikNakes").value = u.nikNakes || "";
+  document.getElementById("auIhsPractitionerId").value = u.ihsPractitionerId || "";
+  setClinicalRolesInForm(u.clinicalRoles || []);
+  const btnSub = document.getElementById("btnAuSubmit");
+  if (btnSub) btnSub.textContent = "💾 Simpan Perubahan User";
+  document.getElementById("btnAuCancelEdit")?.classList.remove("hidden");
+  document.getElementById("auName")?.focus();
+}
+
+function cancelEditAllowedUser() {
+  const editEl = document.getElementById("auEditingEmail");
+  if (editEl) editEl.value = "";
+  const emailEl = document.getElementById("auEmail");
+  if (emailEl) {
+    emailEl.value = "";
+    emailEl.readOnly = false;
+  }
+  const nameEl = document.getElementById("auName");
+  if (nameEl) nameEl.value = "";
+  const roleEl = document.getElementById("auRole");
+  if (roleEl) roleEl.value = "petugas";
+  const nikEl = document.getElementById("auNikNakes");
+  if (nikEl) nikEl.value = "";
+  const ihsEl = document.getElementById("auIhsPractitionerId");
+  if (ihsEl) ihsEl.value = "";
+  setClinicalRolesInForm([]);
+  const btnSub = document.getElementById("btnAuSubmit");
+  if (btnSub) btnSub.textContent = "+ Tambah / Simpan Akses";
+  document.getElementById("btnAuCancelEdit")?.classList.add("hidden");
+}
+
 function renderAllowedUsersList() {
   const el = document.getElementById("allowedUsersList");
   if (!el) return;
@@ -8314,13 +8491,26 @@ function renderAllowedUsersList() {
   el.innerHTML = state.allowedUsers.map(u => {
     const badge = { admin: "🛡️ Admin", petugas: "🩺 Petugas", pimpinan: "👔 Pengawas" }[u.role] || u.role;
     const isSelf = u.email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+    const clinRoles = normalizeClinicalRoles(u.clinicalRoles);
+    const clinHtml = clinRoles.length
+      ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${clinRoles.map(id => {
+          const m = getClinicalRoleMeta(id);
+          return `<span class="badge-soft" style="font-size:10.5px;padding:2px 6px;">${m ? `${m.icon} ${esc(m.short)}` : esc(id)}</span>`;
+        }).join("")}</div>`
+      : `<div class="muted-sm" style="font-size:10.5px;margin-top:2px;">Peran klinis: ${u.role === "admin" ? "Semua Stasiun (Admin)" : "Default (belum dikhususkan)"}</div>`;
+    const nakesMeta = [u.nikNakes ? `NIK: ${esc(u.nikNakes)}` : "", u.ihsPractitionerId ? `IHS: ${esc(u.ihsPractitionerId)}` : ""].filter(Boolean).join(" • ");
     return `
-      <div class="au-row">
-        <div>
+      <div class="au-row" style="align-items:flex-start;">
+        <div style="min-width:0;flex:1;">
           <strong>${esc(u.name)}</strong> <span class="pill pill-hari">${badge}</span>
           <div class="muted-sm mono" style="font-size:11px;">${esc(u.email)}</div>
+          ${clinHtml}
+          ${nakesMeta ? `<div class="muted-sm mono" style="font-size:10.5px;margin-top:2px;color:#0F766E;">${nakesMeta}</div>` : ""}
         </div>
-        ${isSelf ? `<span class="muted-sm">Utama</span>` : `<button class="au-del" onclick="app.removeAllowedUser('${esc(u.email)}')">Hapus</button>`}
+        <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+          <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="app.editAllowedUser('${esc(u.email)}')">✏️ Edit</button>
+          ${isSelf ? `<span class="muted-sm" style="font-size:11px;">Utama</span>` : `<button type="button" class="au-del" onclick="app.removeAllowedUser('${esc(u.email)}')">Hapus</button>`}
+        </div>
       </div>
     `;
   }).join("");
@@ -8329,25 +8519,53 @@ function renderAllowedUsersList() {
 async function addAllowedUser(e) {
   e.preventDefault();
   if (!isAdmin()) return;
-  const email = document.getElementById("auEmail").value.trim().toLowerCase();
+  const editingEmail = (document.getElementById("auEditingEmail")?.value || "").trim().toLowerCase();
+  const email = (editingEmail || document.getElementById("auEmail").value).trim().toLowerCase();
   const name = document.getElementById("auName").value.trim().slice(0, 100);
   const role = document.getElementById("auRole").value;
+  const nikNakes = cleanNik16(document.getElementById("auNikNakes")?.value || "");
+  const ihsPractitionerId = (document.getElementById("auIhsPractitionerId")?.value || "").trim().slice(0, 64);
+  const clinicalRoles = getSelectedClinicalRolesFromForm();
   if (!email || !name) return;
+  if (nikNakes && nikNakes.length !== 16) {
+    showToast("⚠️ NIK Nakes harus tepat 16 digit (atau kosongkan).");
+    return;
+  }
+
+  const existing = state.allowedUsers.find(x => x.email === email);
+  const nowIso = new Date().toISOString();
+  const finalRole = email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() ? "admin" : role;
 
   try {
     await setDoc(doc(db, "allowedUsers", email), {
       email,
       name,
-      role,
+      role: finalRole,
       active: true,
-      addedAt: new Date().toISOString(),
-      addedBy: state.profile.email
+      addedAt: existing?.addedAt || nowIso,
+      addedBy: existing?.addedBy || state.profile.email,
+      clinicalRoles,
+      nikNakes,
+      ihsPractitionerId,
+      updatedAt: nowIso,
+      updatedBy: state.profile.email
     });
-    document.getElementById("auEmail").value = "";
-    document.getElementById("auName").value = "";
-    showToast(`✅ Akses ${name} (${email}) ditambahkan!`);
+    if (email === state.profile?.email) {
+      state.profile.clinicalRoles = clinicalRoles;
+      state.profile.nikNakes = nikNakes;
+      state.profile.ihsPractitionerId = ihsPractitionerId;
+    }
+    writeAuditLog({
+      entity: "allowedUser",
+      docId: email,
+      action: existing ? "update" : "create",
+      summary: `${existing ? "Update" : "Tambah"} akses ${name} (${finalRole}) • klinis: ${clinicalRoles.join(",") || "-"}`,
+      after: { role: finalRole, clinicalRoles, hasNikNakes: Boolean(nikNakes), hasIhs: Boolean(ihsPractitionerId) }
+    });
+    cancelEditAllowedUser();
+    showToast(`✅ Akses & peran klinis ${name} tersimpan!`);
   } catch (err) {
-    showToast("❌ Gagal menambah akses: " + err.message);
+    showToast("❌ Gagal menyimpan akses: " + err.message);
   }
 }
 
@@ -8356,9 +8574,208 @@ async function removeAllowedUser(email) {
   if (!confirm(`Hapus akses untuk ${email}?`)) return;
   try {
     await deleteDoc(doc(db, "allowedUsers", email));
+    writeAuditLog({
+      entity: "allowedUser",
+      docId: email,
+      action: "delete",
+      summary: `Cabut akses pengguna ${email}`
+    });
     showToast(`🗑️ Akses ${email} dicabut`);
   } catch (err) {
     showToast("❌ Gagal menghapus akses: " + err.message);
+  }
+}
+
+// ==================== ADMIN: MASTER POLI / UNIT LAYANAN (e-PUSKESMAS) ====================
+function renderMasterPoliList() {
+  const el = document.getElementById("masterPoliList");
+  const metaEl = document.getElementById("masterPoliCountMeta");
+  const list = state.masterPoli || [];
+  const activeCount = list.filter(p => p.active).length;
+  if (metaEl) {
+    metaEl.textContent = list.length
+      ? `${list.length} poli terdaftar (${activeCount} aktif di Loket)`
+      : "Belum ada Master Poli di Cloud — klik 'Muat 8 Poli Default' untuk inisialisasi cepat.";
+  }
+  if (!el) return;
+  if (!list.length) {
+    el.innerHTML = `<div class="muted-sm" style="padding:8px 0;">Belum ada poli di Cloud. Klik <strong>✨ Muat 8 Poli Default</strong> di atas.</div>`;
+    return;
+  }
+  el.innerHTML = list.map(p => `
+    <div class="au-row poli-row ${p.active ? "" : "is-inactive"}">
+      <div style="min-width:0;flex:1;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="badge-soft mono" style="font-size:11px;font-weight:800;">${esc(p.prefix)}-001</span>
+          <strong>${esc(p.name)}</strong>
+          <span class="pill pill-hari" style="font-size:10.5px;">${esc(p.code)}</span>
+          <span class="badge-soft" style="font-size:10.5px;${p.active ? "background:#ECFDF5;color:#065F46;" : "background:#FEF2F2;color:#991B1B;"}">${p.active ? "Aktif" : "Nonaktif"}</span>
+        </div>
+        <div class="muted-sm" style="font-size:11px;margin-top:2px;">
+          #${Number(p.order) || 0} • ${esc(p.category || "Medis")}${p.locationIhsId ? ` • IHS Loc: <span class="mono">${esc(p.locationIhsId)}</span>` : ""}
+        </div>
+        ${p.description ? `<div class="muted-sm" style="font-size:11px;">${esc(p.description)}</div>` : ""}
+      </div>
+      <div style="display:flex;gap:5px;flex-shrink:0;align-items:center;">
+        <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="app.editMasterPoli('${esc(p.id)}')">✏️</button>
+        <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="app.toggleMasterPoliActive('${esc(p.id)}')" title="${p.active ? "Nonaktifkan" : "Aktifkan"}">${p.active ? "⏸️" : "▶️"}</button>
+        <button type="button" class="au-del" style="padding:4px 8px;font-size:11px;" onclick="app.deleteMasterPoli('${esc(p.id)}')">🗑️</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function seedDefaultMasterPoli() {
+  if (!isAdmin()) return;
+  const existingIds = new Set((state.masterPoli || []).map(p => p.id));
+  const missing = DEFAULT_MASTER_POLI.filter(p => !existingIds.has(p.id));
+  if (!missing.length) {
+    showToast("✅ Seluruh 8 Poli default sudah tersedia di Cloud.");
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  try {
+    const batch = writeBatch(db);
+    for (const p of missing) {
+      batch.set(doc(db, "masterPoli", p.id), {
+        ...p,
+        createdBy: state.profile.email,
+        updatedAt: nowIso,
+        updatedBy: state.profile.email
+      });
+    }
+    await batch.commit();
+    writeAuditLog({
+      entity: "masterPoli",
+      docId: "seed-default-8",
+      action: "create",
+      summary: `Seed ${missing.length} Poli default e-Puskesmas (${missing.map(x => x.code).join(", ")})`
+    });
+    showToast(`✅ ${missing.length} Poli default berhasil dimuat ke Cloud!`);
+  } catch (err) {
+    showToast("❌ Gagal memuat Poli default: " + err.message);
+  }
+}
+
+function editMasterPoli(id) {
+  if (!isAdmin()) return;
+  const p = (state.masterPoli || []).find(x => x.id === id);
+  if (!p) return;
+  document.getElementById("mpPoliId").value = p.id;
+  document.getElementById("mpPoliName").value = p.name || "";
+  document.getElementById("mpPoliCode").value = p.code || "";
+  document.getElementById("mpPoliPrefix").value = p.prefix || "";
+  document.getElementById("mpPoliCategory").value = p.category || "Medis";
+  document.getElementById("mpPoliOrder").value = Number(p.order) || 1;
+  document.getElementById("mpPoliIhsLoc").value = p.locationIhsId || "";
+  document.getElementById("mpPoliDesc").value = p.description || "";
+  document.getElementById("mpPoliActive").checked = Boolean(p.active);
+  const btn = document.getElementById("btnMpSave");
+  if (btn) btn.textContent = "💾 Update Poli";
+  document.getElementById("btnMpCancelEdit")?.classList.remove("hidden");
+  document.getElementById("mpPoliName")?.focus();
+}
+
+function resetMasterPoliForm() {
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal("mpPoliId", "");
+  setVal("mpPoliName", "");
+  setVal("mpPoliCode", "");
+  setVal("mpPoliPrefix", "");
+  setVal("mpPoliCategory", "Medis");
+  setVal("mpPoliOrder", String((state.masterPoli?.length || 0) + 1));
+  setVal("mpPoliIhsLoc", "");
+  setVal("mpPoliDesc", "");
+  const act = document.getElementById("mpPoliActive");
+  if (act) act.checked = true;
+  const btn = document.getElementById("btnMpSave");
+  if (btn) btn.textContent = "+ Simpan Poli";
+  document.getElementById("btnMpCancelEdit")?.classList.add("hidden");
+}
+
+async function saveMasterPoli(e) {
+  e.preventDefault();
+  if (!isAdmin()) return;
+  const editingId = (document.getElementById("mpPoliId")?.value || "").trim();
+  const name = (document.getElementById("mpPoliName")?.value || "").trim().slice(0, 100);
+  const code = (document.getElementById("mpPoliCode")?.value || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20);
+  const prefix = (document.getElementById("mpPoliPrefix")?.value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+  const category = (document.getElementById("mpPoliCategory")?.value || "Medis").trim().slice(0, 40);
+  const order = Math.max(0, Math.min(999, parseInt(document.getElementById("mpPoliOrder")?.value, 10) || 1));
+  const locationIhsId = (document.getElementById("mpPoliIhsLoc")?.value || "").trim().slice(0, 64);
+  const description = (document.getElementById("mpPoliDesc")?.value || "").trim().slice(0, 240);
+  const active = Boolean(document.getElementById("mpPoliActive")?.checked);
+  if (!name || !code || !prefix) {
+    showToast("⚠️ Nama Poli, Kode, dan Prefix wajib diisi.");
+    return;
+  }
+  const poliId = editingId || slugifyPoliId(name);
+  const existing = (state.masterPoli || []).find(x => x.id === poliId);
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(doc(db, "masterPoli", poliId), {
+      id: poliId,
+      code,
+      name,
+      prefix,
+      category,
+      description,
+      active,
+      order,
+      locationIhsId,
+      createdBy: existing?.createdBy || state.profile.email,
+      updatedAt: nowIso,
+      updatedBy: state.profile.email
+    });
+    writeAuditLog({
+      entity: "masterPoli",
+      docId: poliId,
+      action: existing ? "update" : "create",
+      summary: `${existing ? "Update" : "Tambah"} Master Poli ${name} (${code} / ${prefix})`,
+      after: { code, name, prefix, active, order, locationIhsId }
+    });
+    resetMasterPoliForm();
+    showToast(`✅ Master Poli "${name}" tersimpan!`);
+  } catch (err) {
+    showToast("❌ Gagal menyimpan Poli: " + err.message);
+  }
+}
+
+async function toggleMasterPoliActive(id) {
+  if (!isAdmin()) return;
+  const p = (state.masterPoli || []).find(x => x.id === id);
+  if (!p) return;
+  const nextActive = !p.active;
+  try {
+    await setDoc(doc(db, "masterPoli", id), {
+      ...p,
+      id,
+      active: nextActive,
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.profile.email
+    });
+    showToast(`${nextActive ? "▶️" : "⏸️"} ${p.name} sekarang ${nextActive ? "Aktif" : "Nonaktif"}`);
+  } catch (err) {
+    showToast("❌ Gagal ubah status Poli: " + err.message);
+  }
+}
+
+async function deleteMasterPoli(id) {
+  if (!isAdmin()) return;
+  const p = (state.masterPoli || []).find(x => x.id === id);
+  if (!p) return;
+  if (!confirm(`Hapus Master Poli "${p.name}" (${p.code})?\nTip: Jika hanya ingin menyembunyikan dari Loket, cukup klik tombol Nonaktifkan (⏸️).`)) return;
+  try {
+    await deleteDoc(doc(db, "masterPoli", id));
+    writeAuditLog({
+      entity: "masterPoli",
+      docId: id,
+      action: "delete",
+      summary: `Hapus Master Poli ${p.name} (${p.code})`
+    });
+    showToast(`🗑️ Master Poli "${p.name}" dihapus`);
+  } catch (err) {
+    showToast("❌ Gagal menghapus Poli: " + err.message);
   }
 }
 
@@ -8618,13 +9035,14 @@ window.app = {
   openEditPatientIdentityModal, searchEditIdentityRm, pickEditIdentityRm, unlockEditIdentityName, onEditIdentityRoleChange, submitEditPatientIdentity,
   openNewPatientModal, searchNewPatientRm, pickNewPatientRm, openNewPatientFromRm, onNewPatientGroupChange, submitNewPatient,
   openDischargeModal, submitDischarge, reactivatePatient, deletePatientRecord,
-  openStaffModal, addAllowedUser, removeAllowedUser,
+  openStaffModal, addAllowedUser, editAllowedUser, cancelEditAllowedUser, removeAllowedUser,
+  seedDefaultMasterPoli, editMasterPoli, resetMasterPoliForm, saveMasterPoli, toggleMasterPoliActive, deleteMasterPoli,
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
   setWaMode, setWaAppVersion, renderWaAppReport,
   openDailyWaModal, switchDailyWaModalVersion, refreshDailyWaModalText, copyDailyWaModalText, sendDailyWaModalToWa,
   setWaOutputType, handleWaQuickFile, clearWaQuickCheck, toggleWaExtraPatient, processWaQuickCheck, saveWaQuickToCloud,
-  openBiodataModal, submitBiodata, openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
+  openBiodataModal, checkBiodataDuplicateLive, submitBiodata, openMedicalProfileModal, submitMedicalProfile, openDoctorOrderModal, submitDoctorOrder,
   openResumeMedisModal, copyResumeMedisWa, printResumeMedisPdf,
   seedNovemberToCloud, migratePrivateArchivesToCloud, openAuditLogModal, filterAuditLogs, renderDashboard, renderWaReport,
   setDashboardDate, shiftDashboardDate, resetDashboardDateToday,
