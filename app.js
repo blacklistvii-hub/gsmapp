@@ -75,7 +75,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=89";
+import { createImtController } from "./imt-ui.js?v=92";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 import {
@@ -89,7 +89,7 @@ import {
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
 } from "./poli-catalog.js?v=91";
-import { createPoliController } from "./poli-ui.js?v=91";
+import { createPoliController } from "./poli-ui.js?v=92";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -601,7 +601,7 @@ const jobdeskCtrl = createJobdeskController({
 });
 
 const poliCtrl = createPoliController({
-  db, collection, doc, setDoc, onSnapshot, runTransaction,
+  db, collection, doc, getDoc, setDoc, onSnapshot, runTransaction,
   getState: () => state,
   getAllRekamMedisPatients: () => getAllRekamMedisPatients(),
   getEffectiveStatusPeranList: () => getEffectiveStatusPeranList(),
@@ -9093,6 +9093,10 @@ window.app = {
   checkPoliNewDupLive: () => poliCtrl.checkNewPatientDupLive(),
   submitPoliRegistration: (e) => poliCtrl.submitRegistration(e),
   cancelPoliEncounter: (id) => poliCtrl.cancelEncounter(id),
+  openPoliTriageModal: (id) => poliCtrl.openTriageModal(id),
+  appendPoliTriageKeluhan: (t) => poliCtrl.appendTriageKeluhan(t),
+  updatePoliTriageLive: () => poliCtrl.updateTriageLivePreview(),
+  submitPoliTriage: (e) => poliCtrl.submitTriage(e),
   closeModal, closeModalOnBackdrop,
   copyWaReport, openWhatsApp, exportBackupJson,
   setWaMode, setWaAppVersion, renderWaAppReport,

@@ -1068,7 +1068,7 @@ function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
-function buildDeterministicImtId(dateIso, patientId, patientName) {
+export function buildDeterministicImtId(dateIso, patientId, patientName) {
   const dt = String(dateIso || "").replace(/[^0-9]/g, "").slice(0, 8) || "00000000";
   const keyBase = (patientId && String(patientId).trim())
     ? String(patientId).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")

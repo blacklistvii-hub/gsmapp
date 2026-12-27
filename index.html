@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=78" />
+  <link rel="stylesheet" href="styles.css?v=79" />
 </head>
 <body>
 
@@ -3441,6 +3441,20 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=91"></script>
+  <!-- ==================== MODAL: STASIUN 2 TRIASE & ANTROPOMETRI E-ASHQAF ==================== -->
+  <div id="modalPoliTriage" class="modal-backdrop hidden" onclick="app.closeModalOnBackdrop(event, 'modalPoliTriage')">
+    <div class="modal-sheet" role="dialog" aria-modal="true" style="max-width:720px;">
+      <div class="modal-header">
+        <div>
+          <h3>🩺 Antropometri &amp; Asesmen Awal / Triase (Stasiun 2)</h3>
+          <div class="muted-sm">BB/TB/IMT Kemenkes, Lingkar Perut, TTV, Skoring EWS NEWS2 &amp; Auto-Sinkron Antropometri</div>
+        </div>
+        <button class="close-x" onclick="app.closeModal('modalPoliTriage')">×</button>
+      </div>
+      <div id="modalPoliTriageBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=92"></script>
 </body>
 </html>
