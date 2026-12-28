@@ -6371,3 +6371,182 @@ body {
   border: 1px dashed #6EE7B7;
   color: #065F46;
 }
+
+/* ==================== V96: LAPORAN DATA KESEHATAN PENGURUS & SANTRI (PER DIVISI RAKER) ==================== */
+.divrep-wrap {
+  margin-top: 12px;
+}
+.divrep-header-card {
+  background: linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 60%, #ECFDF5 100%);
+  border: 1px solid #A7F3D0;
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.divrep-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.divrep-kicker {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: #059669;
+  text-transform: uppercase;
+}
+.divrep-title {
+  margin: 2px 0 3px;
+  font-size: 16px;
+  font-weight: 800;
+  color: #064E3B;
+  letter-spacing: 0.2px;
+}
+.divrep-sub {
+  font-size: 12px;
+  color: #475569;
+}
+.divrep-export-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.divrep-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #D1FAE5;
+}
+.divrep-kpi-strip {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.divrep-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: #fff;
+  border: 1px solid #CBD5E1;
+  color: #334155;
+}
+.divrep-pill.is-ok { background: #DCFCE7; border-color: #86EFAC; color: #166534; }
+.divrep-pill.is-muted { background: #F1F5F9; border-color: #CBD5E1; color: #475569; }
+.divrep-pill.is-warn { background: #FEF3C7; border-color: #FCD34D; color: #92400E; }
+.divrep-pill.is-danger { background: #FEE2E2; border-color: #FCA5A5; color: #991B1B; }
+.divrep-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid #CBD5E1;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.divrep-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.divrep-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #065F46;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  text-align: center;
+  padding: 9px 7px;
+  border: 1px solid #047857;
+  white-space: nowrap;
+}
+.divrep-table tbody td {
+  padding: 7px 8px;
+  border: 1px solid #E2E8F0;
+  vertical-align: middle;
+  color: #0F172A;
+}
+.divrep-table tbody tr:hover td:not(.divrep-div-cell) {
+  background: #F0FDF4;
+}
+.divrep-table tbody tr.is-unchecked td:not(.divrep-div-cell) {
+  background: #F8FAFC;
+  color: #64748B;
+}
+.divrep-table tbody tr.is-leader td.c-name {
+  background: #ECFDF5;
+}
+.divrep-div-cell {
+  background: #F8FAFC;
+  text-align: center;
+  font-weight: 800;
+  color: #065F46;
+  border-left: 2px solid #CBD5E1 !important;
+  border-right: 2px solid #CBD5E1 !important;
+}
+.divrep-div-name {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.divrep-div-stat {
+  margin-top: 3px;
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  color: #334155;
+  font-size: 10px;
+  font-weight: 700;
+}
+.divrep-table td.c-no,
+.divrep-table td.c-num {
+  text-align: center;
+  white-space: nowrap;
+}
+.divrep-table td.c-text {
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.divrep-table td.cell-danger {
+  background: #FEE2E2 !important;
+  color: #991B1B !important;
+  font-weight: 800;
+}
+.divrep-table td.cell-warn {
+  background: #FEF3C7 !important;
+  color: #92400E !important;
+  font-weight: 700;
+}
+.divrep-name-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #0F172A;
+  cursor: pointer;
+}
+.divrep-name-link:hover {
+  color: #059669;
+  text-decoration: underline;
+}
+.divrep-name-link.is-bold,
+.is-bold {
+  font-weight: 800;
+}
+.divrep-role-dot {
+  margin-left: 4px;
+  font-size: 11px;
+}

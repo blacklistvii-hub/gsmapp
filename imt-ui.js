@@ -1142,7 +1142,11 @@ export function createImtController(deps) {
     seqOnlyUnchecked: true,
     seqIdx: 0,
     seqSavedIds: [],
-    seqSkippedIds: []
+    seqSkippedIds: [],
+    // Mode Laporan Data Kesehatan per Divisi (Raker)
+    divReportCabang: "semua",
+    divReportDivisi: "semua",
+    divReportIncludeUnchecked: true
   };
 
   function normalizeLegacyKelompok(rawKel, rawName = "", rawNote = "") {
@@ -1819,7 +1823,10 @@ export function createImtController(deps) {
       </div>
     ` : "";
 
-    const bodyHtml = renderImtDataCards(rows, writable, isMultiMonth);
+    const isDivisiMode = imtState.viewMode === "divisi";
+    const bodyHtml = isDivisiMode
+      ? renderDivisionHealthReportView(startM, endM, rangeLabel)
+      : renderImtDataCards(rows, writable, isMultiMonth);
 
     container.innerHTML = `
       ${repairBannerHtml}
@@ -1835,6 +1842,7 @@ export function createImtController(deps) {
             ${writable ? `<button type="button" class="btn-primary" onclick="app.openImtSeqModal()">⚡ Input Satu per Satu</button>` : ""}
             ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtModal()">+ Input Satuan</button>` : ""}
             ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtImportModal()">📥 Impor Spreadsheet</button>` : ""}
+            <button type="button" class="${isDivisiMode ? "btn-primary" : "btn-secondary"}" style="${isDivisiMode ? "background:#0F766E;" : ""}" onclick="app.setImtViewMode('${isDivisiMode ? "data" : "divisi"}')">${isDivisiMode ? "🗂️ Kembali ke Kartu" : "📊 Laporan Per Divisi (Raker)"}</button>
           </div>
         </div>
 
@@ -1921,13 +1929,19 @@ export function createImtController(deps) {
 
         <div class="imt-view-switch" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <div class="filter-chips" style="margin:0;">
-            <button type="button" class="chip ${imtState.filterCategory === "semua" ? "active" : ""}" onclick="app.setImtCategoryFilter('semua')">Semua (${totalCount})</button>
-            <button type="button" class="chip ${imtState.filterCategory === "normal" ? "active" : ""}" onclick="app.setImtCategoryFilter('normal')">✅ Normal (${normalCount})</button>
-            <button type="button" class="chip ${imtState.filterCategory === "under" ? "active" : ""}" onclick="app.setImtCategoryFilter('under')">📉 Kurang (${underCount})</button>
-            <button type="button" class="chip ${imtState.filterCategory === "over" ? "active" : ""}" onclick="app.setImtCategoryFilter('over')">📈 Lebih/Obesitas (${overCount})</button>
-            <button type="button" class="chip ${imtState.filterCategory === "flag" ? "active" : ""}" onclick="app.setImtCategoryFilter('flag')">🩺 Ada Flag (${flagCount})</button>
+            <button type="button" class="chip ${!isDivisiMode ? "active" : ""}" onclick="app.setImtViewMode('data')">🗂️ Tampilan Kartu</button>
+            <button type="button" class="chip ${isDivisiMode ? "active" : ""}" style="${isDivisiMode ? "background:#0F766E;border-color:#0F766E;color:#fff;" : ""}" onclick="app.setImtViewMode('divisi')">📊 Output Laporan Per Divisi (Raker)</button>
           </div>
-          ${isMultiMonth ? `
+          ${!isDivisiMode ? `
+            <div class="filter-chips" style="margin:0;">
+              <button type="button" class="chip ${imtState.filterCategory === "semua" ? "active" : ""}" onclick="app.setImtCategoryFilter('semua')">Semua (${totalCount})</button>
+              <button type="button" class="chip ${imtState.filterCategory === "normal" ? "active" : ""}" onclick="app.setImtCategoryFilter('normal')">✅ Normal (${normalCount})</button>
+              <button type="button" class="chip ${imtState.filterCategory === "under" ? "active" : ""}" onclick="app.setImtCategoryFilter('under')">📉 Kurang (${underCount})</button>
+              <button type="button" class="chip ${imtState.filterCategory === "over" ? "active" : ""}" onclick="app.setImtCategoryFilter('over')">📈 Lebih/Obesitas (${overCount})</button>
+              <button type="button" class="chip ${imtState.filterCategory === "flag" ? "active" : ""}" onclick="app.setImtCategoryFilter('flag')">🩺 Ada Flag (${flagCount})</button>
+            </div>
+          ` : ""}
+          ${(!isDivisiMode && isMultiMonth) ? `
             <div style="display:flex;gap:4px;align-items:center;">
               <button type="button" class="chip ${imtState.listGrouping === "person" ? "active" : ""}" onclick="app.setImtListGrouping('person')">👤 Ringkas per Orang (${uniqueInRange.length})</button>
               <button type="button" class="chip ${imtState.listGrouping === "all" ? "active" : ""}" onclick="app.setImtListGrouping('all')">📅 Semua Catatan (${totalChecksCount})</button>
@@ -3943,6 +3957,676 @@ export function createImtController(deps) {
     }
   }
 
+  // ==================== LAPORAN DATA KESEHATAN PENGURUS & SANTRI (PER DIVISI — SIAP RAKER) ====================
+  function getMonthsBetween(startM, endM) {
+    const out = [];
+    if (!startM || !endM) return out;
+    const [sy, sm] = startM.split("-").map(Number);
+    const [ey, em] = endM.split("-").map(Number);
+    if (!sy || !sm || !ey || !em) return [endM];
+    let y = sy, m = sm, guard = 0;
+    while ((y < ey || (y === ey && m <= em)) && guard < 24) {
+      out.push(`${y}-${String(m).padStart(2, "0")}`);
+      m += 1;
+      if (m > 12) { m = 1; y += 1; }
+      guard += 1;
+    }
+    return out.length ? out : [endM];
+  }
+
+  function resolveCleanDivisionLabel(patient, imtRec) {
+    const normDiv = patient ? inferPeranDivisi(patient) : (imtRec?._rmNormDivisi || "");
+    if (normDiv) return normDiv.replace(/^Divisi\s+/i, "").trim();
+    const rawDiv = String(patient?.divisi || imtRec?.rmDivisi || "").trim();
+    if (rawDiv && !/^(umum|-|santri|pengurus|ashqaf|maryam)$/i.test(rawDiv)) {
+      return rawDiv.replace(/^Divisi\s+/i, "").trim();
+    }
+    const cabang = patient ? inferCabangUnit(patient) : (imtRec?.kelompok || "Lainnya");
+    return cabang || "Lainnya";
+  }
+
+  function getPeriodSickStatsForPerson(patient, imtRec, monthList) {
+    const norm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const pId = patient?.id || imtRec?.patientId || "";
+    const pName = patient?.name || imtRec?.patientName || "";
+    const fullName = patient?.biodata?.namaLengkap || "";
+    const aliases = Array.isArray(patient?._aliasNames) ? patient._aliasNames : [];
+    const cands = new Set([norm(pName), norm(fullName), ...aliases.map(norm)].filter(Boolean));
+    const days = [];
+    const symptoms = new Set();
+
+    for (const mId of monthList) {
+      const merged = getRakerMergedDataset(mId);
+      (merged.dailyReports || []).forEach(dr => {
+        if (!(dr.date || "").startsWith(mId)) return;
+        const entries = dr.entries || {};
+        const hit = Object.values(entries).find(e => {
+          if (pId && e.patientId === pId) return true;
+          const en = norm(e.name);
+          if (!en) return false;
+          for (const c of cands) {
+            if (en === c || (en.length >= 4 && c.includes(en)) || (c.length >= 4 && en.includes(c))) return true;
+          }
+          return false;
+        });
+        if (hit) {
+          if (!days.includes(dr.date)) days.push(dr.date);
+          const k = String(hit.keluhan || "").trim();
+          if (k && k !== "-") {
+            k.split(/[,;]+/).map(x => x.trim()).filter(Boolean).slice(0, 3).forEach(s => symptoms.add(s));
+          }
+        }
+      });
+    }
+
+    days.sort();
+    let episodes = 0;
+    if (days.length > 0) {
+      episodes = 1;
+      for (let i = 1; i < days.length; i++) {
+        const diff = Math.round((Date.parse(days[i]) - Date.parse(days[i - 1])) / 86400000);
+        if (diff >= 3) episodes += 1;
+      }
+    }
+    return {
+      lamaHari: days.length,
+      frek: episodes,
+      gejala: Array.from(symptoms).slice(0, 4).join(", ")
+    };
+  }
+
+  function buildDivisionHealthReport(startM, endM) {
+    const monthList = getMonthsBetween(startM, endM);
+    const allRm = getAllRekamMedisPatients() || [];
+    const periodImt = imtState.records.filter(r => {
+      const m = r.monthId || (r.date || "").slice(0, 7);
+      return m >= startM && m <= endM;
+    });
+
+    // Group IMT records per canonical person in the selected period
+    const normKey = s => String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]/g, "");
+    const imtByPersonKey = new Map();
+    const personKeyOfImt = (r) => r._rmNik16 ? `nik:${r._rmNik16}` : (r.patientId ? `rm:${r.patientId}` : `nm:${normKey(r.patientName)}`);
+    const personKeyOfRm = (p) => {
+      const nik = String(p?.biodata?.nik || "").replace(/\D/g, "");
+      if (nik.length === 16) return `nik:${nik}`;
+      return `rm:${p.id}`;
+    };
+
+    for (const r of periodImt) {
+      const k = personKeyOfImt(r);
+      if (!imtByPersonKey.has(k)) imtByPersonKey.set(k, []);
+      imtByPersonKey.get(k).push(r);
+    }
+
+    const rowMap = new Map();
+
+    // 1. Seed from Master RM (so division members who haven't been checked yet still appear if includeUnchecked is true)
+    for (const p of allRm) {
+      if (!p || !p.id || !p.name) continue;
+      const pk = personKeyOfRm(p);
+      const recs = (imtByPersonKey.get(pk) || imtByPersonKey.get(`rm:${p.id}`) || imtByPersonKey.get(`nm:${normKey(p.name)}`) || [])
+        .slice()
+        .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+      const latestRec = recs.length ? recs[recs.length - 1] : null;
+      const cabang = inferCabangUnit(p);
+      const statusPeran = inferStatusPeran(p);
+      const isLeader = isPengurusStatusPeran(statusPeran) || inferPatientRole(p) === "pengurus";
+      const divisi = resolveCleanDivisionLabel(p, latestRec);
+
+      rowMap.set(pk, {
+        personKey: pk,
+        patientId: p.id,
+        patient: p,
+        name: p.name,
+        cabang,
+        statusPeran,
+        isLeader,
+        divisi,
+        recs,
+        latestRec
+      });
+    }
+
+    // 2. Include any IMT record in period whose person was not matched to RM
+    for (const [k, recs] of imtByPersonKey.entries()) {
+      const sorted = recs.slice().sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+      const latestRec = sorted[sorted.length - 1];
+      const already = rowMap.has(k) || (latestRec.patientId && Array.from(rowMap.values()).some(x => x.patientId === latestRec.patientId));
+      if (already) continue;
+      rowMap.set(k, {
+        personKey: k,
+        patientId: latestRec.patientId || "",
+        patient: null,
+        name: latestRec.patientName,
+        cabang: latestRec.kelompok || "Umum",
+        statusPeran: latestRec._rmStatusPeran || "",
+        isLeader: latestRec._rmRoleType === "pengurus",
+        divisi: resolveCleanDivisionLabel(null, latestRec),
+        recs: sorted,
+        latestRec
+      });
+    }
+
+    let items = Array.from(rowMap.values());
+
+    // Collect available divisions & cabangs BEFORE filtering divisi so dropdowns stay complete
+    const allCabangs = CABANG_UNIT_OPTIONS.slice();
+    const divCountMap = new Map();
+    for (const it of items) {
+      if (imtState.divReportCabang !== "semua" && it.cabang !== imtState.divReportCabang) continue;
+      if (!imtState.divReportIncludeUnchecked && !it.latestRec) continue;
+      divCountMap.set(it.divisi, (divCountMap.get(it.divisi) || 0) + 1);
+    }
+    const availableDivisions = Array.from(divCountMap.keys()).sort((a, b) => a.localeCompare(b, "id"));
+
+    // Apply filters
+    if (imtState.divReportCabang !== "semua") {
+      items = items.filter(it => it.cabang === imtState.divReportCabang);
+    }
+    if (!imtState.divReportIncludeUnchecked) {
+      items = items.filter(it => Boolean(it.latestRec));
+    }
+    if (imtState.divReportDivisi !== "semua") {
+      items = items.filter(it => it.divisi === imtState.divReportDivisi);
+    }
+    if (imtState.searchQuery) {
+      const q = imtState.searchQuery.toLowerCase();
+      items = items.filter(it =>
+        (it.name || "").toLowerCase().includes(q) ||
+        (it.divisi || "").toLowerCase().includes(q) ||
+        (it.cabang || "").toLowerCase().includes(q) ||
+        (it.patientId || "").toLowerCase().includes(q)
+      );
+    }
+
+    // Enrich each item with exact 14 columns
+    const enriched = items.map(it => {
+      const r = it.latestRec;
+      const suhus = it.recs.map(x => Number(x.suhu)).filter(v => Number.isFinite(v) && v >= 30 && v <= 45);
+      const avgSuhu = suhus.length ? Math.round((suhus.reduce((a, b) => a + b, 0) / suhus.length) * 10) / 10 : null;
+      const sick = getPeriodSickStatsForPerson(it.patient, r, monthList);
+      const riwayatParts = [];
+      if (it.patient?.riwayatKronis && !/^tidak ada|-$/i.test(it.patient.riwayatKronis.trim())) {
+        riwayatParts.push(it.patient.riwayatKronis.trim());
+      }
+      if (it.patient?.alergi && !/^tidak ada|-$/i.test(it.patient.alergi.trim())) {
+        riwayatParts.push(`Alergi: ${it.patient.alergi.trim()}`);
+      }
+
+      const ketParts = [];
+      const realFlags = r ? (r.flags || []).filter(f => !/Efek AC/i.test(f)) : [];
+      if (r && r.imt != null) {
+        const tone = getToneOfRecord(r);
+        if (tone !== "normal") ketParts.push(`IMT ${fmtNumId(r.imt)} (${r.imtCategory})`);
+        else ketParts.push(`IMT ${fmtNumId(r.imt)} (Normal)`);
+      }
+      if (realFlags.length) ketParts.push(realFlags.join("; "));
+      if (r?.note && !/Auto-sinkron Triase/i.test(r.note)) ketParts.push(r.note.trim());
+
+      const tdHigh = Boolean(r && ((r.sistolik && r.sistolik >= 140) || (r.diastolik && r.diastolik >= 90)));
+      const fever = Boolean(avgSuhu != null && avgSuhu >= 37.5);
+      const imtTone = r ? getToneOfRecord(r) : "neutral";
+      const hasClinicalFlag = tdHigh || fever || ["over", "obese", "danger", "under"].includes(imtTone) || realFlags.length > 0;
+
+      return {
+        ...it,
+        checked: Boolean(r),
+        tdStr: (r?.sistolik && r?.diastolik) ? `${r.sistolik}/${r.diastolik}` : "",
+        djStr: r?.nadi != null ? `${r.nadi} /m` : "",
+        tbStr: r?.tb != null ? `${fmtNumId(r.tb)} cm` : "",
+        bbStr: r?.bb != null ? `${fmtNumId(r.bb)} kg` : "",
+        lpStr: r?.lp != null ? `${fmtNumId(r.lp)} cm` : "",
+        sbStr: avgSuhu != null ? `${fmtNumId(avgSuhu)} °C` : "",
+        lamaSakitStr: sick.lamaHari > 0 ? `${sick.lamaHari} hari` : "",
+        frekSakitStr: sick.frek > 0 ? `${sick.frek}×` : "",
+        gejalaSakitStr: sick.gejala || "",
+        riwayatSakitStr: riwayatParts.join(" • "),
+        keteranganStr: ketParts.join(" • "),
+        lamaHari: sick.lamaHari,
+        frekSakit: sick.frek,
+        tdHigh,
+        fever,
+        imtTone,
+        hasClinicalFlag
+      };
+    });
+
+    // Group by division; sort Pengurus/Ketua Divisi first (bold), then alphabetically
+    const groupMap = new Map();
+    for (const row of enriched) {
+      if (!groupMap.has(row.divisi)) groupMap.set(row.divisi, []);
+      groupMap.get(row.divisi).push(row);
+    }
+
+    const groups = Array.from(groupMap.entries())
+      .map(([divisi, rows]) => {
+        rows.sort((a, b) => {
+          if (a.isLeader !== b.isLeader) return a.isLeader ? -1 : 1;
+          if (a.checked !== b.checked) return a.checked ? -1 : 1;
+          return String(a.name || "").localeCompare(String(b.name || ""), "id");
+        });
+        const checkedCount = rows.filter(x => x.checked).length;
+        const sickCount = rows.filter(x => x.frekSakit > 0).length;
+        const flagCount = rows.filter(x => x.hasClinicalFlag).length;
+        return { divisi, rows, checkedCount, totalCount: rows.length, sickCount, flagCount };
+      })
+      .sort((a, b) => {
+        if ((b.checkedCount > 0) !== (a.checkedCount > 0)) return b.checkedCount > 0 ? 1 : -1;
+        return a.divisi.localeCompare(b.divisi, "id");
+      });
+
+    // Assign continuous NO. 1..N
+    let seqNo = 1;
+    for (const g of groups) {
+      for (const r of g.rows) {
+        r.no = seqNo++;
+      }
+    }
+
+    const totalMembers = enriched.length;
+    const totalChecked = enriched.filter(x => x.checked).length;
+    const totalSick = enriched.filter(x => x.frekSakit > 0).length;
+    const totalFlags = enriched.filter(x => x.hasClinicalFlag).length;
+
+    return {
+      groups,
+      flatRows: groups.flatMap(g => g.rows),
+      availableDivisions,
+      allCabangs,
+      divCountMap,
+      totalMembers,
+      totalChecked,
+      totalUnchecked: totalMembers - totalChecked,
+      totalSick,
+      totalFlags,
+      pctChecked: totalMembers > 0 ? Math.round((totalChecked / totalMembers) * 100) : 0
+    };
+  }
+
+  function renderDivisionHealthReportView(startM, endM, rangeLabel) {
+    const rep = buildDivisionHealthReport(startM, endM);
+    const scopeLabel = [
+      imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi",
+      imtState.divReportCabang !== "semua" ? imtState.divReportCabang : ""
+    ].filter(Boolean).join(" • ");
+
+    const tableRowsHtml = rep.groups.map(g => {
+      return g.rows.map((r, idxInDiv) => {
+        const divCell = idxInDiv === 0
+          ? `<td class="divrep-div-cell" rowspan="${g.rows.length}">
+               <div class="divrep-div-name">${esc(g.divisi)}</div>
+               <div class="divrep-div-stat">${g.checkedCount}/${g.totalCount} cek</div>
+             </td>`
+          : "";
+        const rowCls = [
+          !r.checked ? "is-unchecked" : "",
+          r.isLeader ? "is-leader" : "",
+          r.hasClinicalFlag ? "has-flag" : ""
+        ].filter(Boolean).join(" ");
+
+        const tdCls = r.tdHigh ? "cell-danger" : "";
+        const sbCls = r.fever ? "cell-danger" : "";
+        const bbCls = (r.imtTone === "obese" || r.imtTone === "danger") ? "cell-danger" : (r.imtTone === "over" || r.imtTone === "under" ? "cell-warn" : "");
+        const sickCls = r.frekSakit > 0 ? "cell-warn" : "";
+
+        const nameHtml = r.patientId
+          ? `<button type="button" class="divrep-name-link ${r.isLeader ? "is-bold" : ""}" onclick="app.openCppt('${esc(r.patientId)}')" title="Buka Rekam Medis">${esc(r.name)}</button>`
+          : `<span class="${r.isLeader ? "is-bold" : ""}">${esc(r.name)}</span>`;
+
+        return `
+          <tr class="${rowCls}">
+            <td class="c-no mono">${r.no}</td>
+            <td class="c-name">
+              ${nameHtml}
+              ${r.isLeader ? `<span class="divrep-role-dot" title="${esc(r.statusPeran)}">👔</span>` : ""}
+            </td>
+            ${divCell}
+            <td class="c-num mono ${tdCls}">${esc(r.tdStr || "-")}</td>
+            <td class="c-num mono">${esc(r.djStr || "-")}</td>
+            <td class="c-num mono">${esc(r.tbStr || "-")}</td>
+            <td class="c-num mono ${bbCls}">${esc(r.bbStr || "-")}</td>
+            <td class="c-num mono">${esc(r.lpStr || "-")}</td>
+            <td class="c-num mono ${sbCls}">${esc(r.sbStr || "-")}</td>
+            <td class="c-num ${sickCls}">${esc(r.lamaSakitStr || "-")}</td>
+            <td class="c-num ${sickCls}">${esc(r.frekSakitStr || "-")}</td>
+            <td class="c-text">${esc(r.gejalaSakitStr || "-")}</td>
+            <td class="c-text">${esc(r.riwayatSakitStr || "-")}</td>
+            <td class="c-text">${esc(r.keteranganStr || (r.checked ? "Stabil" : "Belum cek bulan ini"))}</td>
+          </tr>
+        `;
+      }).join("");
+    }).join("");
+
+    return `
+      <div class="divrep-wrap">
+        <div class="divrep-header-card">
+          <div class="divrep-title-row">
+            <div>
+              <div class="divrep-kicker">GRIYA SEHAT MARYAM • PONDOK ASHQAF &amp; MARYAM COLLEGE</div>
+              <h3 class="divrep-title">LAPORAN DATA KESEHATAN PENGURUS DAN SANTRI</h3>
+              <div class="divrep-sub">Periode: <strong>${esc(rangeLabel)}</strong> • Cakupan: <strong>${esc(scopeLabel)}</strong></div>
+            </div>
+            <div class="divrep-export-btns">
+              <button type="button" class="btn-primary" style="background:#0F766E;" onclick="app.printImtDivisionReport()">🖨️ Cetak / PDF (A4)</button>
+              <button type="button" class="btn-primary" style="background:#15803D;" onclick="app.exportImtDivisionExcel()">📊 Unduh Excel (.xlsx)</button>
+              <button type="button" class="btn-secondary" onclick="app.copyImtDivisionWa()">📋 Salin Pengantar WA</button>
+            </div>
+          </div>
+
+          <div class="divrep-controls">
+            <select class="select-input imt-sel" style="min-width:190px;" onchange="app.setImtDivReportDivisi(this.value)" aria-label="Pilih Divisi untuk Distribusi">
+              <option value="semua" ${imtState.divReportDivisi === "semua" ? "selected" : ""}>🧩 Semua Divisi (${rep.availableDivisions.length} divisi)</option>
+              ${rep.availableDivisions.map(d => `<option value="${esc(d)}" ${imtState.divReportDivisi === d ? "selected" : ""}>${esc(d)} (${rep.divCountMap.get(d) || 0})</option>`).join("")}
+            </select>
+            <select class="select-input imt-sel" style="min-width:175px;" onchange="app.setImtDivReportCabang(this.value)" aria-label="Filter Cabang Pondok">
+              <option value="semua" ${imtState.divReportCabang === "semua" ? "selected" : ""}>📍 Semua Cabang / Unit</option>
+              ${rep.allCabangs.map(c => `<option value="${esc(c)}" ${imtState.divReportCabang === c ? "selected" : ""}>📍 ${esc(c)}</option>`).join("")}
+            </select>
+            <label class="check-row" style="margin:0;font-size:12px;">
+              <input type="checkbox" ${imtState.divReportIncludeUnchecked ? "checked" : ""} onchange="app.toggleImtDivReportUnchecked(this.checked)" />
+              <span>Tampilkan anggota RM yang belum cek bulan ini</span>
+            </label>
+          </div>
+
+          <div class="divrep-kpi-strip">
+            <span class="divrep-pill">👥 Total Anggota: <strong>${rep.totalMembers}</strong></span>
+            <span class="divrep-pill is-ok">✅ Sudah Cek: <strong>${rep.totalChecked}</strong> (${rep.pctChecked}%)</span>
+            <span class="divrep-pill is-muted">⏳ Belum Cek: <strong>${rep.totalUnchecked}</strong></span>
+            <span class="divrep-pill is-warn">🩺 Pernah Sakit: <strong>${rep.totalSick}</strong></span>
+            <span class="divrep-pill is-danger">⚠️ Catatan TTV/IMT: <strong>${rep.totalFlags}</strong></span>
+          </div>
+        </div>
+
+        ${rep.flatRows.length === 0 ? `
+          <div class="empty-state" style="padding:28px 12px;">Tidak ada data anggota untuk filter divisi/cabang ini.</div>
+        ` : `
+          <div class="divrep-table-scroll">
+            <table class="divrep-table">
+              <thead>
+                <tr>
+                  <th style="width:42px;">NO.</th>
+                  <th style="min-width:165px;">NAMA</th>
+                  <th style="min-width:135px;">DIVISI</th>
+                  <th style="min-width:74px;">TD</th>
+                  <th style="min-width:64px;">DJ</th>
+                  <th style="min-width:72px;">TB</th>
+                  <th style="min-width:68px;">BB</th>
+                  <th style="min-width:66px;">LP</th>
+                  <th style="min-width:84px;">SB (AVG/DAY)</th>
+                  <th style="min-width:78px;">LAMA SAKIT</th>
+                  <th style="min-width:72px;">FREK. SAKIT</th>
+                  <th style="min-width:140px;">GEJALA SAKIT</th>
+                  <th style="min-width:135px;">RIWAYAT SAKIT</th>
+                  <th style="min-width:165px;">KETERANGAN</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${tableRowsHtml}
+              </tbody>
+            </table>
+          </div>
+          <div class="muted-sm" style="margin-top:8px;font-size:11.5px;">
+            💡 <strong>Tips Distribusi:</strong> Pilih 1 Divisi pada dropdown di atas, lalu klik <strong>🖨️ Cetak / PDF (A4)</strong> atau <strong>📊 Unduh Excel (.xlsx)</strong> untuk langsung dikirim ke Ketua Divisi sebagai bahan Rapat Kerja Bulanan. Nama <strong>tebal (👔)</strong> menandakan Pengurus / Ketua Divisi.
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  function safeExcelText(v) {
+    const s = String(v ?? "");
+    if (/^[\t\r]*[=+\-@\t\r]/.test(s)) return "'" + s;
+    return s;
+  }
+
+  function printDivisionReportPdf() {
+    const startM = imtState.startMonth || getLatestDataMonth();
+    const endM = imtState.endMonth || startM;
+    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    const rep = buildDivisionHealthReport(startM, endM);
+    if (!rep.flatRows.length) {
+      showToast("⚠️ Tidak ada data untuk dicetak.");
+      return;
+    }
+    const scopeLabel = [
+      imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi",
+      imtState.divReportCabang !== "semua" ? imtState.divReportCabang : ""
+    ].filter(Boolean).join(" • ");
+
+    const bodyRows = rep.groups.map(g => g.rows.map((r, idx) => `
+      <tr class="${!r.checked ? "un" : ""}">
+        <td class="c">${r.no}</td>
+        <td class="${r.isLeader ? "b" : ""}">${esc(r.name)}</td>
+        ${idx === 0 ? `<td class="c b divc" rowspan="${g.rows.length}">${esc(g.divisi)}</td>` : ""}
+        <td class="c ${r.tdHigh ? "hi" : ""}">${esc(r.tdStr)}</td>
+        <td class="c">${esc(r.djStr)}</td>
+        <td class="c">${esc(r.tbStr)}</td>
+        <td class="c ${r.imtTone === "obese" || r.imtTone === "danger" ? "hi" : ""}">${esc(r.bbStr)}</td>
+        <td class="c">${esc(r.lpStr)}</td>
+        <td class="c ${r.fever ? "hi" : ""}">${esc(r.sbStr)}</td>
+        <td class="c">${esc(r.lamaSakitStr)}</td>
+        <td class="c">${esc(r.frekSakitStr)}</td>
+        <td>${esc(r.gejalaSakitStr)}</td>
+        <td>${esc(r.riwayatSakitStr)}</td>
+        <td>${esc(r.keteranganStr)}</td>
+      </tr>
+    `).join("")).join("");
+
+    const html = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Laporan Data Kesehatan Pengurus &amp; Santri — ${esc(rangeLabel)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #0F172A; font-size: 10.5px; margin: 12px; }
+    .no-print { margin-bottom: 10px; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2.5px solid #065F46; padding-bottom: 8px; margin-bottom: 10px; }
+    .hdr h1 { margin: 0; font-size: 17px; letter-spacing: 0.4px; color: #065F46; }
+    .hdr .sub { font-size: 11px; color: #475569; margin-top: 2px; }
+    .period-pill { padding: 4px 12px; border: 1.5px solid #065F46; border-radius: 6px; font-weight: 800; color: #065F46; background: #ECFDF5; font-size: 12px; }
+    .sum { display: flex; gap: 14px; font-size: 11px; margin-bottom: 8px; color: #334155; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #94A3B8; padding: 4px 5px; vertical-align: middle; }
+    th { background: #065F46; color: #fff; font-size: 9.5px; text-align: center; font-weight: 700; }
+    td.c { text-align: center; }
+    td.b { font-weight: 700; }
+    td.divc { background: #F8FAFC; font-size: 10.5px; }
+    tr.un td { color: #64748B; background: #F8FAFC; }
+    td.hi { background: #FEE2E2; color: #991B1B; font-weight: 700; }
+    .sign { margin-top: 18px; display: flex; justify-content: space-between; font-size: 11px; padding: 0 24px; }
+    .sign-box { text-align: center; min-width: 190px; }
+    .sign-space { height: 48px; }
+    @media print { .no-print { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button onclick="window.print()" style="padding:8px 16px;background:#059669;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">🖨️ Cetak / Simpan PDF (A4 Landscape)</button>
+    <button onclick="window.close()" style="padding:8px 14px;background:#E2E8F0;color:#0F172A;border:none;border-radius:8px;font-weight:700;cursor:pointer;margin-left:6px;">Tutup</button>
+  </div>
+  <div class="hdr">
+    <div>
+      <h1>LAPORAN DATA KESEHATAN PENGURUS DAN SANTRI</h1>
+      <div class="sub">Griya Sehat Maryam (Tim GSM) • Pondok Ashqaf &amp; Maryam College • Cakupan: <strong>${esc(scopeLabel)}</strong></div>
+    </div>
+    <div class="period-pill">${esc(rangeLabel)}</div>
+  </div>
+  <div class="sum">
+    <span>Total Anggota: <strong>${rep.totalMembers}</strong></span>
+    <span>• Sudah Cek Kesehatan: <strong>${rep.totalChecked} (${rep.pctChecked}%)</strong></span>
+    <span>• Belum Cek: <strong>${rep.totalUnchecked}</strong></span>
+    <span>• Pernah Sakit Bln Ini: <strong>${rep.totalSick}</strong></span>
+    <span>• Catatan TTV/IMT: <strong>${rep.totalFlags}</strong></span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28px;">NO.</th>
+        <th style="width:135px;">NAMA</th>
+        <th style="width:105px;">DIVISI</th>
+        <th style="width:55px;">TD</th>
+        <th style="width:45px;">DJ</th>
+        <th style="width:52px;">TB</th>
+        <th style="width:48px;">BB</th>
+        <th style="width:48px;">LP</th>
+        <th style="width:62px;">SB (AVG/DAY)</th>
+        <th style="width:56px;">LAMA SAKIT</th>
+        <th style="width:52px;">FREK. SAKIT</th>
+        <th style="width:105px;">GEJALA SAKIT</th>
+        <th style="width:95px;">RIWAYAT SAKIT</th>
+        <th>KETERANGAN</th>
+      </tr>
+    </thead>
+    <tbody>${bodyRows}</tbody>
+  </table>
+  <div class="sign">
+    <div class="sign-box">
+      <div>Mengetahui,</div>
+      <div><strong>Ketua Divisi / Pimpinan Unit</strong></div>
+      <div class="sign-space"></div>
+      <div>( _________________________ )</div>
+    </div>
+    <div class="sign-box">
+      <div>Pontianak, ${esc(fmtDateId(getState().todayIso))}</div>
+      <div><strong>Koordinator Griya Sehat Maryam</strong></div>
+      <div class="sign-space"></div>
+      <div>( _________________________ )</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const win = window.open("", "_blank", "width=1120,height=760");
+    if (!win) {
+      showToast("⚠️ Pop-up diblokir browser — izinkan pop-up untuk mencetak PDF.");
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+
+  function exportDivisionReportExcel() {
+    const XLSXLib = window.XLSX;
+    if (!XLSXLib) {
+      showToast("❌ Modul Excel (.xlsx) belum termuat. Silakan refresh halaman lalu coba lagi.");
+      return;
+    }
+    const startM = imtState.startMonth || getLatestDataMonth();
+    const endM = imtState.endMonth || startM;
+    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    const rep = buildDivisionHealthReport(startM, endM);
+    if (!rep.flatRows.length) {
+      showToast("⚠️ Tidak ada data untuk diekspor ke Excel.");
+      return;
+    }
+    const scopeLabel = [
+      imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi",
+      imtState.divReportCabang !== "semua" ? imtState.divReportCabang : ""
+    ].filter(Boolean).join(" - ");
+
+    const aoa = [
+      ["LAPORAN DATA KESEHATAN PENGURUS DAN SANTRI"],
+      [`${rangeLabel} | ${scopeLabel} | Griya Sehat Maryam — Pondok Ashqaf & Maryam College`],
+      [],
+      ["NO.", "NAMA", "DIVISI", "TD", "DJ", "TB", "BB", "LP", "SB (AVG/DAY)", "LAMA SAKIT", "FREK. SAKIT", "GEJALA SAKIT", "RIWAYAT SAKIT", "KETERANGAN"]
+    ];
+
+    const merges = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 13 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }
+    ];
+
+    let curRow = 4; // 0-indexed row right below header
+    for (const g of rep.groups) {
+      const startRow = curRow;
+      for (const r of g.rows) {
+        aoa.push([
+          r.no,
+          safeExcelText(r.name),
+          curRow === startRow ? safeExcelText(g.divisi) : "",
+          safeExcelText(r.tdStr),
+          safeExcelText(r.djStr),
+          safeExcelText(r.tbStr),
+          safeExcelText(r.bbStr),
+          safeExcelText(r.lpStr),
+          safeExcelText(r.sbStr),
+          safeExcelText(r.lamaSakitStr),
+          safeExcelText(r.frekSakitStr),
+          safeExcelText(r.gejalaSakitStr),
+          safeExcelText(r.riwayatSakitStr),
+          safeExcelText(r.keteranganStr)
+        ]);
+        curRow += 1;
+      }
+      if (g.rows.length > 1) {
+        merges.push({ s: { r: startRow, c: 2 }, e: { r: curRow - 1, c: 2 } });
+      }
+    }
+
+    const ws = XLSXLib.utils.aoa_to_sheet(aoa);
+    ws["!merges"] = merges;
+    ws["!cols"] = [
+      { wch: 5 }, { wch: 24 }, { wch: 22 }, { wch: 10 }, { wch: 9 },
+      { wch: 10 }, { wch: 10 }, { wch: 9 }, { wch: 13 }, { wch: 11 },
+      { wch: 11 }, { wch: 24 }, { wch: 22 }, { wch: 30 }
+    ];
+
+    const wb = XLSXLib.utils.book_new();
+    XLSXLib.utils.book_append_sheet(wb, ws, "Laporan Kesehatan");
+    const slugScope = scopeLabel.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 32);
+    const slugPeriod = rangeLabel.replace(/[^a-zA-Z0-9]+/g, "_");
+    const fname = `Laporan_Kesehatan_${slugScope}_${slugPeriod}.xlsx`;
+    XLSXLib.writeFile(wb, fname);
+    showToast(`📊 File Excel "${fname}" berhasil diunduh!`);
+  }
+
+  function copyDivisionReportWa() {
+    const startM = imtState.startMonth || getLatestDataMonth();
+    const endM = imtState.endMonth || startM;
+    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    const rep = buildDivisionHealthReport(startM, endM);
+    const scopeLabel = imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi";
+    const uncheckedNames = rep.flatRows.filter(r => !r.checked).map(r => r.name);
+    const flagRows = rep.flatRows.filter(r => r.hasClinicalFlag).slice(0, 10);
+
+    const lines = [
+      `*LAPORAN DATA KESEHATAN PENGURUS & SANTRI*`,
+      `Griya Sehat Maryam — Pondok Ashqaf & Maryam College`,
+      `Periode: *${rangeLabel}* | Cakupan: *${scopeLabel}*`,
+      ``,
+      `📊 *Ringkasan Cek Kesehatan:*`,
+      `• Total Anggota: *${rep.totalMembers} orang*`,
+      `• Sudah Cek Kesehatan: *${rep.totalChecked} orang (${rep.pctChecked}%)*`,
+      `• Belum Cek: *${rep.totalUnchecked} orang*`,
+      `• Pernah Sakit Bln Ini: *${rep.totalSick} orang*`,
+      `• Catatan Khusus TTV/IMT: *${rep.totalFlags} orang*`
+    ];
+    if (flagRows.length) {
+      lines.push(``, `⚠️ *Perhatian Klinis (TTV / IMT):*`);
+      flagRows.forEach(r => lines.push(`• *${r.name}* (${r.divisi}): ${r.tdStr ? `TD ${r.tdStr} • ` : ""}${r.keteranganStr}`));
+    }
+    if (uncheckedNames.length > 0 && uncheckedNames.length <= 20) {
+      lines.push(``, `⏳ *Belum Cek Kesehatan Bulan Ini (${uncheckedNames.length}):*`, uncheckedNames.join(", "));
+    }
+    lines.push(``, `Terlampir file lengkap PDF/Excel untuk bahan Rapat Kerja Bulanan divisi. Jazaakumullahu khairan 🙏`);
+
+    const txt = lines.join("\n");
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast("📋 Pengantar WA Laporan Divisi berhasil disalin!"));
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("📋 Pengantar WA Laporan Divisi disalin!");
+    }
+  }
+
   return {
     startListeners,
     cleanup,
@@ -3986,6 +4670,12 @@ export function createImtController(deps) {
     setSearch: (q) => { imtState.searchQuery = q; render(); },
     setReportFormat: (f) => { imtState.reportFormat = f; render(); },
     setViewMode: (v) => { imtState.viewMode = v; render(); },
+    setDivReportCabang: (v) => { imtState.divReportCabang = v || "semua"; render(); },
+    setDivReportDivisi: (v) => { imtState.divReportDivisi = v || "semua"; render(); },
+    toggleDivReportUnchecked: (v) => { imtState.divReportIncludeUnchecked = Boolean(v); render(); },
+    printDivisionReportPdf,
+    exportDivisionReportExcel,
+    copyDivisionReportWa,
     openModal,
     toggleImtManualIdentity,
     searchRmForImt,

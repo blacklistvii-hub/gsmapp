@@ -77,7 +77,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=95";
+import { createImtController } from "./imt-ui.js?v=96";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 import {
@@ -9286,6 +9286,13 @@ window.app = {
   useImtSeqPrevTb: (tb) => imtCtrl.useSeqPrevTb(tb),
   updateImtSeqLive: () => imtCtrl.updateSeqLivePreview(),
   submitImtSeqAndNext: (e) => imtCtrl.submitSeqAndNext(e),
+  // Output Laporan Kesehatan per Divisi (Raker)
+  setImtDivReportCabang: (v) => imtCtrl.setDivReportCabang(v),
+  setImtDivReportDivisi: (v) => imtCtrl.setDivReportDivisi(v),
+  toggleImtDivReportUnchecked: (v) => imtCtrl.toggleDivReportUnchecked(v),
+  printImtDivisionReport: () => imtCtrl.printDivisionReportPdf(),
+  exportImtDivisionExcel: () => imtCtrl.exportDivisionReportExcel(),
+  copyImtDivisionWa: () => imtCtrl.copyDivisionReportWa(),
   openImtWaPreview: (id) => imtCtrl.openWaPreview(id),
   switchImtWaPreviewFormat: (f) => imtCtrl.switchWaPreviewFormat(f),
   copyImtWaPreviewText: () => imtCtrl.copyWaPreviewText(),
