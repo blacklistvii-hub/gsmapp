@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=83" />
+  <link rel="stylesheet" href="styles.css?v=84" />
 </head>
 <body>
 
@@ -395,11 +395,17 @@
           <div class="raker-controls no-print">
             <select id="rakerMonthSelect" class="select-input raker-month-sel" onchange="app.selectRakerMonth(this.value)"></select>
             <button class="btn-secondary raker-btn hidden" id="btnOpenWaImportRaker" onclick="app.openWaImportModal()">📥 Impor WA</button>
-            <button class="btn-primary raker-btn" onclick="app.printRakerPdf('all')">🖨️ Cetak Semua</button>
-            <button class="btn-secondary raker-btn" onclick="app.exportRakerCsv()">📊 Excel (CSV)</button>
+            <button class="btn-primary raker-btn" id="btnPrintRakerAll" onclick="app.printRakerPdf('all')">🖨️ Cetak Semua</button>
+            <button class="btn-secondary raker-btn" id="btnExportRakerCsv" onclick="app.exportRakerCsv()">📊 Excel (CSV)</button>
           </div>
         </div>
 
+        <div class="rm-subtabs no-print" role="tablist" style="margin-bottom:12px;">
+          <button type="button" id="btnRakerSubMain" class="rm-subtab-btn active" onclick="app.setRakerSubTab('main')">📊 Raker Bulanan (Sakit &amp; KPI)</button>
+          <button type="button" id="btnRakerSubDivisi" class="rm-subtab-btn" onclick="app.setRakerSubTab('divisi')">📋 Laporan Kesehatan Per Divisi</button>
+        </div>
+
+        <div id="rakerPanelMain">
         <!-- Print-Only Formal Raker Header -->
         <div class="print-only-header">
           <div class="print-kop-row">
@@ -570,6 +576,9 @@
           </div>
           <div id="rakerJikaContainer"></div>
         </div>
+        </div>
+
+        <div id="rakerPanelDivisi" class="hidden"></div>
       </section>
 
       <!-- ==================== TAB 4: PENERJEMAH & GENERATOR LAPORAN WA ==================== -->
@@ -3541,6 +3550,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=96"></script>
+  <script type="module" src="app.js?v=97"></script>
 </body>
 </html>

@@ -1145,9 +1145,27 @@ export function createImtController(deps) {
     seqSkippedIds: [],
     // Mode Laporan Data Kesehatan per Divisi (Raker)
     divReportCabang: "semua",
-    divReportDivisi: "semua",
+    divReportDivisis: (() => {
+      try {
+        const raw = localStorage.getItem("gsm_div_report_selected_divisions");
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter(x => typeof x === "string" && x.trim()) : [];
+      } catch { return []; }
+    })(),
+    divReportPickerOpen: false,
+    divReportDivSearch: "",
+    divReportMemberSearch: "",
+    divReportActiveStartM: "",
+    divReportActiveEndM: "",
+    divReportHostContainerId: "",
     divReportIncludeUnchecked: true
   };
+
+  function saveDivReportSelection(arr) {
+    try {
+      localStorage.setItem("gsm_div_report_selected_divisions", JSON.stringify(arr || []));
+    } catch { /* ignore */ }
+  }
 
   function normalizeLegacyKelompok(rawKel, rawName = "", rawNote = "") {
     const s = String(rawKel || "").trim();
@@ -1823,10 +1841,9 @@ export function createImtController(deps) {
       </div>
     ` : "";
 
-    const isDivisiMode = imtState.viewMode === "divisi";
-    const bodyHtml = isDivisiMode
-      ? renderDivisionHealthReportView(startM, endM, rangeLabel)
-      : renderImtDataCards(rows, writable, isMultiMonth);
+    imtState.divReportHostContainerId = "";
+    imtState.viewMode = "data";
+    const bodyHtml = renderImtDataCards(rows, writable, isMultiMonth);
 
     container.innerHTML = `
       ${repairBannerHtml}
@@ -1842,7 +1859,7 @@ export function createImtController(deps) {
             ${writable ? `<button type="button" class="btn-primary" onclick="app.openImtSeqModal()">⚡ Input Satu per Satu</button>` : ""}
             ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtModal()">+ Input Satuan</button>` : ""}
             ${writable ? `<button type="button" class="btn-secondary" onclick="app.openImtImportModal()">📥 Impor Spreadsheet</button>` : ""}
-            <button type="button" class="${isDivisiMode ? "btn-primary" : "btn-secondary"}" style="${isDivisiMode ? "background:#0F766E;" : ""}" onclick="app.setImtViewMode('${isDivisiMode ? "data" : "divisi"}')">${isDivisiMode ? "🗂️ Kembali ke Kartu" : "📊 Laporan Per Divisi (Raker)"}</button>
+            <button type="button" class="btn-secondary" onclick="app.openRakerDivisionReport('${esc(endM)}')">📊 Laporan Per Divisi (Raker) →</button>
           </div>
         </div>
 
@@ -1929,19 +1946,13 @@ export function createImtController(deps) {
 
         <div class="imt-view-switch" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <div class="filter-chips" style="margin:0;">
-            <button type="button" class="chip ${!isDivisiMode ? "active" : ""}" onclick="app.setImtViewMode('data')">🗂️ Tampilan Kartu</button>
-            <button type="button" class="chip ${isDivisiMode ? "active" : ""}" style="${isDivisiMode ? "background:#0F766E;border-color:#0F766E;color:#fff;" : ""}" onclick="app.setImtViewMode('divisi')">📊 Output Laporan Per Divisi (Raker)</button>
+            <button type="button" class="chip ${imtState.filterCategory === "semua" ? "active" : ""}" onclick="app.setImtCategoryFilter('semua')">Semua (${totalCount})</button>
+            <button type="button" class="chip ${imtState.filterCategory === "normal" ? "active" : ""}" onclick="app.setImtCategoryFilter('normal')">✅ Normal (${normalCount})</button>
+            <button type="button" class="chip ${imtState.filterCategory === "under" ? "active" : ""}" onclick="app.setImtCategoryFilter('under')">📉 Kurang (${underCount})</button>
+            <button type="button" class="chip ${imtState.filterCategory === "over" ? "active" : ""}" onclick="app.setImtCategoryFilter('over')">📈 Lebih/Obesitas (${overCount})</button>
+            <button type="button" class="chip ${imtState.filterCategory === "flag" ? "active" : ""}" onclick="app.setImtCategoryFilter('flag')">🩺 Ada Flag (${flagCount})</button>
           </div>
-          ${!isDivisiMode ? `
-            <div class="filter-chips" style="margin:0;">
-              <button type="button" class="chip ${imtState.filterCategory === "semua" ? "active" : ""}" onclick="app.setImtCategoryFilter('semua')">Semua (${totalCount})</button>
-              <button type="button" class="chip ${imtState.filterCategory === "normal" ? "active" : ""}" onclick="app.setImtCategoryFilter('normal')">✅ Normal (${normalCount})</button>
-              <button type="button" class="chip ${imtState.filterCategory === "under" ? "active" : ""}" onclick="app.setImtCategoryFilter('under')">📉 Kurang (${underCount})</button>
-              <button type="button" class="chip ${imtState.filterCategory === "over" ? "active" : ""}" onclick="app.setImtCategoryFilter('over')">📈 Lebih/Obesitas (${overCount})</button>
-              <button type="button" class="chip ${imtState.filterCategory === "flag" ? "active" : ""}" onclick="app.setImtCategoryFilter('flag')">🩺 Ada Flag (${flagCount})</button>
-            </div>
-          ` : ""}
-          ${(!isDivisiMode && isMultiMonth) ? `
+          ${isMultiMonth ? `
             <div style="display:flex;gap:4px;align-items:center;">
               <button type="button" class="chip ${imtState.listGrouping === "person" ? "active" : ""}" onclick="app.setImtListGrouping('person')">👤 Ringkas per Orang (${uniqueInRange.length})</button>
               <button type="button" class="chip ${imtState.listGrouping === "all" ? "active" : ""}" onclick="app.setImtListGrouping('all')">📅 Semua Catatan (${totalChecksCount})</button>
@@ -4127,11 +4138,13 @@ export function createImtController(deps) {
     if (!imtState.divReportIncludeUnchecked) {
       items = items.filter(it => Boolean(it.latestRec));
     }
-    if (imtState.divReportDivisi !== "semua") {
-      items = items.filter(it => it.divisi === imtState.divReportDivisi);
+    const selectedDivSet = new Set(Array.isArray(imtState.divReportDivisis) ? imtState.divReportDivisis : []);
+    if (selectedDivSet.size > 0) {
+      items = items.filter(it => selectedDivSet.has(it.divisi));
     }
-    if (imtState.searchQuery) {
-      const q = imtState.searchQuery.toLowerCase();
+    const activeSearch = String(imtState.divReportMemberSearch || (imtState.divReportHostContainerId ? "" : imtState.searchQuery) || "").trim();
+    if (activeSearch) {
+      const q = activeSearch.toLowerCase();
       items = items.filter(it =>
         (it.name || "").toLowerCase().includes(q) ||
         (it.divisi || "").toLowerCase().includes(q) ||
@@ -4244,12 +4257,82 @@ export function createImtController(deps) {
     };
   }
 
-  function renderDivisionHealthReportView(startM, endM, rangeLabel) {
-    const rep = buildDivisionHealthReport(startM, endM);
-    const scopeLabel = [
-      imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi",
+  function getDivReportSelectedList(availableDivisions = null) {
+    const arr = Array.isArray(imtState.divReportDivisis) ? imtState.divReportDivisis : [];
+    if (!availableDivisions) return arr;
+    const availSet = new Set(availableDivisions);
+    return arr.filter(d => availSet.has(d));
+  }
+
+  function formatDivReportScopeLabel(selectedList = []) {
+    const divLabel = !selectedList.length
+      ? "Semua Divisi"
+      : (selectedList.length <= 3
+        ? `Divisi ${selectedList.join(", ")}`
+        : `${selectedList.length} Divisi Terpilih (${selectedList.slice(0, 3).join(", ")}, ...)`);
+    return [
+      divLabel,
       imtState.divReportCabang !== "semua" ? imtState.divReportCabang : ""
     ].filter(Boolean).join(" • ");
+  }
+
+  function getActiveDivReportPeriod() {
+    const startM = imtState.divReportActiveStartM || imtState.startMonth || getLatestDataMonth();
+    const endM = imtState.divReportActiveEndM || imtState.endMonth || startM;
+    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    return { startM, endM, rangeLabel };
+  }
+
+  function reRenderDivReportView() {
+    const activeEl = document.activeElement;
+    const focusId = (activeEl && (activeEl.id === "divrepDivSearchInput" || activeEl.id === "divrepMemberSearchInput")) ? activeEl.id : "";
+    const selStart = focusId && typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null;
+
+    const hostId = imtState.divReportHostContainerId;
+    if (hostId && document.getElementById(hostId)) {
+      const { startM, endM } = getActiveDivReportPeriod();
+      renderDivisionReportInto(hostId, startM, endM);
+    } else {
+      render();
+    }
+
+    if (focusId) {
+      const restored = document.getElementById(focusId);
+      if (restored) {
+        restored.focus();
+        if (selStart != null && typeof restored.setSelectionRange === "function") {
+          try { restored.setSelectionRange(selStart, selStart); } catch { /* ignore */ }
+        }
+      }
+    }
+  }
+
+  function renderDivisionReportInto(containerId, startM, endM) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    imtState.divReportHostContainerId = containerId;
+    imtState.divReportActiveStartM = startM;
+    imtState.divReportActiveEndM = endM;
+    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    el.innerHTML = renderDivisionHealthReportView(startM, endM, rangeLabel);
+  }
+
+  function renderDivisionHealthReportView(startM, endM, rangeLabel) {
+    imtState.divReportActiveStartM = startM;
+    imtState.divReportActiveEndM = endM;
+    const rep = buildDivisionHealthReport(startM, endM);
+    const selectedList = getDivReportSelectedList(rep.availableDivisions);
+    const selectedSet = new Set(selectedList);
+    const scopeLabel = formatDivReportScopeLabel(selectedList);
+
+    const divQ = String(imtState.divReportDivSearch || "").trim().toLowerCase();
+    const filteredDivChoices = rep.availableDivisions.filter(d => !divQ || d.toLowerCase().includes(divQ));
+
+    // Official Pondok Pusat working divisions (for 1-click "Preset Divisi Kerja Pondok")
+    const officialCoreDivSet = new Set(
+      (PERAN_PONDOK_DIVISI_OPTIONS || []).map(d => d.replace(/^Divisi\s+/i, "").trim())
+    );
+    const hasOfficialInList = rep.availableDivisions.some(d => officialCoreDivSet.has(d));
 
     const tableRowsHtml = rep.groups.map(g => {
       return g.rows.map((r, idxInDiv) => {
@@ -4298,6 +4381,53 @@ export function createImtController(deps) {
       }).join("");
     }).join("");
 
+    const pickerBtnLabel = selectedList.length === 0
+      ? `🧩 Semua Divisi (${rep.availableDivisions.length} divisi) — Klik untuk Pilih (>1)`
+      : `🧩 ${selectedList.length} Divisi Dipilih (Klik untuk Tambah/Ubah)`;
+
+    const pickerBodyHtml = imtState.divReportPickerOpen ? `
+      <div class="divrep-picker-panel">
+        <div class="divrep-picker-top">
+          <input type="search" id="divrepDivSearchInput" class="select-input" style="flex:1;min-width:190px;" value="${esc(imtState.divReportDivSearch)}" placeholder="🔍 Cari nama divisi (mis: Tahfidz, Dapur, Advertiser, Kesantrian)..." oninput="app.setImtDivReportDivSearch(this.value)" />
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${hasOfficialInList ? `<button type="button" class="btn-sm" style="background:#ECFDF5;border-color:#6EE7B7;color:#065F46;font-weight:700;" onclick="app.applyImtDivReportPreset('pusat')">🏢 Pilih Divisi Kerja Pusat</button>` : ""}
+            <button type="button" class="btn-sm" onclick="app.applyImtDivReportPreset('all')">↺ Reset (Semua Divisi)</button>
+            <button type="button" class="btn-sm btn-sm-primary" onclick="app.toggleImtDivReportPicker()">✅ Selesai</button>
+          </div>
+        </div>
+        <div class="divrep-picker-grid">
+          ${filteredDivChoices.length === 0
+            ? `<div class="muted-sm" style="padding:8px;">Divisi "${esc(imtState.divReportDivSearch)}" tidak ditemukan.</div>`
+            : filteredDivChoices.map(d => {
+                const isChecked = selectedSet.has(d);
+                const cnt = rep.divCountMap.get(d) || 0;
+                const encDiv = encodeURIComponent(d);
+                return `
+                  <label class="divrep-pick-item ${isChecked ? "is-checked" : ""}">
+                    <input type="checkbox" ${isChecked ? "checked" : ""} onchange="app.toggleImtDivReportDivision(decodeURIComponent('${encDiv}'))" />
+                    <span class="divrep-pick-name">${esc(d)}</span>
+                    <span class="divrep-pick-cnt">${cnt}</span>
+                  </label>
+                `;
+              }).join("")
+          }
+        </div>
+      </div>
+    ` : "";
+
+    const selectedChipsHtml = selectedList.length > 0 ? `
+      <div class="divrep-selected-chips">
+        <span class="muted-sm" style="font-weight:700;">Divisi aktif (${selectedList.length}):</span>
+        ${selectedList.map(d => `
+          <span class="divrep-sel-chip">
+            ${esc(d)}
+            <button type="button" onclick="app.toggleImtDivReportDivision(decodeURIComponent('${encodeURIComponent(d)}'))" title="Hapus divisi ini">×</button>
+          </span>
+        `).join("")}
+        <button type="button" class="divrep-clear-link" onclick="app.applyImtDivReportPreset('all')">↺ Tampilkan Semua</button>
+      </div>
+    ` : "";
+
     return `
       <div class="divrep-wrap">
         <div class="divrep-header-card">
@@ -4315,19 +4445,23 @@ export function createImtController(deps) {
           </div>
 
           <div class="divrep-controls">
-            <select class="select-input imt-sel" style="min-width:190px;" onchange="app.setImtDivReportDivisi(this.value)" aria-label="Pilih Divisi untuk Distribusi">
-              <option value="semua" ${imtState.divReportDivisi === "semua" ? "selected" : ""}>🧩 Semua Divisi (${rep.availableDivisions.length} divisi)</option>
-              ${rep.availableDivisions.map(d => `<option value="${esc(d)}" ${imtState.divReportDivisi === d ? "selected" : ""}>${esc(d)} (${rep.divCountMap.get(d) || 0})</option>`).join("")}
-            </select>
+            <button type="button" class="divrep-picker-btn ${selectedList.length > 0 ? "has-sel" : ""}" onclick="app.toggleImtDivReportPicker()">
+              <span>${esc(pickerBtnLabel)}</span>
+              <span>${imtState.divReportPickerOpen ? "▲" : "▼"}</span>
+            </button>
             <select class="select-input imt-sel" style="min-width:175px;" onchange="app.setImtDivReportCabang(this.value)" aria-label="Filter Cabang Pondok">
               <option value="semua" ${imtState.divReportCabang === "semua" ? "selected" : ""}>📍 Semua Cabang / Unit</option>
               ${rep.allCabangs.map(c => `<option value="${esc(c)}" ${imtState.divReportCabang === c ? "selected" : ""}>📍 ${esc(c)}</option>`).join("")}
             </select>
+            <input type="search" id="divrepMemberSearchInput" class="select-input" style="min-width:180px;flex:1;" value="${esc(imtState.divReportMemberSearch)}" placeholder="🔍 Cari nama santri / pengurus..." oninput="app.setImtDivReportSearch(this.value)" />
             <label class="check-row" style="margin:0;font-size:12px;">
               <input type="checkbox" ${imtState.divReportIncludeUnchecked ? "checked" : ""} onchange="app.toggleImtDivReportUnchecked(this.checked)" />
-              <span>Tampilkan anggota RM yang belum cek bulan ini</span>
+              <span>Tampilkan anggota belum cek bln ini</span>
             </label>
           </div>
+
+          ${pickerBodyHtml}
+          ${selectedChipsHtml}
 
           <div class="divrep-kpi-strip">
             <span class="divrep-pill">👥 Total Anggota: <strong>${rep.totalMembers}</strong></span>
@@ -4367,7 +4501,7 @@ export function createImtController(deps) {
             </table>
           </div>
           <div class="muted-sm" style="margin-top:8px;font-size:11.5px;">
-            💡 <strong>Tips Distribusi:</strong> Pilih 1 Divisi pada dropdown di atas, lalu klik <strong>🖨️ Cetak / PDF (A4)</strong> atau <strong>📊 Unduh Excel (.xlsx)</strong> untuk langsung dikirim ke Ketua Divisi sebagai bahan Rapat Kerja Bulanan. Nama <strong>tebal (👔)</strong> menandakan Pengurus / Ketua Divisi.
+            💡 <strong>Tips Distribusi:</strong> Centang 1 atau beberapa divisi sekaligus (misal 10 divisi Pondok Pusat — pilihan tersimpan otomatis di perangkat), lalu klik <strong>🖨️ Cetak / PDF (A4)</strong> atau <strong>📊 Unduh Excel (.xlsx)</strong> untuk bahan Rapat Kerja Bulanan. Nama <strong>tebal (👔)</strong> menandakan Pengurus / Ketua Divisi.
           </div>
         `}
       </div>
@@ -4381,18 +4515,14 @@ export function createImtController(deps) {
   }
 
   function printDivisionReportPdf() {
-    const startM = imtState.startMonth || getLatestDataMonth();
-    const endM = imtState.endMonth || startM;
-    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    const { startM, endM, rangeLabel } = getActiveDivReportPeriod();
     const rep = buildDivisionHealthReport(startM, endM);
     if (!rep.flatRows.length) {
       showToast("⚠️ Tidak ada data untuk dicetak.");
       return;
     }
-    const scopeLabel = [
-      imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi",
-      imtState.divReportCabang !== "semua" ? imtState.divReportCabang : ""
-    ].filter(Boolean).join(" • ");
+    const selectedList = getDivReportSelectedList(rep.availableDivisions);
+    const scopeLabel = formatDivReportScopeLabel(selectedList);
 
     const bodyRows = rep.groups.map(g => g.rows.map((r, idx) => `
       <tr class="${!r.checked ? "un" : ""}">
@@ -4514,18 +4644,14 @@ export function createImtController(deps) {
       showToast("❌ Modul Excel (.xlsx) belum termuat. Silakan refresh halaman lalu coba lagi.");
       return;
     }
-    const startM = imtState.startMonth || getLatestDataMonth();
-    const endM = imtState.endMonth || startM;
-    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    const { startM, endM, rangeLabel } = getActiveDivReportPeriod();
     const rep = buildDivisionHealthReport(startM, endM);
     if (!rep.flatRows.length) {
       showToast("⚠️ Tidak ada data untuk diekspor ke Excel.");
       return;
     }
-    const scopeLabel = [
-      imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi",
-      imtState.divReportCabang !== "semua" ? imtState.divReportCabang : ""
-    ].filter(Boolean).join(" - ");
+    const selectedList = getDivReportSelectedList(rep.availableDivisions);
+    const scopeLabel = formatDivReportScopeLabel(selectedList);
 
     const aoa = [
       ["LAPORAN DATA KESEHATAN PENGURUS DAN SANTRI"],
@@ -4584,11 +4710,10 @@ export function createImtController(deps) {
   }
 
   function copyDivisionReportWa() {
-    const startM = imtState.startMonth || getLatestDataMonth();
-    const endM = imtState.endMonth || startM;
-    const rangeLabel = startM === endM ? fmtMonthLabel(endM) : `${fmtMonthLabel(startM)} – ${fmtMonthLabel(endM)}`;
+    const { startM, endM, rangeLabel } = getActiveDivReportPeriod();
     const rep = buildDivisionHealthReport(startM, endM);
-    const scopeLabel = imtState.divReportDivisi !== "semua" ? `Divisi ${imtState.divReportDivisi}` : "Semua Divisi";
+    const selectedList = getDivReportSelectedList(rep.availableDivisions);
+    const scopeLabel = formatDivReportScopeLabel(selectedList);
     const uncheckedNames = rep.flatRows.filter(r => !r.checked).map(r => r.name);
     const flagRows = rep.flatRows.filter(r => r.hasClinicalFlag).slice(0, 10);
 
@@ -4670,9 +4795,40 @@ export function createImtController(deps) {
     setSearch: (q) => { imtState.searchQuery = q; render(); },
     setReportFormat: (f) => { imtState.reportFormat = f; render(); },
     setViewMode: (v) => { imtState.viewMode = v; render(); },
-    setDivReportCabang: (v) => { imtState.divReportCabang = v || "semua"; render(); },
-    setDivReportDivisi: (v) => { imtState.divReportDivisi = v || "semua"; render(); },
-    toggleDivReportUnchecked: (v) => { imtState.divReportIncludeUnchecked = Boolean(v); render(); },
+    setDivReportCabang: (v) => { imtState.divReportCabang = v || "semua"; reRenderDivReportView(); },
+    setDivReportSearch: (q) => { imtState.divReportMemberSearch = String(q || ""); reRenderDivReportView(); },
+    toggleDivReportPicker: () => { imtState.divReportPickerOpen = !imtState.divReportPickerOpen; reRenderDivReportView(); },
+    setDivReportDivSearch: (q) => { imtState.divReportDivSearch = String(q || ""); reRenderDivReportView(); },
+    toggleDivReportDivision: (divName) => {
+      const name = String(divName || "").trim();
+      if (!name) return;
+      const cur = Array.isArray(imtState.divReportDivisis) ? [...imtState.divReportDivisis] : [];
+      const idx = cur.indexOf(name);
+      if (idx >= 0) cur.splice(idx, 1);
+      else cur.push(name);
+      imtState.divReportDivisis = cur;
+      saveDivReportSelection(cur);
+      reRenderDivReportView();
+    },
+    applyImtDivReportPreset: (mode) => {
+      if (mode === "all") {
+        imtState.divReportDivisis = [];
+        saveDivReportSelection([]);
+      } else if (mode === "pusat") {
+        const { startM, endM } = getActiveDivReportPeriod();
+        const rep = buildDivisionHealthReport(startM, endM);
+        const coreSet = new Set(
+          (PERAN_PONDOK_DIVISI_OPTIONS || []).map(d => d.replace(/^Divisi\s+/i, "").trim())
+        );
+        const picked = rep.availableDivisions.filter(d => coreSet.has(d));
+        imtState.divReportDivisis = picked;
+        saveDivReportSelection(picked);
+        showToast(picked.length ? `🏢 ${picked.length} Divisi Kerja Pusat dipilih!` : "ℹ️ Belum ada anggota dengan divisi kerja resmi di periode ini.");
+      }
+      reRenderDivReportView();
+    },
+    toggleDivReportUnchecked: (v) => { imtState.divReportIncludeUnchecked = Boolean(v); reRenderDivReportView(); },
+    renderDivisionReportInto,
     printDivisionReportPdf,
     exportDivisionReportExcel,
     copyDivisionReportWa,

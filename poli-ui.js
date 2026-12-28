@@ -31,7 +31,7 @@ import {
   evaluateImtFlags,
   resolvePatientAgeYears,
   buildDeterministicImtId
-} from "./imt-ui.js?v=96";
+} from "./imt-ui.js?v=97";
 import {
   validateEncounterForGsmHub,
   mapEncounterToGsmHubFhirBundle,

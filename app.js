@@ -77,7 +77,7 @@ import {
 import { createFinanceController } from "./finance-ui.js?v=86";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
-import { createImtController } from "./imt-ui.js?v=96";
+import { createImtController } from "./imt-ui.js?v=97";
 import { createRehabController } from "./rehab-ui.js?v=81";
 import { createJobdeskController } from "./jobdesk-ui.js?v=76";
 import {
@@ -91,7 +91,7 @@ import {
   generateNoRmForPatient,
   findDuplicatePatientsByNikOrDob
 } from "./poli-catalog.js?v=93";
-import { createPoliController } from "./poli-ui.js?v=94";
+import { createPoliController } from "./poli-ui.js?v=97";
 
 // Initialize Firebase App, Auth, and Firestore (with multi-tab offline persistence)
 const fbApp = initializeApp(firebaseConfig);
@@ -460,6 +460,7 @@ const state = {
   ciCarrySource: null,
   ciSuggestedPerkembangan: "",
   selectedRakerMonth: getLocalTodayIso().slice(0, 7),
+  rakerSubTab: "main",  // 'main' (Raker Bulanan Sakit & KPI) | 'divisi' (Laporan Kesehatan Per Divisi)
   rakerDocs: {},       // map YYYY-MM -> Cloud Firestore monthlyRaker doc
   kpiView: "checklist", // 'checklist' (Trello Board) | 'zona' | 'detail'
   selectedKpiMemberId: "syam",
@@ -4168,6 +4169,25 @@ function renderRekap() {
   }
 
   const mId = state.selectedRakerMonth;
+  const sub = state.rakerSubTab === "divisi" ? "divisi" : "main";
+  document.getElementById("btnRakerSubMain")?.classList.toggle("active", sub === "main");
+  document.getElementById("btnRakerSubDivisi")?.classList.toggle("active", sub === "divisi");
+  document.getElementById("rakerPanelMain")?.classList.toggle("hidden", sub !== "main");
+  document.getElementById("rakerPanelDivisi")?.classList.toggle("hidden", sub !== "divisi");
+  document.getElementById("btnPrintRakerAll")?.classList.toggle("hidden", sub !== "main");
+  document.getElementById("btnExportRakerCsv")?.classList.toggle("hidden", sub !== "main");
+
+  if (sub === "divisi") {
+    const isYear = isFullYearMonthId(mId);
+    const yr = isYear ? mId.slice(0, 4) : mId.slice(0, 4);
+    const divStart = isYear ? `${yr}-01` : mId;
+    const divEnd = isYear ? `${yr}-12` : mId;
+    document.getElementById("rakerHeading").textContent = `Laporan Kesehatan Per Divisi — ${formatMonthId(mId)}`;
+    document.getElementById("btnOpenWaImportRaker")?.classList.toggle("hidden", !isAdmin());
+    imtCtrl.renderDivisionReportInto("rakerPanelDivisi", divStart, divEnd);
+    return;
+  }
+
   const { patients: rakerPatients, dailyReports: rakerDaily } = getRakerMergedDataset();
   const a = computeMonthlyRakerAnalytics(rakerPatients, rakerDaily, mId);
   const rakerDoc = getEffectiveRakerDoc(mId, a);
@@ -5432,6 +5452,19 @@ function selectRakerMonth(ym) {
   state.selectedRakerMonth = ym;
   state.selectedRakerUnit = null;
   renderRekap();
+}
+
+function setRakerSubTab(sub) {
+  state.rakerSubTab = sub === "divisi" ? "divisi" : "main";
+  renderRekap();
+}
+
+function openRakerDivisionReport(monthId = "") {
+  if (monthId && /^\d{4}-\d{2}$/.test(monthId)) {
+    state.selectedRakerMonth = monthId;
+  }
+  state.rakerSubTab = "divisi";
+  switchTab("rekap");
 }
 
 function openMyKpiChecklist() {
@@ -9085,7 +9118,7 @@ window.app = {
   toggleMobileSidebar, closeMobileSidebar, adjustUiFontSize, openTopNotifications, refreshWorkspaceManual,
   switchTab, setShift, setFilter, clearSearch,
   openCppt, selectCpptPatient, searchRekamMedis, clearRmSearch, pickRekamMedis, selectRekapDate,
-  selectRakerMonth, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta,
+  selectRakerMonth, setRakerSubTab, openRakerDivisionReport, selectRakerUnit, setRakerUnitFilter, setRakerUnitGenderFilter, setRakerUnitCarryoverFilter, setRakerFreqFilter, updatePatientMeta,
   openManageRmRolesModal, addRmRoleOption, renameRmRoleOption, removeRmRoleOption, resetRmRoleOptionsDefault, saveRmRoleOptionsToCloud,
   setKpiView, selectKpiMember,
   openKpiEditorModal, loadKpiMemberIntoForm, saveKpiMemberToCloud,
@@ -9288,7 +9321,11 @@ window.app = {
   submitImtSeqAndNext: (e) => imtCtrl.submitSeqAndNext(e),
   // Output Laporan Kesehatan per Divisi (Raker)
   setImtDivReportCabang: (v) => imtCtrl.setDivReportCabang(v),
-  setImtDivReportDivisi: (v) => imtCtrl.setDivReportDivisi(v),
+  setImtDivReportSearch: (q) => imtCtrl.setDivReportSearch(q),
+  toggleImtDivReportPicker: () => imtCtrl.toggleDivReportPicker(),
+  setImtDivReportDivSearch: (q) => imtCtrl.setDivReportDivSearch(q),
+  toggleImtDivReportDivision: (d) => imtCtrl.toggleDivReportDivision(d),
+  applyImtDivReportPreset: (m) => imtCtrl.applyImtDivReportPreset(m),
   toggleImtDivReportUnchecked: (v) => imtCtrl.toggleDivReportUnchecked(v),
   printImtDivisionReport: () => imtCtrl.printDivisionReportPdf(),
   exportImtDivisionExcel: () => imtCtrl.exportDivisionReportExcel(),
