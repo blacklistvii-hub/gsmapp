@@ -128,6 +128,130 @@ export function mergeCatalogWithOverrides(cloudCatalogDocs = []) {
 }
 
 /**
+ * Check whether a finance transaction belongs to the tiered Jasa Terapi modal schema
+ * (Pos 2 Infaq Terapi / therapy services; excludes Pos 1 pure cash donations, baksos, lapak, ongkir & GCU).
+ */
+export function isTieredJasaItem(itemName = "", category = "", modalBucket = "", telegramPos = 0) {
+  const bucket = modalBucket || (category === "Jasa" && !/gcu/i.test(itemName || "") ? "jasa" : "produk");
+  if (bucket !== "jasa") return false;
+  const pos = Number(telegramPos) || 0;
+  if (pos === 2) return true;
+  if (pos === 1 || pos === 8) {
+    return /terapi|bekam|topung|totok|akupuntur|akupresur|yomeho|yumeiho|fisioterapi/i.test(String(itemName || ""));
+  }
+  return category === "Jasa" && !/gcu/i.test(String(itemName || ""));
+}
+
+/**
+ * Tiered Modal Jasa & Fee Terapis calculator per patient unit:
+ * - < Rp25.000      : Rp0 (0%)
+ * - Rp25.000–49.999 : Flat Rp15.000 (GSM Rp5.000, BHP Rp5.000, Bekam/Terapis Rp5.000) -> 60% at Rp25rb
+ * - Rp50.000–99.999 : Flat Rp20.000 (GSM Rp5.000, BHP Rp5.000, Bekam Rp5.000, Topung Rp5.000) -> 40% at Rp50rb
+ * - Rp100.000–149.999: Flat Rp25.000 (GSM Rp5.000, BHP Rp5.000, Bekam & Topung Rp15.000) -> 25% at Rp100rb
+ * - >= Rp150.000    : 20% × Omzet (5% GSM, 5% BHP, 10% Bekam & Topung)
+ */
+export function computeTieredJasaModal(totalOmzet, qty = 1, itemName = "") {
+  const safeQty = Math.max(1, Number(qty) || 1);
+  const safeOmzet = Math.max(0, Number(totalOmzet) || 0);
+  const unitOmzet = safeOmzet / safeQty;
+  const nm = String(itemName || "");
+  const isOnlyTopung = /topung|totok/i.test(nm) && !/bekam|moxa|paket/i.test(nm);
+  const isOnlyBekam = /bekam/i.test(nm) && !/topung|totok|moxa|paket/i.test(nm);
+
+  let tierKey = "tier0";
+  let tierLabel = "< Rp25rb (Rp0)";
+  let pct = 0;
+  let gsmUnit = 0;
+  let bhpUnit = 0;
+  let bekamUnit = 0;
+  let topungUnit = 0;
+
+  if (unitOmzet >= 150000) {
+    tierKey = "tier4";
+    tierLabel = "≥ Rp150rb (20%)";
+    pct = 20;
+    gsmUnit = Math.round(unitOmzet * 0.05);
+    bhpUnit = Math.round(unitOmzet * 0.05);
+    const therapistPool = Math.round(unitOmzet * 0.10);
+    if (isOnlyTopung) {
+      topungUnit = therapistPool;
+    } else if (isOnlyBekam) {
+      bekamUnit = therapistPool;
+    } else {
+      bekamUnit = Math.round(therapistPool / 2);
+      topungUnit = therapistPool - bekamUnit;
+    }
+  } else if (unitOmzet >= 100000) {
+    tierKey = "tier3";
+    tierLabel = "Rp100rb–149rb (Flat Rp25rb)";
+    pct = Math.round((25000 / unitOmzet) * 100);
+    gsmUnit = 5000;
+    bhpUnit = 5000;
+    const therapistPool = 15000;
+    if (isOnlyTopung) {
+      topungUnit = therapistPool;
+    } else if (isOnlyBekam) {
+      bekamUnit = therapistPool;
+    } else {
+      bekamUnit = 7500;
+      topungUnit = 7500;
+    }
+  } else if (unitOmzet >= 50000) {
+    tierKey = "tier2";
+    tierLabel = "Rp50rb–99rb (Flat Rp20rb)";
+    pct = Math.round((20000 / unitOmzet) * 100);
+    gsmUnit = 5000;
+    bhpUnit = 5000;
+    const therapistPool = 10000;
+    if (isOnlyTopung) {
+      topungUnit = therapistPool;
+    } else if (isOnlyBekam) {
+      bekamUnit = therapistPool;
+    } else {
+      bekamUnit = 5000;
+      topungUnit = 5000;
+    }
+  } else if (unitOmzet >= 25000) {
+    tierKey = "tier1";
+    tierLabel = "Rp25rb–49rb (Flat Rp15rb)";
+    pct = Math.round((15000 / unitOmzet) * 100);
+    gsmUnit = 5000;
+    bhpUnit = 5000;
+    if (isOnlyTopung) {
+      topungUnit = 5000;
+    } else {
+      bekamUnit = 5000;
+    }
+  }
+
+  const modalUnit = gsmUnit + bhpUnit + bekamUnit + topungUnit;
+  const gsm = Math.round(gsmUnit * safeQty);
+  const bhp = Math.round(bhpUnit * safeQty);
+  const bekam = Math.round(bekamUnit * safeQty);
+  const topung = Math.round(topungUnit * safeQty);
+  const totalModal = Math.round(modalUnit * safeQty);
+  const profitKotor = Math.round(safeOmzet - totalModal);
+
+  return {
+    tierKey,
+    tierLabel,
+    pct,
+    unitOmzet: Math.round(unitOmzet),
+    modalUnit,
+    totalModal,
+    profitKotor,
+    gsmUnit,
+    bhpUnit,
+    bekamUnit,
+    topungUnit,
+    gsm,
+    bhp,
+    bekam,
+    topung
+  };
+}
+
+/**
  * Compute exact monthly Finance GSM summary matching October 2026 audit:
  * - Total Omzet = sum(sale.omzet)
  * - Total Modal Jasa = sum(sale.totalModal where modalBucket === 'jasa')
@@ -159,22 +283,50 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
     byPos[p.pos] = { ...p, omzet: 0, modal: 0, profitKotor: 0, count: 0 };
   }
 
+  const jasaAlloc = {
+    gsm: 0,
+    bhp: 0,
+    bekam: 0,
+    topung: 0,
+    legacy: 0,
+    lainnya: 0,
+    tieredMatchCount: 0,
+    legacyCount: 0,
+    tieredPotentialTotal: 0
+  };
+
   for (const s of mSales) {
     const omzet = Number(s.omzet) || 0;
     const totalModal = s.totalModal != null ? Number(s.totalModal) : (Number(s.qty) || 1) * (Number(s.modalUnit) || 0);
     const bucket = s.modalBucket || (s.category === "Jasa" && !/gcu/i.test(s.itemName || "") ? "jasa" : "produk");
     const qty = Number(s.qty) || 0;
+    const pos = Number(s.telegramPos) || (s.category === "Jasa" ? 2 : 3);
 
     totalOmzet += omzet;
     if (bucket === "jasa") {
       totalModalJasa += totalModal;
+      if (isTieredJasaItem(s.itemName, s.category, bucket, pos)) {
+        const tiered = computeTieredJasaModal(omzet, Math.max(1, qty || 1), s.itemName);
+        if (Math.abs(totalModal - tiered.totalModal) <= 5) {
+          jasaAlloc.tieredMatchCount += 1;
+          jasaAlloc.gsm += tiered.gsm;
+          jasaAlloc.bhp += tiered.bhp;
+          jasaAlloc.bekam += tiered.bekam;
+          jasaAlloc.topung += tiered.topung;
+        } else {
+          jasaAlloc.legacyCount += 1;
+          jasaAlloc.legacy += totalModal;
+          jasaAlloc.tieredPotentialTotal += tiered.totalModal;
+        }
+      } else {
+        jasaAlloc.lainnya += totalModal;
+      }
     } else {
       totalModalProduk += totalModal;
     }
     if (s.category === "Jasa") totalQtyJasa += qty;
     else totalQtyProduk += qty;
 
-    const pos = Number(s.telegramPos) || (s.category === "Jasa" ? 2 : 3);
     if (byPos[pos]) {
       byPos[pos].omzet += omzet;
       byPos[pos].modal += totalModal;
@@ -232,6 +384,8 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
     cashflowGroups,
     pengeluaranJasa,
     sisaModalJasa,
+    jasaAlloc,
+    sisaPosBhp: jasaAlloc.bhp - pengeluaranJasa,
     pengeluaranOperasional,
     profitBersih,
     bagiPengelola,
@@ -456,7 +610,13 @@ function splitTelegramParenthetical(detailText, lineOmzet, posNum, catalog) {
   }
 
   return parsedParts.map(p => {
-    const totalModal = p.qty * p.modalUnit;
+    let modalUnit = p.modalUnit;
+    let totalModal = Math.round(p.qty * modalUnit);
+    if (isTieredJasaItem(p.itemName, p.category, p.modalBucket, p.telegramPos)) {
+      const tiered = computeTieredJasaModal(p.omzet, p.qty, p.itemName);
+      modalUnit = tiered.modalUnit;
+      totalModal = tiered.totalModal;
+    }
     return {
       itemName: p.itemName,
       category: p.category,
@@ -464,7 +624,7 @@ function splitTelegramParenthetical(detailText, lineOmzet, posNum, catalog) {
       telegramPos: p.telegramPos,
       qty: p.qty,
       omzet: p.omzet,
-      modalUnit: p.modalUnit,
+      modalUnit,
       totalModal,
       profitKotor: p.omzet - totalModal,
       note: p.note,
@@ -567,16 +727,24 @@ export function parseTelegramFinanceText(rawInput, catalog = DEFAULT_LEGENDA_CAT
         else if (posNum === 8) matched = catalog.find(c => c.id === "paket-gcu");
         else matched = matchCatalogItem(posLabel, catalog, posNum);
 
-        const modalUnit = matched ? (Number(matched.modal) || 0) : 0;
+        const itemName = matched ? matched.name : posLabel;
+        const category = matched ? matched.category : posMeta.defaultCat;
+        const modalBucket = matched ? matched.modalBucket : posMeta.defaultBucket;
         const qty = 1;
-        const totalModal = qty * modalUnit;
+        let modalUnit = matched ? (Number(matched.modal) || 0) : 0;
+        let totalModal = qty * modalUnit;
+        if (isTieredJasaItem(itemName, category, modalBucket, posNum)) {
+          const tiered = computeTieredJasaModal(lineOmzet, qty, itemName);
+          modalUnit = tiered.modalUnit;
+          totalModal = tiered.totalModal;
+        }
 
         blockRows.push({
           date: reportDate,
           monthId: reportDate.slice(0, 7),
-          itemName: matched ? matched.name : posLabel,
-          category: matched ? matched.category : posMeta.defaultCat,
-          modalBucket: matched ? matched.modalBucket : posMeta.defaultBucket,
+          itemName,
+          category,
+          modalBucket,
           telegramPos: posNum,
           qty,
           omzet: lineOmzet,
@@ -659,10 +827,17 @@ export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all"
   }
 
   if (scope === "jasa_bhp") {
+    const ja = summary.jasaAlloc || {};
     lines.push([`LAPORAN PENGELUARAN JASA & BHP GRIYA SEHAT MARYAM — PERIODE ${monthId}`].map(csvEsc).join(","));
     lines.push("");
     lines.push(["RINGKASAN MODAL JASA & BHP", "NOMINAL (Rp)"].map(csvEsc).join(","));
     lines.push(["Modal Jasa (dari Penjualan Terapi)", summary.totalModalJasa].map(csvEsc).join(","));
+    if (ja.tieredMatchCount > 0) {
+      lines.push(["  • Alokasi Pos GSM", ja.gsm || 0].map(csvEsc).join(","));
+      lines.push(["  • Alokasi Pos BHP", ja.bhp || 0].map(csvEsc).join(","));
+      lines.push(["  • Alokasi Fee Bekam", ja.bekam || 0].map(csvEsc).join(","));
+      lines.push(["  • Alokasi Fee Topung", ja.topung || 0].map(csvEsc).join(","));
+    }
     lines.push(["Pengeluaran Modal Jasa & BHP", summary.pengeluaranJasa].map(csvEsc).join(","));
     lines.push(["Sisa Saldo Modal Jasa", summary.sisaModalJasa].map(csvEsc).join(","));
     lines.push("");

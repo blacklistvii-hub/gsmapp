@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=85" />
+  <link rel="stylesheet" href="styles.css?v=86" />
 </head>
 <body>
 
@@ -1574,7 +1574,7 @@
           </div>
           <div class="form-group">
             <label>Pos Laporan Telegram</label>
-            <select id="fsTelegramPos">
+            <select id="fsTelegramPos" onchange="app.onFinanceSaleMetaChanged()">
               <option value="1">1. Infaq umum</option>
               <option value="2">2. Infaq terapi</option>
               <option value="3" selected>3. Produk Pondok</option>
@@ -1608,22 +1608,22 @@
           <div class="two-col">
             <div class="form-group">
               <label>Kategori Tabel</label>
-              <select id="fsCategory" onchange="app.updateFinanceSalePreview()">
+              <select id="fsCategory" onchange="app.onFinanceSaleMetaChanged()">
                 <option value="Produk">Produk</option>
                 <option value="Jasa">Jasa</option>
               </select>
             </div>
             <div class="form-group">
               <label>Kelompok Modal</label>
-              <select id="fsModalBucket" onchange="app.updateFinanceSalePreview()">
+              <select id="fsModalBucket" onchange="app.onFinanceSaleMetaChanged()">
                 <option value="produk">Modal Produk (termasuk GCU)</option>
                 <option value="jasa">Modal Jasa (Terapi)</option>
               </select>
             </div>
           </div>
           <div class="form-group">
-            <label>Modal per Satuan (Rp) — otomatis dari Legenda</label>
-            <input type="number" id="fsModalUnit" min="0" step="500" value="0" oninput="app.updateFinanceSalePreview()" />
+            <label>Modal per Satuan (Rp) — otomatis dari Legenda / Skema Berjenjang</label>
+            <input type="number" id="fsModalUnit" min="0" step="500" value="0" oninput="app.onFinanceSaleModalUnitTyped()" />
           </div>
           <div id="fsLiveCalc" class="fin-live-calc"></div>
         </div>
@@ -3550,6 +3550,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=98"></script>
+  <script type="module" src="app.js?v=99"></script>
 </body>
 </html>

@@ -74,7 +74,7 @@ import {
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
 } from "./clinical-rs.js?v=78";
-import { createFinanceController } from "./finance-ui.js?v=98";
+import { createFinanceController } from "./finance-ui.js?v=99";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=97";
@@ -9204,9 +9204,12 @@ window.app = {
   onFinanceSaleItemPicked: () => financeCtrl.onSaleItemPicked(),
   onFinanceSaleQtyChanged: () => financeCtrl.onSaleQtyChanged(),
   onFinanceSaleOmzetTyped: () => financeCtrl.onSaleOmzetTyped(),
+  onFinanceSaleMetaChanged: () => financeCtrl.onSaleMetaChanged(),
+  onFinanceSaleModalUnitTyped: () => financeCtrl.onSaleModalUnitTyped(),
   updateFinanceSalePreview: () => financeCtrl.updateSaleLivePreview(),
   submitFinanceSale: (e) => financeCtrl.submitSale(e),
   deleteFinanceSale: (id) => financeCtrl.deleteSale(id),
+  syncFinanceLegacyJasaTiered: () => financeCtrl.syncLegacyJasaToTiered(),
   openFinanceExpenseModal: (t, id) => financeCtrl.openExpenseModal(t, id),
   pickFinanceExpensePreset: (t, idx) => financeCtrl.pickExpensePreset(t, idx),
   onFinanceExpenseDescInput: () => financeCtrl.onExpenseDescInput(),

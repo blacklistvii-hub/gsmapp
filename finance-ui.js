@@ -24,8 +24,10 @@ import {
   CAPITAL_TX_TYPES,
   mergeManagedProducts,
   computeProductCapitalAnalytics,
-  buildCapitalWaSummary
-} from "./finance.js?v=85";
+  buildCapitalWaSummary,
+  isTieredJasaItem,
+  computeTieredJasaModal
+} from "./finance.js?v=99";
 
 function esc(str) {
   return String(str ?? "")
@@ -86,6 +88,7 @@ export function createFinanceController(deps) {
     editingCatalogId: null,
     savingCatalog: false,
     omzetManuallyEdited: false,
+    modalManuallyEdited: false,
     subCatManuallyEdited: false,
     unsubCatalog: null,
     unsubSales: null,
@@ -471,6 +474,9 @@ export function createFinanceController(deps) {
   }
 
   function renderJasaPanel(summary, admin) {
+    const ja = summary.jasaAlloc || {};
+    const sisaBhp = (ja.bhp || 0) - summary.pengeluaranJasa;
+    const isAuditedHist = !/^\d{4}-ALL$/.test(fin.selectedMonth) && fin.selectedMonth <= "2026-11";
     const sumEl = document.getElementById("finJasaSummaryBox");
     if (sumEl) {
       sumEl.innerHTML = `
@@ -481,6 +487,56 @@ export function createFinanceController(deps) {
           <strong class="mono">${formatRpFinance(summary.sisaModalJasa)}</strong>
         </div>
       `;
+    }
+
+    const existingExtra = document.getElementById("finJasaAllocExtra");
+    if (existingExtra) existingExtra.remove();
+    if (sumEl && sumEl.parentNode) {
+      const extraWrap = document.createElement("div");
+      extraWrap.id = "finJasaAllocExtra";
+      extraWrap.innerHTML = `
+        <div class="fin-jasa-alloc-grid">
+          <div class="fin-jasa-alloc-card is-gsm">
+            <div class="fin-jasa-alloc-label">🏥 Pos Kas / Modal GSM</div>
+            <div class="fin-jasa-alloc-val mono">${formatRpFinance(ja.gsm || 0)}</div>
+            <div class="fin-jasa-alloc-sub">5% (atau Rp5rb flat &lt;150rb)</div>
+          </div>
+          <div class="fin-jasa-alloc-card is-bhp">
+            <div class="fin-jasa-alloc-label">🩹 Pos BHP (Bahan Habis Pakai)</div>
+            <div class="fin-jasa-alloc-val mono">${formatRpFinance(ja.bhp || 0)}</div>
+            <div class="fin-jasa-alloc-sub">Terpakai ${formatRpFinance(summary.pengeluaranJasa)} · Sisa <strong style="color:${sisaBhp < 0 ? "#DC2626" : "#065F46"};">${formatRpFinance(sisaBhp)}</strong></div>
+          </div>
+          <div class="fin-jasa-alloc-card is-bekam">
+            <div class="fin-jasa-alloc-label">🩸 Pos Fee Bekam</div>
+            <div class="fin-jasa-alloc-val mono">${formatRpFinance(ja.bekam || 0)}</div>
+            <div class="fin-jasa-alloc-sub">5% / Rp5rb–7,5rb sesuai tier</div>
+          </div>
+          <div class="fin-jasa-alloc-card is-topung">
+            <div class="fin-jasa-alloc-label">💆 Pos Fee Topung</div>
+            <div class="fin-jasa-alloc-val mono">${formatRpFinance(ja.topung || 0)}</div>
+            <div class="fin-jasa-alloc-sub">5% / Rp5rb–7,5rb (mulai 50rb)</div>
+          </div>
+        </div>
+        <div class="fin-tier-guide">
+          <strong>📐 Skema Modal Jasa Otomatis:</strong>
+          <span class="badge-soft">&lt;25rb = Rp0</span>
+          <span class="badge-soft">25rb–49rb = Rp15rb (60%: 5rb GSM, 5rb BHP, 5rb Bekam)</span>
+          <span class="badge-soft">50rb–99rb = Rp20rb (40%: @5rb GSM/BHP/Bekam/Topung)</span>
+          <span class="badge-soft">100rb–149rb = Rp25rb (25%: 5rb GSM, 5rb BHP, 15rb Terapis)</span>
+          <span class="badge-soft">≥150rb = 20% (5% GSM, 5% BHP, 10% Bekam+Topung)</span>
+        </div>
+        ${admin && (ja.legacyCount || 0) > 0 ? `
+          <div class="info-strip-soap no-print" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:${isAuditedHist ? "#FFFBEB" : "#ECFDF5"};border-color:${isAuditedHist ? "#FDE68A" : "#A7F3D0"};">
+            <div style="font-size:12.5px;">
+              <strong>${isAuditedHist ? "⚠️ Data Historis Ter-audit:" : "✨ Pembaruan Skema Berjenjang:"}</strong>
+              Ditemukan <strong>${ja.legacyCount} transaksi Terapi</strong> memakai hitungan modal lama (${formatRpFinance(ja.legacy || 0)} → skema baru ${formatRpFinance(ja.tieredPotentialTotal || 0)}).
+              ${isAuditedHist ? " <em>Bulan Okt–Nov sudah diaudit; biarkan tetap jika tidak ingin mengubah angka historis.</em>" : ""}
+            </div>
+            <button type="button" class="btn-sm btn-sm-primary" onclick="app.syncFinanceLegacyJasaTiered()">🔄 Terapkan ke ${ja.legacyCount} Transaksi</button>
+          </div>
+        ` : ""}
+      `;
+      sumEl.parentNode.insertBefore(extraWrap, sumEl.nextSibling);
     }
 
     const addBtn = document.getElementById("btnAddExpJasa");
@@ -663,6 +719,7 @@ export function createFinanceController(deps) {
     populateSaleItemDatalist();
     fin.editingSaleId = editId || null;
     fin.omzetManuallyEdited = Boolean(editId);
+    fin.modalManuallyEdited = Boolean(editId);
 
     const existing = editId ? fin.sales.find(s => s.id === editId) : null;
     document.getElementById("fsModalTitle").textContent = existing ? "✏️ Edit Transaksi Penjualan" : "➕ Daily Input Finance GSM";
@@ -684,7 +741,22 @@ export function createFinanceController(deps) {
     document.getElementById("modalFinanceSale").classList.remove("hidden");
   }
 
+  function syncTieredModalInputIfEligible() {
+    if (fin.modalManuallyEdited) return;
+    const itemName = (document.getElementById("fsItemName")?.value || "").trim();
+    const category = document.getElementById("fsCategory")?.value || "Produk";
+    const modalBucket = document.getElementById("fsModalBucket")?.value || "produk";
+    const telegramPos = parseInt(document.getElementById("fsTelegramPos")?.value, 10) || 3;
+    if (!isTieredJasaItem(itemName, category, modalBucket, telegramPos)) return;
+    const qty = Math.max(1, Number(document.getElementById("fsQty")?.value) || 1);
+    const omzet = Math.max(0, Number(document.getElementById("fsOmzet")?.value) || 0);
+    const tiered = computeTieredJasaModal(omzet, qty, itemName);
+    const modalEl = document.getElementById("fsModalUnit");
+    if (modalEl) modalEl.value = String(tiered.modalUnit);
+  }
+
   function onSaleItemPicked() {
+    fin.modalManuallyEdited = false;
     const val = (document.getElementById("fsItemName").value || "").trim();
     const matched = fin.catalog.find(c => c.name.toLowerCase() === val.toLowerCase());
     if (matched) {
@@ -697,6 +769,7 @@ export function createFinanceController(deps) {
         document.getElementById("fsOmzet").value = String(matched.sellPrice * qty);
       }
     }
+    syncTieredModalInputIfEligible();
     updateSaleLivePreview();
   }
 
@@ -707,11 +780,23 @@ export function createFinanceController(deps) {
     if (matched && matched.sellPrice > 0 && !fin.omzetManuallyEdited) {
       document.getElementById("fsOmzet").value = String(matched.sellPrice * qty);
     }
+    syncTieredModalInputIfEligible();
     updateSaleLivePreview();
   }
 
   function onSaleOmzetTyped() {
     fin.omzetManuallyEdited = true;
+    syncTieredModalInputIfEligible();
+    updateSaleLivePreview();
+  }
+
+  function onSaleMetaChanged() {
+    syncTieredModalInputIfEligible();
+    updateSaleLivePreview();
+  }
+
+  function onSaleModalUnitTyped() {
+    fin.modalManuallyEdited = true;
     updateSaleLivePreview();
   }
 
@@ -723,15 +808,35 @@ export function createFinanceController(deps) {
       return;
     }
     box.classList.remove("hidden");
-    const qty = Number(document.getElementById("fsQty").value) || 0;
+    const itemName = (document.getElementById("fsItemName")?.value || "").trim();
+    const category = document.getElementById("fsCategory")?.value || "Produk";
+    const modalBucket = document.getElementById("fsModalBucket")?.value || "produk";
+    const telegramPos = parseInt(document.getElementById("fsTelegramPos")?.value, 10) || 3;
+    const qty = Math.max(1, Number(document.getElementById("fsQty").value) || 1);
     const omzet = Number(document.getElementById("fsOmzet").value) || 0;
     const modalUnit = Number(document.getElementById("fsModalUnit").value) || 0;
-    const totalModal = qty * modalUnit;
-    const profit = omzet - totalModal;
-    const bucket = document.getElementById("fsModalBucket").value === "jasa" ? "Modal Jasa" : "Modal Produk";
+    const totalModal = Math.round(qty * modalUnit);
+    const profit = Math.round(omzet - totalModal);
+    const bucket = modalBucket === "jasa" ? "Modal Jasa" : "Modal Produk";
+
+    let tierHtml = "";
+    if (isTieredJasaItem(itemName, category, modalBucket, telegramPos) && omzet > 0) {
+      const t = computeTieredJasaModal(omzet, qty, itemName);
+      tierHtml = `
+        <div class="fin-live-breakdown">
+          <span class="fin-tier-pill">📐 ${esc(t.tierLabel)} · ${t.pct}%</span>
+          <span class="fin-tier-pill">🏥 GSM: ${formatRpFinance(t.gsm)}</span>
+          <span class="fin-tier-pill">🩹 BHP: ${formatRpFinance(t.bhp)}</span>
+          ${t.bekam > 0 ? `<span class="fin-tier-pill">🩸 Bekam: ${formatRpFinance(t.bekam)}</span>` : ""}
+          ${t.topung > 0 ? `<span class="fin-tier-pill">💆 Topung: ${formatRpFinance(t.topung)}</span>` : ""}
+        </div>
+      `;
+    }
+
     box.innerHTML = `
       <div><span>Total Modal (${bucket}):</span> <strong class="mono">${formatRpFinance(totalModal)}</strong></div>
       <div><span>Profit Kotor:</span> <strong class="mono" style="color:${profit < 0 ? "#DC2626" : "#059669"};">${formatRpFinance(profit)}</strong></div>
+      ${tierHtml}
     `;
   }
 
@@ -1159,7 +1264,13 @@ export function createFinanceController(deps) {
     if (!r) return;
     r[field] = Math.max(0, Number(val) || 0);
     if (field === "qty" && r.qty < 1) r.qty = 1;
-    r.totalModal = Math.round(r.qty * r.modalUnit);
+    if ((field === "qty" || field === "omzet") && isTieredJasaItem(r.itemName, r.category, r.modalBucket, r.telegramPos)) {
+      const tiered = computeTieredJasaModal(r.omzet, r.qty, r.itemName);
+      r.modalUnit = tiered.modalUnit;
+      r.totalModal = tiered.totalModal;
+    } else {
+      r.totalModal = Math.round(r.qty * r.modalUnit);
+    }
     r.profitKotor = Math.round(r.omzet - r.totalModal);
     renderTelegramImportPreview();
   }
@@ -1373,6 +1484,75 @@ export function createFinanceController(deps) {
     } finally {
       fin.savingCatalog = false;
       if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+
+  async function syncLegacyJasaToTiered() {
+    if (!isAdmin()) return;
+    const isYearAll = /^\d{4}-ALL$/.test(fin.selectedMonth);
+    const yrPrefix = isYearAll ? `${fin.selectedMonth.slice(0, 4)}-` : "";
+    const targets = [];
+    let oldTotal = 0;
+    let newTotal = 0;
+
+    for (const s of fin.sales) {
+      const m = s.monthId || (s.date || "").slice(0, 7);
+      const inPeriod = isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
+      if (!inPeriod) continue;
+      if (!isTieredJasaItem(s.itemName, s.category, s.modalBucket, s.telegramPos)) continue;
+      const qty = Math.max(1, Number(s.qty) || 1);
+      const omzet = Number(s.omzet) || 0;
+      const prevModal = s.totalModal != null ? Number(s.totalModal) : qty * (Number(s.modalUnit) || 0);
+      const tiered = computeTieredJasaModal(omzet, qty, s.itemName);
+      if (Math.abs(prevModal - tiered.totalModal) > 5) {
+        targets.push({ sale: s, tiered, prevModal });
+        oldTotal += prevModal;
+        newTotal += tiered.totalModal;
+      }
+    }
+
+    if (targets.length === 0) {
+      showToast("✅ Semua transaksi Jasa Terapi pada periode ini sudah sesuai skema berjenjang.");
+      return;
+    }
+
+    const ok = confirm(
+      `Terapkan skema modal berjenjang ke ${targets.length} transaksi Terapi di periode ${formatMonthLabel(fin.selectedMonth)}?\n\n` +
+      `Total Modal Jasa: ${formatRpFinance(oldTotal)} → ${formatRpFinance(newTotal)}`
+    );
+    if (!ok) return;
+
+    const userEmail = getState().profile.email;
+    const nowIso = new Date().toISOString();
+    try {
+      for (let i = 0; i < targets.length; i += 400) {
+        const chunk = targets.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const { sale, tiered } of chunk) {
+          batch.update(doc(db, "financeSales", sale.id), {
+            modalUnit: tiered.modalUnit,
+            totalModal: tiered.totalModal,
+            profitKotor: tiered.profitKotor,
+            updatedAt: nowIso,
+            updatedBy: userEmail
+          });
+        }
+        await batch.commit();
+      }
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeSale",
+          docId: `tiered-${fin.selectedMonth}`,
+          action: "update",
+          summary: `Hitung ulang skema modal jasa berjenjang (${targets.length} transaksi, ${fin.selectedMonth})`,
+          before: { totalModalJasa: oldTotal, count: targets.length },
+          after: { totalModalJasa: newTotal, count: targets.length }
+        });
+      }
+      showToast(`✅ ${targets.length} transaksi Terapi diperbarui ke Skema Berjenjang!`);
+    } catch (err) {
+      console.error("Sync tiered jasa error:", err);
+      showToast("❌ Gagal memperbarui skema modal jasa: " + err.message);
     }
   }
 
@@ -2366,9 +2546,12 @@ export function createFinanceController(deps) {
     onSaleItemPicked,
     onSaleQtyChanged,
     onSaleOmzetTyped,
+    onSaleMetaChanged,
+    onSaleModalUnitTyped,
     updateSaleLivePreview,
     submitSale,
     deleteSale,
+    syncLegacyJasaToTiered,
     openExpenseModal,
     pickExpensePreset,
     onExpenseDescInput,
