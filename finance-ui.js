@@ -1420,26 +1420,38 @@ export function createFinanceController(deps) {
     const monthUpper = formatMonthLabel(fin.selectedMonth).toUpperCase();
     const titleMap = {
       dashboard: `RINGKASAN DASHBOARD KEUANGAN GSM — ${monthUpper}`,
-      sales: `LAPORAN PENJUALAN PRODUK & JASA — ${monthUpper}`,
-      jasa_bhp: `LAPORAN PENGELUARAN JASA & BHP — ${monthUpper}`,
-      operasional: `LAPORAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 — ${monthUpper}`,
-      cashflow: `CASHFLOW GSM — ${monthUpper}`,
+      sales: `1. LAPORAN PENJUALAN PRODUK & JASA — ${monthUpper}`,
+      jasa_bhp: `2. LAPORAN PENGELUARAN JASA & BHP — ${monthUpper}`,
+      operasional: `3. RINCIAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 — ${monthUpper}`,
+      cashflow: `SLIDE CASHFLOW GSM — ${monthUpper}`,
+      modal_produk: `4. PENGELOLAAN UANG MODAL & LABA PER PRODUK — ${monthUpper}`,
       all: `LAPORAN KEUANGAN GRIYA SEHAT MARYAM — ${monthUpper}`
     };
     const printTitle = document.getElementById("printFinanceTitle");
     if (printTitle) printTitle.textContent = titleMap[scope] || titleMap.all;
 
-    const allScopeClasses = ["print-scope-all", "print-scope-dashboard", "print-scope-sales", "print-scope-jasa_bhp", "print-scope-operasional", "print-scope-cashflow"];
-    document.body.classList.remove(...allScopeClasses);
+    const allScopeClasses = [
+      "print-scope-all",
+      "print-scope-dashboard",
+      "print-scope-sales",
+      "print-scope-jasa_bhp",
+      "print-scope-operasional",
+      "print-scope-cashflow",
+      "print-scope-modal_produk"
+    ];
+    document.body.classList.remove("printing-p3ai", ...allScopeClasses);
     document.body.classList.add("printing-finance", `print-scope-${scope}`);
 
+    let done = false;
     const cleanupPrint = () => {
+      if (done) return;
+      done = true;
       document.body.classList.remove("printing-finance", ...allScopeClasses);
     };
     window.addEventListener("afterprint", cleanupPrint, { once: true });
     window.print();
-    // Fallback for browsers where afterprint doesn't fire
-    setTimeout(cleanupPrint, 2500);
+    // Safe fallback (60s) so switching Landscape/Portrait in Chrome Print Preview never loses scope
+    setTimeout(cleanupPrint, 60000);
   }
 
   // ==================== SMART EXCEL RAKER WORKBOOK IMPORT (ADMIN) ====================
@@ -1991,6 +2003,7 @@ export function createFinanceController(deps) {
               <option value="semua" ${fin.capitalFilterProduct === "semua" ? "selected" : ""}>🌿 Semua Produk (${fin.products.length})</option>
               ${fin.products.map(p => `<option value="${esc(p.id)}" ${fin.capitalFilterProduct === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
             </select>
+            <button type="button" class="btn-sm" onclick="app.printFinancePdf('modal_produk')">🖨️ PDF Modal Produk</button>
             <button type="button" class="btn-secondary" onclick="app.copyFinanceCapitalWa()">📋 Salin Laporan WA</button>
             ${admin ? `<button type="button" class="btn-secondary" onclick="app.openFinanceCapitalTxModal('','modal_in')">+ Mutasi Modal / Belanja</button>` : ""}
             ${admin ? `<button type="button" class="btn-primary" onclick="app.openFinanceProductModal()">+ Tambah Produk</button>` : ""}

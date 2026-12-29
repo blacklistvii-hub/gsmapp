@@ -74,7 +74,7 @@ import {
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
 } from "./clinical-rs.js?v=78";
-import { createFinanceController } from "./finance-ui.js?v=86";
+import { createFinanceController } from "./finance-ui.js?v=98";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=97";
@@ -5702,7 +5702,7 @@ function printRakerPdf(scope = "all") {
   };
   window.addEventListener("afterprint", cleanup);
   window.print();
-  setTimeout(cleanup, 1500);
+  setTimeout(cleanup, 60000);
 }
 
 function exportRakerCsv() {

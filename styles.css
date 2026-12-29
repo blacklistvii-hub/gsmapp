@@ -2140,6 +2140,8 @@ button, select, input, textarea {
 
   /* Per-Point Scoped Print Rules (Poin 1 – 6 + Tren) */
   body.raker-print-p1 #monthlyStatsGrid,
+  body.raker-print-p1 #rakerRehabImtStrip,
+  body.raker-print-p1 #rakerPanelDivisi,
   body.raker-print-p1 #rakerSec2,
   body.raker-print-p1 #rakerSecTrend,
   body.raker-print-p1 #rakerSec34Wrap,
@@ -2149,6 +2151,8 @@ button, select, input, textarea {
   body.raker-print-p1 #rakerSec1 { break-inside: auto; page-break-inside: auto; }
 
   body.raker-print-p2 #monthlyStatsGrid,
+  body.raker-print-p2 #rakerRehabImtStrip,
+  body.raker-print-p2 #rakerPanelDivisi,
   body.raker-print-p2 #rakerSec1,
   body.raker-print-p2 #rakerSecTrend,
   body.raker-print-p2 #rakerSec34Wrap,
@@ -2161,6 +2165,8 @@ button, select, input, textarea {
   body.raker-print-p2 .unit-p-row { break-inside: avoid; page-break-inside: avoid; }
 
   body.raker-print-trend #monthlyStatsGrid,
+  body.raker-print-trend #rakerRehabImtStrip,
+  body.raker-print-trend #rakerPanelDivisi,
   body.raker-print-trend #rakerSec1,
   body.raker-print-trend #rakerSec2,
   body.raker-print-trend #rakerSec34Wrap,
@@ -2169,6 +2175,8 @@ button, select, input, textarea {
   body.raker-print-trend #rakerSec6 { display: none !important; }
 
   body.raker-print-p3 #monthlyStatsGrid,
+  body.raker-print-p3 #rakerRehabImtStrip,
+  body.raker-print-p3 #rakerPanelDivisi,
   body.raker-print-p3 #rakerSec1,
   body.raker-print-p3 #rakerSec2,
   body.raker-print-p3 #rakerSecTrend,
@@ -2179,6 +2187,8 @@ button, select, input, textarea {
   body.raker-print-p3 #rakerSec34Wrap { grid-template-columns: 1fr !important; }
 
   body.raker-print-p4 #monthlyStatsGrid,
+  body.raker-print-p4 #rakerRehabImtStrip,
+  body.raker-print-p4 #rakerPanelDivisi,
   body.raker-print-p4 #rakerSec1,
   body.raker-print-p4 #rakerSec2,
   body.raker-print-p4 #rakerSecTrend,
@@ -2189,6 +2199,8 @@ button, select, input, textarea {
   body.raker-print-p4 #rakerSec34Wrap { grid-template-columns: 1fr !important; }
 
   body.raker-print-freq #monthlyStatsGrid,
+  body.raker-print-freq #rakerRehabImtStrip,
+  body.raker-print-freq #rakerPanelDivisi,
   body.raker-print-freq #rakerSec1,
   body.raker-print-freq #rakerSec2,
   body.raker-print-freq #rakerSecTrend,
@@ -2199,6 +2211,8 @@ button, select, input, textarea {
   body.raker-print-freq .freq-row { break-inside: avoid; page-break-inside: avoid; }
 
   body.raker-print-p5 #monthlyStatsGrid,
+  body.raker-print-p5 #rakerRehabImtStrip,
+  body.raker-print-p5 #rakerPanelDivisi,
   body.raker-print-p5 #rakerSec1,
   body.raker-print-p5 #rakerSec2,
   body.raker-print-p5 #rakerSecTrend,
@@ -2209,10 +2223,14 @@ button, select, input, textarea {
   body.raker-print-p5 .pillars-grid { grid-template-columns: repeat(2, 1fr) !important; }
 
   body.raker-print-p6 #monthlyStatsGrid,
+  body.raker-print-p6 #rakerRehabImtStrip,
+  body.raker-print-p6 #rakerPanelDivisi,
   body.raker-print-p6 #rakerSec1,
   body.raker-print-p6 #rakerSec2,
   body.raker-print-p6 #rakerSecTrend,
   body.raker-print-p6 #rakerSec34Wrap,
+  body.raker-print-p6 #rakerSecFreq,
+  body.raker-print-p6 #rakerSec5,
   body.raker-print-p1 #rakerSecTxRef,
   body.raker-print-p2 #rakerSecTxRef,
   body.raker-print-trend #rakerSecTxRef,
@@ -2223,6 +2241,8 @@ button, select, input, textarea {
   body.raker-print-p6 #rakerSecTxRef { display: none !important; }
 
   body.raker-print-txref #monthlyStatsGrid,
+  body.raker-print-txref #rakerRehabImtStrip,
+  body.raker-print-txref #rakerPanelDivisi,
   body.raker-print-txref #rakerSec1,
   body.raker-print-txref #rakerSec2,
   body.raker-print-txref #rakerSecTrend,
@@ -2581,35 +2601,40 @@ button, select, input, textarea {
   body.printing-finance.print-scope-dashboard #finExecutiveSection { display: block !important; }
   body.printing-finance.print-scope-dashboard #finPanelSales,
   body.printing-finance.print-scope-dashboard #finPanelJasa,
-  body.printing-finance.print-scope-dashboard #finPanelOpr { display: none !important; }
+  body.printing-finance.print-scope-dashboard #finPanelOpr,
+  body.printing-finance.print-scope-dashboard #finPanelModalProduk { display: none !important; }
 
   /* Scope: ALL */
   body.printing-finance.print-scope-all .fin-panel,
   body.printing-finance.print-scope-all .fin-panel.hidden { display: block !important; }
   body.printing-finance.print-scope-all #finPanelJasa,
-  body.printing-finance.print-scope-all #finPanelOpr { break-before: page; page-break-before: always; }
+  body.printing-finance.print-scope-all #finPanelOpr,
+  body.printing-finance.print-scope-all #finPanelModalProduk { break-before: page; page-break-before: always; }
 
-  /* Scope: SALES ONLY */
+  /* Scope: POIN 1 — SALES ONLY */
   body.printing-finance.print-scope-sales #finPanelSales,
   body.printing-finance.print-scope-sales #finPanelSales.hidden { display: block !important; }
+  body.printing-finance.print-scope-sales #finExecutiveSection,
   body.printing-finance.print-scope-sales #finPanelJasa,
   body.printing-finance.print-scope-sales #finPanelOpr,
-  body.printing-finance.print-scope-sales #finProfitSplitCard { display: none !important; }
+  body.printing-finance.print-scope-sales #finPanelModalProduk { display: none !important; }
 
-  /* Scope: JASA & BHP ONLY */
+  /* Scope: POIN 2 — JASA & BHP ONLY */
   body.printing-finance.print-scope-jasa_bhp #finPanelJasa,
   body.printing-finance.print-scope-jasa_bhp #finPanelJasa.hidden { display: block !important; }
   body.printing-finance.print-scope-jasa_bhp #finExecutiveSection,
   body.printing-finance.print-scope-jasa_bhp #finPanelSales,
-  body.printing-finance.print-scope-jasa_bhp #finPanelOpr { display: none !important; }
+  body.printing-finance.print-scope-jasa_bhp #finPanelOpr,
+  body.printing-finance.print-scope-jasa_bhp #finPanelModalProduk { display: none !important; }
 
-  /* Scope: OPERASIONAL & BAGI 3 ONLY */
+  /* Scope: POIN 3 — RINCIAN OPERASIONAL & BAGI HASIL 1/3 ONLY */
   body.printing-finance.print-scope-operasional #finPanelOpr,
   body.printing-finance.print-scope-operasional #finPanelOpr.hidden { display: block !important; }
-  body.printing-finance.print-scope-operasional #finSummaryCards,
+  body.printing-finance.print-scope-operasional #finExecutiveSection,
+  body.printing-finance.print-scope-operasional #finCashflowBoard,
   body.printing-finance.print-scope-operasional #finPanelSales,
-  body.printing-finance.print-scope-operasional #finPanelJasa { display: none !important; }
-  body.printing-finance.print-scope-operasional .fin-cf-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  body.printing-finance.print-scope-operasional #finPanelJasa,
+  body.printing-finance.print-scope-operasional #finPanelModalProduk { display: none !important; }
 
   /* Scope: SLIDE CASHFLOW 3 KOLOM ONLY (Ready for PPT Raker!) */
   body.printing-finance.print-scope-cashflow #finPanelOpr,
@@ -2617,6 +2642,7 @@ button, select, input, textarea {
   body.printing-finance.print-scope-cashflow #finExecutiveSection,
   body.printing-finance.print-scope-cashflow #finPanelSales,
   body.printing-finance.print-scope-cashflow #finPanelJasa,
+  body.printing-finance.print-scope-cashflow #finPanelModalProduk,
   body.printing-finance.print-scope-cashflow #finOprLedgerCard { display: none !important; }
   body.printing-finance.print-scope-cashflow .fin-cashflow-card {
     border: none !important;
@@ -2625,6 +2651,14 @@ button, select, input, textarea {
   }
   body.printing-finance.print-scope-cashflow .fin-cf-grid { grid-template-columns: repeat(3, 1fr) !important; gap: 12px !important; }
   body.printing-finance.print-scope-cashflow .fin-cf-col { break-inside: avoid; page-break-inside: avoid; }
+
+  /* Scope: POIN 4 — MODAL & LABA PER PRODUK ONLY */
+  body.printing-finance.print-scope-modal_produk #finPanelModalProduk,
+  body.printing-finance.print-scope-modal_produk #finPanelModalProduk.hidden { display: block !important; }
+  body.printing-finance.print-scope-modal_produk #finExecutiveSection,
+  body.printing-finance.print-scope-modal_produk #finPanelSales,
+  body.printing-finance.print-scope-modal_produk #finPanelJasa,
+  body.printing-finance.print-scope-modal_produk #finPanelOpr { display: none !important; }
 
   /* Scope: P3AI KALIMANTAN BARAT PRINT */
   body.printing-p3ai .view { display: none !important; }
