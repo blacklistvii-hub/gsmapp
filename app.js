@@ -74,7 +74,7 @@ import {
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
 } from "./clinical-rs.js?v=78";
-import { createFinanceController } from "./finance-ui.js?v=100";
+import { createFinanceController } from "./finance-ui.js?v=101";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=97";
@@ -9247,6 +9247,7 @@ window.app = {
   openFinanceWalletEditModal: (pid) => financeCtrl.openWalletEditModal(pid),
   submitFinanceWalletQuickAdjust: (e) => financeCtrl.submitWalletQuickAdjust(e),
   switchFinanceProductToWalletModal: () => financeCtrl.switchProductToWalletModal(),
+  resetFinanceCapitalBook: (pid) => financeCtrl.resetCapitalBook2027(pid),
   copyFinanceCapitalWa: () => financeCtrl.copyCapitalWa(),
   openFinanceCatalogModal: () => financeCtrl.openCatalogModal(),
   setFinanceCatalogSearch: (v) => financeCtrl.setCatalogSearch(v),

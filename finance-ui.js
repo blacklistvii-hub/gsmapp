@@ -21,13 +21,14 @@ import {
   parseTelegramFinanceText,
   buildFinanceCsv,
   parseRakerFinanceWorkbook,
+  CAPITAL_START_MONTH,
   CAPITAL_TX_TYPES,
   mergeManagedProducts,
   computeProductCapitalAnalytics,
   buildCapitalWaSummary,
   isTieredJasaItem,
   computeTieredJasaModal
-} from "./finance.js?v=99";
+} from "./finance.js?v=101";
 
 function esc(str) {
   return String(str ?? "")
@@ -112,6 +113,15 @@ export function createFinanceController(deps) {
     if (!y || !m) return today;
     const lastDay = new Date(y, m, 0).getDate();
     return `${fin.selectedMonth}-${String(lastDay).padStart(2, "0")}`;
+  }
+
+  function getCapitalDefaultDate() {
+    const d = getDefaultDateForSelectedMonth();
+    if (d.slice(0, 7) < CAPITAL_START_MONTH) {
+      const today = getState().todayIso || `${CAPITAL_START_MONTH}-01`;
+      return today >= `${CAPITAL_START_MONTH}-01` ? today : `${CAPITAL_START_MONTH}-01`;
+    }
+    return d;
   }
 
   function cleanup() {
@@ -203,14 +213,18 @@ export function createFinanceController(deps) {
   }
 
   function getAvailableMonths() {
-    const set = new Set([getState().todayIso.slice(0, 7), "2026-12", "2026-11", "2026-10"]);
-    const years = new Set([getState().todayIso.slice(0, 4), "2026"]);
+    const set = new Set([getState().todayIso.slice(0, 7), CAPITAL_START_MONTH, "2026-12", "2026-11", "2026-10"]);
+    const years = new Set([getState().todayIso.slice(0, 4), CAPITAL_START_MONTH.slice(0, 4), "2026"]);
     fin.sales.forEach(s => {
       const m = s.monthId || (s.date || "").slice(0, 7);
       if (m && m.length === 7) { set.add(m); years.add(m.slice(0, 4)); }
     });
     fin.expenses.forEach(e => {
       const m = e.monthId || (e.date || "").slice(0, 7);
+      if (m && m.length === 7) { set.add(m); years.add(m.slice(0, 4)); }
+    });
+    fin.capitalTxs.forEach(tx => {
+      const m = tx.monthId || (tx.date || "").slice(0, 7);
       if (m && m.length === 7) { set.add(m); years.add(m.slice(0, 4)); }
     });
     const sortedMonths = Array.from(set).sort((a, b) => b.localeCompare(a));
@@ -2113,7 +2127,7 @@ export function createFinanceController(deps) {
             <!-- Kolom Kanan: Dompet Kas Modal & Stok Kumulatif -->
             <div style="background:#F0F9FF;border:1px solid #BAE6FD;border-radius:10px;padding:10px 12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-                <div style="font-size:11px;font-weight:800;letter-spacing:0.04em;color:#0369A1;">🏦 DOMPET KAS MODAL &amp; STOK (KUMULATIF)</div>
+                <div style="font-size:11px;font-weight:800;letter-spacing:0.04em;color:#0369A1;">🏦 DOMPET KAS MODAL &amp; STOK (MULAI JAN 2027)</div>
                 ${admin ? `<button type="button" class="btn-sm no-print" style="padding:2px 8px;font-size:11px;background:#fff;border-color:#7DD3FC;color:#0369A1;font-weight:700;" onclick="app.openFinanceWalletEditModal('${esc(p.id)}')">✏️ Edit Dompet Kas</button>` : ""}
               </div>
               <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;">
@@ -2206,12 +2220,23 @@ export function createFinanceController(deps) {
             </select>
             <button type="button" class="btn-sm" onclick="app.printFinancePdf('modal_produk')">🖨️ PDF Modal Produk</button>
             <button type="button" class="btn-secondary" onclick="app.copyFinanceCapitalWa()">📋 Salin Laporan WA</button>
+            ${admin ? `<button type="button" class="btn-sm" style="background:#FEF2F2;border-color:#FECACA;color:#991B1B;" onclick="app.resetFinanceCapitalBook('')" title="Hapus catatan uji coba mutasi modal/stok &amp; mulai bersih dari Rp0 per Januari 2027">🧹 Reset Dompet Kas (0)</button>` : ""}
             ${admin ? `<button type="button" class="btn-secondary" onclick="app.openFinanceCapitalTxModal('','modal_in')">+ Mutasi Modal / Belanja</button>` : ""}
             ${admin ? `<button type="button" class="btn-primary" onclick="app.openFinanceProductModal()">+ Tambah Produk</button>` : ""}
           </div>
         </div>
         ${kpiHtml}
       </div>
+
+      ${analytics.isPreCapitalEra ? `
+        <div class="info-strip-soap no-print" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#EFF6FF;border-color:#BFDBFE;">
+          <div style="font-size:12.5px;color:#1E3A8A;">
+            <strong>📌 Dompet Kas Modal &amp; Stok dimulai bersih sejak Januari 2027.</strong>
+            Data penjualan Jan–Des 2026 tetap tampil utuh di kolom <em>Laba Rugi</em> kiri untuk hitungan manual Anda, dan tidak dicampur ke Dompet Kas 2027.
+          </div>
+          <button type="button" class="btn-sm btn-sm-primary" onclick="app.selectFinanceMonth('${CAPITAL_START_MONTH}')">➡️ Buka Januari 2027</button>
+        </div>
+      ` : ""}
 
       ${cardsHtml}
 
@@ -2370,7 +2395,7 @@ export function createFinanceController(deps) {
       // Optional: auto-record initial Modal Awal transaction if filled!
       if (!existing && openingModal > 0) {
         const txId = slugId("fcap");
-        const dateIso = getDefaultDateForSelectedMonth();
+        const dateIso = getCapitalDefaultDate();
         batch.set(doc(db, "financeCapitalTx", txId), {
           id: txId,
           date: dateIso,
@@ -2441,7 +2466,7 @@ export function createFinanceController(deps) {
     }
     document.getElementById("fcapModalTitle").textContent = tx ? "✏️ Edit Mutasi Modal / Produk" : "💼 Catat Mutasi Modal / Belanja Stok / Pengeluaran Produk";
     document.getElementById("fcapTxType").value = tx ? tx.txType : (txType || "modal_in");
-    document.getElementById("fcapDate").value = tx ? tx.date : getDefaultDateForSelectedMonth();
+    document.getElementById("fcapDate").value = tx ? tx.date : getCapitalDefaultDate();
     document.getElementById("fcapDesc").value = tx ? tx.description : "";
     document.getElementById("fcapAmount").value = tx ? tx.amount : "";
     document.getElementById("fcapQty").value = tx ? (tx.qty || "") : "";
@@ -2605,20 +2630,28 @@ export function createFinanceController(deps) {
       sel.value = pid;
     }
 
+    const rawCutoff = /^\d{4}-ALL$/.test(String(fin.selectedMonth || ""))
+      ? `${String(fin.selectedMonth).slice(0, 4)}-12`
+      : (fin.selectedMonth || "9999-12");
+    const todayMonth = (getState().todayIso || `${CAPITAL_START_MONTH}-01`).slice(0, 7);
+    const effMonthForWallet = rawCutoff < CAPITAL_START_MONTH
+      ? (todayMonth >= CAPITAL_START_MONTH ? todayMonth : CAPITAL_START_MONTH)
+      : fin.selectedMonth;
+    const effCutoff = /^\d{4}-ALL$/.test(String(effMonthForWallet || ""))
+      ? `${String(effMonthForWallet).slice(0, 4)}-12`
+      : (effMonthForWallet || "9999-12");
+
     const analytics = computeProductCapitalAnalytics({
       products: fin.products,
       capitalTxs: fin.capitalTxs,
       sales: fin.sales,
-      monthId: fin.selectedMonth
+      monthId: effMonthForWallet
     });
     const isUmum = pid === "umum";
     const prod = isUmum ? null : fin.products.find(p => p.id === pid);
     const card = isUmum ? null : analytics.productCards.find(c => c.product.id === pid);
     const prodName = isUmum ? "Kas Modal Umum" : (prod?.name || pid);
 
-    const cumCutoff = /^\d{4}-ALL$/.test(String(fin.selectedMonth || ""))
-      ? `${String(fin.selectedMonth).slice(0, 4)}-12`
-      : (fin.selectedMonth || "9999-12");
     const knownProdIds = new Set(fin.products.map(p => p.id));
     const prodAllTxs = fin.capitalTxs.filter(tx => (
       isUmum
@@ -2627,7 +2660,7 @@ export function createFinanceController(deps) {
     ));
     const prodCumTxs = prodAllTxs.filter(tx => {
       const m = tx.monthId || (tx.date || "").slice(0, 7);
-      return !m || m <= cumCutoff;
+      return m >= CAPITAL_START_MONTH && m <= effCutoff;
     });
 
     const modalMasukCum = card ? card.modalMasukCum : prodCumTxs.filter(t => t.txType === "modal_in").reduce((a, t) => a + (Number(t.amount) || 0), 0);
@@ -2753,15 +2786,19 @@ export function createFinanceController(deps) {
       const targetModalNet = Math.max(0, Math.round(Number(document.getElementById("fwTargetModalNet")?.value) || 0));
       const newOpeningStock = Math.max(0, Number(document.getElementById("fwOpeningStock")?.value) || 0);
 
-      const cumCutoff = /^\d{4}-ALL$/.test(String(fin.selectedMonth || ""))
+      const rawCutoff = /^\d{4}-ALL$/.test(String(fin.selectedMonth || ""))
         ? `${String(fin.selectedMonth).slice(0, 4)}-12`
         : (fin.selectedMonth || "9999-12");
+      const todayMonth = (getState().todayIso || `${CAPITAL_START_MONTH}-01`).slice(0, 7);
+      const effCutoff = rawCutoff < CAPITAL_START_MONTH
+        ? (todayMonth >= CAPITAL_START_MONTH ? todayMonth : CAPITAL_START_MONTH)
+        : rawCutoff;
       const knownProdIds = new Set(fin.products.map(p => p.id));
       const prodCumTxs = fin.capitalTxs.filter(tx => {
         const matchProd = isUmum ? (tx.productId === "umum" || !knownProdIds.has(tx.productId)) : tx.productId === pid;
         if (!matchProd) return false;
         const m = tx.monthId || (tx.date || "").slice(0, 7);
-        return !m || m <= cumCutoff;
+        return m >= CAPITAL_START_MONTH && m <= effCutoff;
       });
       const modalInList = prodCumTxs.filter(t => t.txType === "modal_in");
       const modalOutList = prodCumTxs.filter(t => t.txType === "modal_out");
@@ -2802,7 +2839,7 @@ export function createFinanceController(deps) {
           }
         } else if (modalInList.length === 0 && modalOutList.length === 0 && targetModalNet > 0) {
           const txId = slugId("fcap");
-          const dateIso = getDefaultDateForSelectedMonth();
+          const dateIso = getCapitalDefaultDate();
           batch.set(doc(db, "financeCapitalTx", txId), {
             id: txId,
             date: dateIso,
@@ -2823,7 +2860,7 @@ export function createFinanceController(deps) {
         } else {
           const diff = targetModalNet - currentNet;
           const txId = slugId("fcap");
-          const dateIso = getDefaultDateForSelectedMonth();
+          const dateIso = getCapitalDefaultDate();
           const txType = diff > 0 ? "modal_in" : "modal_out";
           batch.set(doc(db, "financeCapitalTx", txId), {
             id: txId,
@@ -2897,6 +2934,114 @@ export function createFinanceController(deps) {
     }
   }
 
+  async function resetCapitalBook2027(singleProductId = "") {
+    if (!isAdmin()) return;
+    const pid = String(singleProductId || "").trim();
+    const isSingle = Boolean(pid);
+    const isUmum = pid === "umum";
+    const knownProdIds = new Set(fin.products.map(p => p.id));
+    const singleProdObj = isSingle && !isUmum ? fin.products.find(p => p.id === pid) : null;
+    const scopeName = isSingle
+      ? (isUmum ? "Kas Modal Umum" : (singleProdObj?.name || pid))
+      : "SEMUA PRODUK";
+
+    const txsToDelete = fin.capitalTxs.filter(tx => {
+      if (!isSingle) return true;
+      if (isUmum) return tx.productId === "umum" || !knownProdIds.has(tx.productId);
+      return tx.productId === pid;
+    });
+    const prodsToZero = isUmum
+      ? []
+      : fin.products.filter(p => {
+          if (isSingle && p.id !== pid) return false;
+          const cloudDoc = fin.productDocs.find(x => x.id === p.id);
+          return Number(p.openingStock || 0) > 0 || Number(cloudDoc?.openingStock || 0) > 0;
+        });
+
+    if (txsToDelete.length === 0 && prodsToZero.length === 0) {
+      if (fin.selectedMonth < CAPITAL_START_MONTH) {
+        fin.selectedMonth = CAPITAL_START_MONTH;
+        render();
+      }
+      showToast("✅ Dompet Kas Modal & Stok sudah bersih (Rp0 & Stok 0) mulai Januari 2027!");
+      return;
+    }
+
+    const ok = confirm(
+      `Reset bersih Dompet Kas Modal & Stok (${scopeName}) ke Rp0 & Stok 0 mulai Januari 2027?\n\n` +
+      `• Menghapus ${txsToDelete.length} catatan mutasi modal / belanja stok / pengeluaran produk\n` +
+      `• Mengatur Stok Awal ke 0 pada ${prodsToZero.length} produk\n` +
+      `• Data Penjualan & Laba Rugi Jan–Des 2026 TETAP AMAN dan tidak dihapus.`
+    );
+    if (!ok) return;
+
+    const email = getState().profile?.email || "admin@gsm";
+    const nowIso = new Date().toISOString();
+    try {
+      const ops = [];
+      for (const tx of txsToDelete) {
+        ops.push({ type: "del", col: "financeCapitalTx", id: tx.id });
+      }
+      for (const prod of prodsToZero) {
+        const cloudExisting = fin.productDocs.find(x => x.id === prod.id);
+        const kws = Array.isArray(prod.matchKeywords) && prod.matchKeywords.length
+          ? prod.matchKeywords.slice(0, 20)
+          : [String(prod.name || "").toLowerCase()];
+        ops.push({
+          type: "set",
+          col: "financeProducts",
+          id: prod.id,
+          data: {
+            id: prod.id,
+            name: String(prod.name || "").slice(0, 120),
+            categoryLabel: String(prod.categoryLabel || "Produk Pondok").slice(0, 60),
+            unitLabel: String(prod.unitLabel || "pcs").slice(0, 30),
+            hppUnit: Math.max(0, Math.round(Number(prod.hppUnit) || 0)),
+            sellPrice: Math.max(0, Math.round(Number(prod.sellPrice) || 0)),
+            openingStock: 0,
+            matchKeywords: kws,
+            active: true,
+            notes: String(prod.notes || "").slice(0, 300),
+            createdBy: cloudExisting?.createdBy || email,
+            updatedAt: nowIso,
+            updatedBy: email
+          }
+        });
+      }
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 400).forEach(op => {
+          const ref = doc(db, op.col, op.id);
+          if (op.type === "del") batch.delete(ref);
+          else batch.set(ref, op.data);
+        });
+        await batch.commit();
+      }
+
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeCapitalTx",
+          docId: `reset-2027-${pid || "all"}`,
+          action: "delete",
+          summary: `Reset Dompet Kas Modal (${scopeName}) mulai Jan 2027: hapus ${txsToDelete.length} mutasi, nol-kan stok awal ${prodsToZero.length} produk`,
+          before: { txCount: txsToDelete.length, zeroedProducts: prodsToZero.map(p => p.name) },
+          after: { capitalStartMonth: CAPITAL_START_MONTH }
+        });
+      }
+
+      closeModal("modalFinanceWalletEdit");
+      if (fin.selectedMonth < CAPITAL_START_MONTH) {
+        fin.selectedMonth = CAPITAL_START_MONTH;
+      }
+      render();
+      showToast(`✅ Dompet Kas Modal (${scopeName}) berhasil di-reset bersih mulai Januari 2027!`);
+    } catch (err) {
+      console.error("Reset capital book error:", err);
+      showToast("❌ Gagal mereset Dompet Kas Modal: " + err.message);
+    }
+  }
+
   return {
     startListeners,
     cleanup,
@@ -2952,6 +3097,7 @@ export function createFinanceController(deps) {
     openWalletEditModal,
     submitWalletQuickAdjust,
     switchProductToWalletModal,
+    resetCapitalBook2027,
     copyCapitalWa,
     openCatalogModal,
     setCatalogSearch,

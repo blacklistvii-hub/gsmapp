@@ -1893,7 +1893,8 @@
         </div>
         <div id="fwTxListWrap"></div>
 
-        <div class="modal-footer" style="margin-top:12px;">
+        <div class="modal-footer" style="margin-top:12px;justify-content:space-between;">
+          <button type="button" class="btn-sm btn-sm-danger" onclick="app.resetFinanceCapitalBook(document.getElementById('fwProductSelect').value)">🧹 Reset Dompet Ini ke 0</button>
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalFinanceWalletEdit')">Tutup</button>
         </div>
       </div>
@@ -3608,6 +3609,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=100"></script>
+  <script type="module" src="app.js?v=101"></script>
 </body>
 </html>

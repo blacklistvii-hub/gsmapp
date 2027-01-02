@@ -1221,6 +1221,8 @@ export function parseRakerFinanceWorkbook(wb, XLSX) {
 
 // ==================== PENGELOLAAN UANG MODAL & LABA PER PRODUK (ACCOUNTING ENGINE) ====================
 
+export const CAPITAL_START_MONTH = "2027-01";
+
 export const CAPITAL_TX_TYPES = {
   modal_in: { key: "modal_in", label: "💰 Suntik / Modal Awal", short: "Modal Masuk", tone: "in" },
   modal_out: { key: "modal_out", label: "🏦 Tarik Modal", short: "Tarik Modal", tone: "out" },
@@ -1322,19 +1324,23 @@ export function matchSaleToManagedProduct(sale, products = []) {
  *    - Margin Bersih (%) = (Keuntungan Bersih / Omzet) * 100
  *    - BEP Status = compares Profit Kotor against Belanja Stok in period
  */
-export function computeProductCapitalAnalytics({ products = [], capitalTxs = [], sales = [], monthId = "" }) {
+export function computeProductCapitalAnalytics({ products = [], capitalTxs = [], sales = [], monthId = "", capitalStartMonth = CAPITAL_START_MONTH }) {
+  const startMonth = capitalStartMonth || CAPITAL_START_MONTH;
   const isFullYear = /^\d{4}-ALL$/.test(String(monthId || ""));
   const yearPrefix = isFullYear ? `${String(monthId).slice(0, 4)}-` : "";
   const cumCutoff = isFullYear ? `${String(monthId).slice(0, 4)}-12` : (monthId || "9999-12");
+  const isPreCapitalEra = Boolean(monthId && cumCutoff < startMonth);
 
   const inPeriod = (m) => {
     if (!monthId) return true;
     return isFullYear ? String(m || "").startsWith(yearPrefix) : String(m || "") === monthId;
   };
   const upToPeriod = (m) => {
-    if (!monthId) return true;
+    if (isPreCapitalEra) return false;
     const mm = String(m || "");
-    return mm ? mm <= cumCutoff : true;
+    if (!mm) return true;
+    if (mm < startMonth) return false;
+    return monthId ? mm <= cumCutoff : true;
   };
 
   // Pre-match sales to managed products
@@ -1391,7 +1397,7 @@ export function computeProductCapitalAnalytics({ products = [], capitalTxs = [],
     const modalNetDisetor = modalMasukCum - modalTarikCum;
     const saldoKasModal = modalNetDisetor - belanjaStokCum + hppKembaliCum;
 
-    const openingStock = Number(p.openingStock) || 0;
+    const openingStock = isPreCapitalEra ? 0 : (Number(p.openingStock) || 0);
     const stokMasukCum = openingStock + restockQtyCum;
     const hasStockTracking = stokMasukCum > 0;
     const stokSisa = hasStockTracking ? (stokMasukCum - qtyTerjualCum) : null;
@@ -1487,6 +1493,8 @@ export function computeProductCapitalAnalytics({ products = [], capitalTxs = [],
 
   return {
     monthId,
+    capitalStartMonth: startMonth,
+    isPreCapitalEra,
     productCards,
     totals,
     periodTxs,
@@ -1500,7 +1508,7 @@ export function buildCapitalWaSummary(analytics, periodLabel) {
     `*LAPORAN MODAL & LABA PRODUK GSM*`,
     `Periode: *${periodLabel}*`,
     ``,
-    `*1. RINGKASAN KAS MODAL (KUMULATIF)*`,
+    `*1. RINGKASAN KAS MODAL (MULAI JAN 2027)*`,
     `• Modal Disetor (Net): ${formatRpFinance(t.modalNetDisetor)}`,
     `• Belanja Stok/Bahan: ${formatRpFinance(t.belanjaStokCum)}`,
     `• Modal Kembali (HPP Terjual): ${formatRpFinance(t.hppKembaliCum)}`,
