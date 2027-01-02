@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gsm-workspace-cache-v99';
+const CACHE_NAME = 'gsm-workspace-cache-v100';
 const urlsToCache = [
   '/',
   '/index.html',
