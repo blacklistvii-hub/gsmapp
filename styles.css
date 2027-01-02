@@ -2561,6 +2561,26 @@ button, select, input, textarea {
 }
 .btn-icon-sm:hover { background: var(--primary-bg); border-color: #A7F3D0; }
 
+.fin-talangan-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+}
+.fin-talangan-meta.is-lunas {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+
 .fin-live-calc {
   display: flex;
   justify-content: space-between;
@@ -2733,6 +2753,22 @@ button, select, input, textarea {
   body.printing-finance.print-scope-modal_produk #finPanelSales,
   body.printing-finance.print-scope-modal_produk #finPanelJasa,
   body.printing-finance.print-scope-modal_produk #finPanelOpr { display: none !important; }
+
+  /* Sembunyikan seluruh keterangan & panel Dana Talangan pada semua PDF Laporan Bulanan */
+  body.printing-finance:not(.print-scope-talangan) .fin-talangan-meta,
+  body.printing-finance:not(.print-scope-talangan) #finPanelTalangan,
+  body.printing-finance.print-scope-all #finPanelTalangan {
+    display: none !important;
+  }
+
+  /* Scope: POIN 5 — LAPORAN KHUSUS DANA TALANGAN KAS GSM ONLY (Internal) */
+  body.printing-finance.print-scope-talangan #finPanelTalangan,
+  body.printing-finance.print-scope-talangan #finPanelTalangan.hidden { display: block !important; }
+  body.printing-finance.print-scope-talangan #finExecutiveSection,
+  body.printing-finance.print-scope-talangan #finPanelSales,
+  body.printing-finance.print-scope-talangan #finPanelJasa,
+  body.printing-finance.print-scope-talangan #finPanelOpr,
+  body.printing-finance.print-scope-talangan #finPanelModalProduk { display: none !important; }
 
   /* Scope: P3AI KALIMANTAN BARAT PRINT */
   body.printing-p3ai .view { display: none !important; }

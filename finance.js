@@ -10,6 +10,180 @@ import {
   OPR_SUBCATEGORIES
 } from "./finance-catalog.js?v=67";
 
+export const TALANGAN_CATEGORIES = {
+  beli_obat: { key: "beli_obat", label: "💊 Beli Obat / Strip Cek", short: "Beli Obat" },
+  pengobatan: { key: "pengobatan", label: "🏥 Biaya Pengobatan / Berobat", short: "Pengobatan" },
+  lainnya: { key: "lainnya", label: "📦 Talangan Lainnya", short: "Lainnya" }
+};
+
+/**
+ * Parse structured Dana Talangan metadata encoded cleanly at the end of `expense.note`:
+ * Format: `[[TLG:<cat>|<0|1|1:YYYY-MM-DD>|<keterangan_talangan>]]`
+ * Guarantees `publicNote` stays 100% clean for monthly PDFs, Cashflow slides, and monthly Excel exports.
+ */
+export function parseExpenseTalangan(expOrNote) {
+  const raw = typeof expOrNote === "string" ? expOrNote : String(expOrNote?.note || "");
+  const rx = /\s*\[\[TLG:([a-z_]+)\|([01](?::\d{4}-\d{2}-\d{2})?)\|([^\]]*)\]\]\s*$/;
+  const m = raw.match(rx);
+  if (!m) {
+    return {
+      publicNote: raw.trim(),
+      isTalangan: false,
+      talanganCategory: "beli_obat",
+      talanganReimbursed: false,
+      talanganReimbursedDate: "",
+      talanganFor: ""
+    };
+  }
+  const publicNote = raw.slice(0, m.index).trim();
+  const cat = TALANGAN_CATEGORIES[m[1]] ? m[1] : "beli_obat";
+  const stPart = m[2] || "0";
+  const talanganReimbursed = stPart.startsWith("1");
+  const talanganReimbursedDate = stPart.length > 2 ? stPart.slice(2, 12) : "";
+  const talanganFor = String(m[3] || "").trim();
+  return {
+    publicNote,
+    isTalangan: true,
+    talanganCategory: cat,
+    talanganReimbursed,
+    talanganReimbursedDate,
+    talanganFor
+  };
+}
+
+/**
+ * Pack public note + optional Dana Talangan metadata into `<= 300` chars (strictly compliant with firestore.rules).
+ */
+export function packExpenseNote(publicNote = "", talangan = null) {
+  const cleanPub = String(publicNote || "").replace(/\[\[TLG:[^\]]*\]\]/g, "").trim();
+  if (!talangan || !talangan.isTalangan) {
+    return cleanPub.slice(0, 300);
+  }
+  const cat = TALANGAN_CATEGORIES[talangan.talanganCategory] ? talangan.talanganCategory : "beli_obat";
+  const st = talangan.talanganReimbursed
+    ? (talangan.talanganReimbursedDate && /^\d{4}-\d{2}-\d{2}$/.test(talangan.talanganReimbursedDate)
+        ? `1:${talangan.talanganReimbursedDate}`
+        : "1")
+    : "0";
+  const forTxt = String(talangan.talanganFor || "")
+    .replace(/[\|\[\]\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 130);
+  const tag = `[[TLG:${cat}|${st}|${forTxt}]]`;
+  const maxPubLen = Math.max(0, 298 - tag.length);
+  const trimmedPub = cleanPub.slice(0, maxPubLen).trim();
+  return trimmedPub ? `${trimmedPub}\n${tag}` : tag;
+}
+
+/**
+ * Compute Dashboard & Report metrics for Dana Talangan Kas GSM.
+ */
+export function computeTalanganSummary(allExpenses = [], monthId = "") {
+  const isFullYear = /^\d{4}-ALL$/.test(String(monthId || ""));
+  const yearPrefix = isFullYear ? `${String(monthId).slice(0, 4)}-` : "";
+  const matchPeriod = (item) => {
+    if (!monthId) return true;
+    const m = item.monthId || (item.date || "").slice(0, 7);
+    return isFullYear ? m.startsWith(yearPrefix) : m === monthId;
+  };
+
+  let cumUnpaidAmount = 0;
+  let cumUnpaidCount = 0;
+  let cumTotalAmount = 0;
+  let cumTotalCount = 0;
+  const items = [];
+
+  const byCategory = {
+    beli_obat: { ...TALANGAN_CATEGORIES.beli_obat, total: 0, count: 0, unpaidAmount: 0, reimbursedAmount: 0 },
+    pengobatan: { ...TALANGAN_CATEGORIES.pengobatan, total: 0, count: 0, unpaidAmount: 0, reimbursedAmount: 0 },
+    lainnya: { ...TALANGAN_CATEGORIES.lainnya, total: 0, count: 0, unpaidAmount: 0, reimbursedAmount: 0 }
+  };
+
+  let totalAmount = 0;
+  let unpaidAmount = 0;
+  let unpaidCount = 0;
+  let reimbursedAmount = 0;
+  let reimbursedCount = 0;
+
+  for (const e of allExpenses || []) {
+    const tlg = parseExpenseTalangan(e);
+    if (!tlg.isTalangan) continue;
+    const amt = Number(e.amount) || 0;
+    cumTotalAmount += amt;
+    cumTotalCount += 1;
+    if (!tlg.talanganReimbursed) {
+      cumUnpaidAmount += amt;
+      cumUnpaidCount += 1;
+    }
+
+    if (!matchPeriod(e)) continue;
+    items.push({ ...e, tlg });
+    totalAmount += amt;
+    if (tlg.talanganReimbursed) {
+      reimbursedAmount += amt;
+      reimbursedCount += 1;
+    } else {
+      unpaidAmount += amt;
+      unpaidCount += 1;
+    }
+    const bucket = byCategory[tlg.talanganCategory] || byCategory.lainnya;
+    bucket.total += amt;
+    bucket.count += 1;
+    if (tlg.talanganReimbursed) bucket.reimbursedAmount += amt;
+    else bucket.unpaidAmount += amt;
+  }
+
+  items.sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.id || "").localeCompare(b.id || ""));
+
+  return {
+    monthId,
+    items,
+    count: items.length,
+    totalAmount,
+    unpaidAmount,
+    unpaidCount,
+    reimbursedAmount,
+    reimbursedCount,
+    byCategory,
+    cumTotalAmount,
+    cumTotalCount,
+    cumUnpaidAmount,
+    cumUnpaidCount
+  };
+}
+
+export function buildTalanganWaSummary(stats, periodLabel) {
+  const bc = stats.byCategory || {};
+  const lines = [
+    `*LAPORAN INTERNAL DANA TALANGAN KAS GSM*`,
+    `Periode: *${periodLabel}*`,
+    ``,
+    `*RINGKASAN DANA DITALANGKAN*`,
+    `• Total Ditalangkan: *${formatRpFinance(stats.totalAmount)}* (${stats.count} item)`,
+    `  - Beli Obat / Strip Cek: ${formatRpFinance(bc.beli_obat?.total || 0)} (${bc.beli_obat?.count || 0} item)`,
+    `  - Biaya Pengobatan: ${formatRpFinance(bc.pengobatan?.total || 0)} (${bc.pengobatan?.count || 0} item)`,
+    ...(bc.lainnya?.count > 0 ? [`  - Lainnya: ${formatRpFinance(bc.lainnya.total)} (${bc.lainnya.count} item)`] : []),
+    `• Belum Diganti (Piutang Kas): *${formatRpFinance(stats.unpaidAmount)}* (${stats.unpaidCount} item)`,
+    `• Sudah Diganti / Lunas: ${formatRpFinance(stats.reimbursedAmount)} (${stats.reimbursedCount} item)`,
+    ``,
+    `*RINCIAN TRANSAKSI TALANGAN*`
+  ];
+  if (stats.items.length === 0) {
+    lines.push(`• (Belum ada pengeluaran talangan pada periode ini)`);
+  } else {
+    stats.items.forEach((it, idx) => {
+      const cat = TALANGAN_CATEGORIES[it.tlg.talanganCategory]?.short || "Talangan";
+      const st = it.tlg.talanganReimbursed ? "✅ Lunas" : "⏳ Belum diganti";
+      lines.push(`${idx + 1}. ${formatDateShortTable(it.date)} | [${cat}] *${it.description}* — ${formatRpFinance(it.amount)}`);
+      lines.push(`   Detail: ${it.tlg.talanganFor || "-"} (${st})`);
+    });
+  }
+  lines.push(``);
+  lines.push(`_Laporan internal GSM Workspace (tidak dicetak di PDF Raker bulanan)_`);
+  return lines.join("\n");
+}
+
 /**
  * Classify an operational expense into the 3 Raker Cashflow PPT columns:
  * 'operasional' | 'pengobatan' | 'konsumsi'.
@@ -19,7 +193,8 @@ export function classifyOprSubCategory(e) {
   if (e?.subCategory === "operasional" || e?.subCategory === "pengobatan" || e?.subCategory === "konsumsi") {
     return e.subCategory;
   }
-  const txt = `${e?.description || ""} ${e?.note || ""}`.toLowerCase();
+  const cleanNote = parseExpenseTalangan(e).publicNote;
+  const txt = `${e?.description || ""} ${cleanNote}`.toLowerCase();
   if (/konsumsi|makan|minum|cemilan|camilan|snack|nasi|bubur|air\s*mineral|galon|beli\s*air|belikan\s*makan|kopi|teh|roti|jajan|sarapan|buah/i.test(txt)) {
     return "konsumsi";
   }
@@ -38,7 +213,8 @@ export function buildCashflowSlideText(monthLabel, cashflowGroups) {
       lines.push("• (Belum ada transaksi)");
     } else {
       col.items.forEach(it => {
-        const extra = it.note ? ` — ${it.note}` : "";
+        const cleanNote = parseExpenseTalangan(it).publicNote;
+        const extra = cleanNote ? ` — ${cleanNote}` : "";
         lines.push(`• ${it.description}${extra} (${formatRpFinance(it.amount)})`);
       });
     }
@@ -394,6 +570,7 @@ export function computeMonthlyFinanceSummary(sales = [], expenses = [], monthId 
     bagiSelisihPembulatan: absRem,
     notaJasaComplete,
     notaOprComplete,
+    talangan: computeTalanganSummary(mExpenses, monthId),
     byPos: Object.values(byPos)
   };
 }
@@ -843,7 +1020,7 @@ export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all"
     lines.push("");
     lines.push(["No", "Tanggal", "Kategori/Keterangan", "Nota", "Nominal", "Catatan"].map(csvEsc).join(","));
     summary.jasaExpenses.forEach((e, i) => {
-      lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount, e.note || ""].map(csvEsc).join(","));
+      lines.push([i + 1, e.date, e.description, e.hasNota ? "YA" : "BELUM", e.amount, parseExpenseTalangan(e).publicNote].map(csvEsc).join(","));
     });
     lines.push(["", "", "TOTAL PENGELUARAN JASA & BHP", "", summary.pengeluaranJasa, ""].map(csvEsc).join(","));
     return "\uFEFF" + lines.join("\r\n");
@@ -868,9 +1045,37 @@ export function buildFinanceCsv(monthId, sales, expenses, summary, scope = "all"
     const labelMap = { operasional: "Operasional", pengobatan: "Pengobatan", konsumsi: "Konsumsi" };
     summary.oprExpenses.forEach((e, i) => {
       const sc = classifyOprSubCategory(e);
-      lines.push([i + 1, e.date, labelMap[sc] || "Operasional", e.description, e.hasNota ? "YA" : "BELUM", e.amount, e.note || ""].map(csvEsc).join(","));
+      lines.push([i + 1, e.date, labelMap[sc] || "Operasional", e.description, e.hasNota ? "YA" : "BELUM", e.amount, parseExpenseTalangan(e).publicNote].map(csvEsc).join(","));
     });
     lines.push(["", "", "", "TOTAL PENGELUARAN OPERASIONAL", "", summary.pengeluaranOperasional, ""].map(csvEsc).join(","));
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  if (scope === "talangan") {
+    const tStats = computeTalanganSummary(expenses, monthId);
+    const bc = tStats.byCategory || {};
+    lines.push([`LAPORAN INTERNAL DANA TALANGAN KAS GSM — PERIODE ${monthId || "SEMUA"}`].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["RINGKASAN DANA TALANGAN KAS GSM", "NOMINAL (Rp)", "JUMLAH ITEM"].map(csvEsc).join(","));
+    lines.push(["Total Dana Ditalangkan Kas GSM", tStats.totalAmount, tStats.count].map(csvEsc).join(","));
+    lines.push(["  • Beli Obat / Strip Cek", bc.beli_obat?.total || 0, bc.beli_obat?.count || 0].map(csvEsc).join(","));
+    lines.push(["  • Biaya Pengobatan / Berobat", bc.pengobatan?.total || 0, bc.pengobatan?.count || 0].map(csvEsc).join(","));
+    lines.push(["  • Talangan Lainnya", bc.lainnya?.total || 0, bc.lainnya?.count || 0].map(csvEsc).join(","));
+    lines.push(["Belum Diganti (Piutang Kas GSM)", tStats.unpaidAmount, tStats.unpaidCount].map(csvEsc).join(","));
+    lines.push(["Sudah Diganti / Lunas", tStats.reimbursedAmount, tStats.reimbursedCount].map(csvEsc).join(","));
+    lines.push("");
+    lines.push(["No", "Tanggal", "Pos Kas", "Keperluan Talangan", "Keterangan Pengeluaran", "Detail Talangan", "Status Penggantian", "Nota", "Nominal"].map(csvEsc).join(","));
+    tStats.items.forEach((e, i) => {
+      const catLbl = TALANGAN_CATEGORIES[e.tlg.talanganCategory]?.short || "Talangan";
+      const posLbl = e.type === "jasa_bhp" ? "Jasa & BHP" : "Operasional";
+      const stLbl = e.tlg.talanganReimbursed
+        ? (e.tlg.talanganReimbursedDate ? `SUDAH DIGANTI (${e.tlg.talanganReimbursedDate})` : "SUDAH DIGANTI")
+        : "BELUM DIGANTI";
+      lines.push([
+        i + 1, e.date, posLbl, catLbl, e.description, e.tlg.talanganFor || "", stLbl, e.hasNota ? "YA" : "BELUM", e.amount
+      ].map(csvEsc).join(","));
+    });
+    lines.push(["", "", "", "", "TOTAL DANA TALANGAN", "", "", "", tStats.totalAmount].map(csvEsc).join(","));
     return "\uFEFF" + lines.join("\r\n");
   }
 

@@ -1,9 +1,9 @@
-const CACHE_NAME = 'gsm-workspace-cache-v102';
+const CACHE_NAME = 'gsm-workspace-cache-v103';
 const urlsToCache = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/styles.css?v=86',
+  '/styles.css?v=87',
   '/assets/logo-gsm-banner.png',
   '/assets/logo-gsm-white.png',
   '/assets/logo-gsm-mark-white.png',

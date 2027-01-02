@@ -74,7 +74,7 @@ import {
   buildTeamCheckSheetWa,
   computeTreatmentAndReferralStats
 } from "./clinical-rs.js?v=78";
-import { createFinanceController } from "./finance-ui.js?v=101";
+import { createFinanceController } from "./finance-ui.js?v=103";
 import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=97";
@@ -9211,16 +9211,22 @@ window.app = {
   submitFinanceSale: (e) => financeCtrl.submitSale(e),
   deleteFinanceSale: (id) => financeCtrl.deleteSale(id),
   syncFinanceLegacyJasaTiered: () => financeCtrl.syncLegacyJasaToTiered(),
-  openFinanceExpenseModal: (t, id) => financeCtrl.openExpenseModal(t, id),
+  openFinanceExpenseModal: (t, id, tlg) => financeCtrl.openExpenseModal(t, id, tlg),
   pickFinanceExpensePreset: (t, idx) => financeCtrl.pickExpensePreset(t, idx),
   onFinanceExpenseDescInput: () => financeCtrl.onExpenseDescInput(),
   onFinanceExpenseSubCatChange: () => financeCtrl.onExpenseSubCatChange(),
+  onFinanceExpenseTalanganToggle: () => financeCtrl.onExpenseTalanganToggle(),
   setFinanceOprCatFilter: (c) => financeCtrl.setOprCatFilter(c),
   copyFinanceCashflowText: () => financeCtrl.copyCashflowText(),
   cycleFinanceExpenseSubCat: (id) => financeCtrl.cycleExpenseSubCat(id),
   submitFinanceExpense: (e) => financeCtrl.submitExpense(e),
   toggleFinanceExpenseNota: (id) => financeCtrl.toggleExpenseNota(id),
+  toggleFinanceTalanganStatus: (id) => financeCtrl.toggleTalanganReimbursed(id),
   deleteFinanceExpense: (id) => financeCtrl.deleteExpense(id),
+  setFinanceTalanganScope: (s) => financeCtrl.setTalanganScope(s),
+  setFinanceTalanganCatFilter: (c) => financeCtrl.setTalanganCatFilter(c),
+  setFinanceTalanganStatusFilter: (s) => financeCtrl.setTalanganStatusFilter(s),
+  copyFinanceTalanganWa: () => financeCtrl.copyTalanganWa(),
   openTelegramImportModal: () => financeCtrl.openTelegramImportModal(),
   handleTelegramFileSelect: (e) => financeCtrl.handleTelegramFileSelect(e),
   previewTelegramImport: () => financeCtrl.previewTelegramImport(),

@@ -27,8 +27,13 @@ import {
   computeProductCapitalAnalytics,
   buildCapitalWaSummary,
   isTieredJasaItem,
-  computeTieredJasaModal
-} from "./finance.js?v=101";
+  computeTieredJasaModal,
+  TALANGAN_CATEGORIES,
+  parseExpenseTalangan,
+  packExpenseNote,
+  computeTalanganSummary,
+  buildTalanganWaSummary
+} from "./finance.js?v=103";
 
 function esc(str) {
   return String(str ?? "")
@@ -76,8 +81,11 @@ export function createFinanceController(deps) {
     savingProduct: false,
     savingCapitalTx: false,
     selectedMonth: getState().todayIso.slice(0, 7),
-    subTab: "sales",   // 'sales' | 'jasa_bhp' | 'operasional' | 'modal_produk'
+    subTab: "sales",   // 'sales' | 'jasa_bhp' | 'operasional' | 'modal_produk' | 'talangan'
     oprCatFilter: "semua", // 'semua' | 'operasional' | 'pengobatan' | 'konsumsi'
+    talanganScope: "period", // 'period' | 'all'
+    talanganCatFilter: "semua", // 'semua' | 'beli_obat' | 'pengobatan' | 'lainnya'
+    talanganStatusFilter: "semua", // 'semua' | 'belum' | 'lunas'
     filterDate: "",
     searchQuery: "",
     telegramPreviewRows: [],
@@ -298,6 +306,7 @@ export function createFinanceController(deps) {
     show("finTabJasaBtn", viewer);
     show("finTabOprBtn", viewer);
     show("finTabModalBtn", viewer);
+    show("finTabTalanganBtn", viewer);
 
     const isYearAll = /^\d{4}-ALL$/.test(fin.selectedMonth);
     const yrPrefix = isYearAll ? `${fin.selectedMonth.slice(0, 4)}-` : "";
@@ -310,6 +319,15 @@ export function createFinanceController(deps) {
       return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
     });
     const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
+
+    // Update badge on Dana Talangan tab (unpaid count across all months, else period count)
+    const tlgBadge = document.getElementById("finTalanganTabBadge");
+    if (tlgBadge && viewer) {
+      const allTlgStats = computeTalanganSummary(fin.expenses, "");
+      const badgeNum = allTlgStats.unpaidCount > 0 ? allTlgStats.unpaidCount : (summary.talangan?.count || 0);
+      tlgBadge.textContent = String(badgeNum);
+      tlgBadge.classList.toggle("hidden", badgeNum === 0);
+    }
 
     // Render Executive Summary & Bagi Hasil 1/3 (Admin & Pimpinan only)
     if (viewer) {
@@ -324,12 +342,14 @@ export function createFinanceController(deps) {
     document.getElementById("finPanelJasa")?.classList.toggle("hidden", !viewer || fin.subTab !== "jasa_bhp");
     document.getElementById("finPanelOpr")?.classList.toggle("hidden", !viewer || fin.subTab !== "operasional");
     document.getElementById("finPanelModalProduk")?.classList.toggle("hidden", !viewer || fin.subTab !== "modal_produk");
+    document.getElementById("finPanelTalangan")?.classList.toggle("hidden", !viewer || fin.subTab !== "talangan");
 
     renderSalesPanel(monthSales, summary, viewer, admin);
     if (viewer) {
       renderJasaPanel(summary, admin);
       renderOprPanel(summary, admin);
       renderModalProdukPanel(admin);
+      renderTalanganPanel(admin);
     }
   }
 
@@ -601,13 +621,16 @@ export function createFinanceController(deps) {
               <div class="fin-cf-meta">${col.items.length} transaksi</div>
               <ul class="fin-cf-list">
                 ${col.items.length
-                  ? col.items.map(it => `
+                  ? col.items.map(it => {
+                      const pubNote = parseExpenseTalangan(it).publicNote;
+                      return `
                       <li class="fin-cf-item" ${admin ? `onclick="app.openFinanceExpenseModal('operasional','${esc(it.id)}')" title="Klik untuk edit item"` : ""}>
                         <span class="fin-cf-bullet">•</span>
-                        <span class="fin-cf-desc">${esc(it.description)}${it.note ? ` <span class="fin-cf-note">(${esc(it.note)})</span>` : ""}</span>
+                        <span class="fin-cf-desc">${esc(it.description)}${pubNote ? ` <span class="fin-cf-note">(${esc(pubNote)})</span>` : ""}</span>
                         <span class="fin-cf-item-amt mono">${formatRpFinance(it.amount)}</span>
                       </li>
-                    `).join("")
+                    `;
+                    }).join("")
                   : `<li class="fin-cf-empty">Belum ada transaksi di kategori ${esc(col.label)}.</li>`
                 }
               </ul>
@@ -634,6 +657,25 @@ export function createFinanceController(deps) {
 
     const addBtn = document.getElementById("btnAddExpOpr");
     if (addBtn) addBtn.classList.toggle("hidden", !admin);
+
+    // Internal-only Talangan summary strip (hidden automatically in monthly PDF)
+    const oldTlgStrip = document.getElementById("finOprTalanganStrip");
+    if (oldTlgStrip) oldTlgStrip.remove();
+    const tlgSum = summary.talangan;
+    if (sumEl && sumEl.parentNode && tlgSum && tlgSum.count > 0) {
+      const strip = document.createElement("div");
+      strip.id = "finOprTalanganStrip";
+      strip.className = "info-strip-soap no-print";
+      strip.style.cssText = "margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#FFFBEB;border-color:#FDE68A;";
+      strip.innerHTML = `
+        <div style="font-size:12.5px;color:#92400E;">
+          <strong>🤝 Info Internal Dana Talangan (Tidak tercetak di PDF Bulanan):</strong>
+          Total <strong>${formatRpFinance(tlgSum.totalAmount)}</strong> (${tlgSum.count} item • Beli Obat ${formatRpFinance(tlgSum.byCategory.beli_obat.total)} · Pengobatan ${formatRpFinance(tlgSum.byCategory.pengobatan.total)} · Belum diganti <strong>${formatRpFinance(tlgSum.unpaidAmount)}</strong>)
+        </div>
+        <button type="button" class="btn-sm" style="background:#fff;border-color:#FCD34D;color:#92400E;font-weight:700;" onclick="app.setFinanceSubTab('talangan')">🤝 Buka Dashboard Talangan →</button>
+      `;
+      sumEl.parentNode.insertBefore(strip, sumEl.nextSibling);
+    }
 
     // Filter chips above detailed Operasional table
     const fltBar = document.getElementById("finOprCatFilterBar");
@@ -687,6 +729,8 @@ export function createFinanceController(deps) {
             ${items.map(e => {
               const sc = isOpr ? classifyOprSubCategory(e) : null;
               const sm = sc ? subMeta[sc] : null;
+              const tlg = parseExpenseTalangan(e);
+              const tlgCatShort = TALANGAN_CATEGORIES[tlg.talanganCategory]?.short || "Talangan";
               return `
               <tr>
                 <td style="white-space:nowrap;">${formatDateShortTable(e.date)}</td>
@@ -699,7 +743,13 @@ export function createFinanceController(deps) {
                 ` : ""}
                 <td>
                   <strong>${esc(e.description)}</strong>
-                  ${e.note ? `<div class="muted-sm">${esc(e.note)}</div>` : ""}
+                  ${tlg.publicNote ? `<div class="muted-sm">${esc(tlg.publicNote)}</div>` : ""}
+                  ${tlg.isTalangan ? `
+                    <div class="fin-talangan-meta ${tlg.talanganReimbursed ? "is-lunas" : ""} no-print" title="Info talangan internal — disembunyikan otomatis saat cetak PDF Bulanan">
+                      <span>🤝 Talangan (${esc(tlgCatShort)})${tlg.talanganFor ? `: ${esc(tlg.talanganFor)}` : ""}</span>
+                      <span>• ${tlg.talanganReimbursed ? "✅ Sudah Diganti" : "⏳ Belum Diganti"}</span>
+                    </div>
+                  ` : ""}
                 </td>
                 <td style="text-align:center;">
                   ${admin
@@ -1026,12 +1076,13 @@ export function createFinanceController(deps) {
     }
   }
 
-  function openExpenseModal(type, editId = null) {
+  function openExpenseModal(type, editId = null, presetTalangan = false) {
     if (!isAdmin()) return;
     fin.editingExpenseId = editId || null;
     fin.subCatManuallyEdited = Boolean(editId);
     const existing = editId ? fin.expenses.find(e => e.id === editId) : null;
     const actualType = existing ? existing.type : type;
+    const tlg = existing ? parseExpenseTalangan(existing) : null;
 
     document.getElementById("feType").value = actualType;
     document.getElementById("feModalTitle").textContent =
@@ -1041,7 +1092,17 @@ export function createFinanceController(deps) {
     document.getElementById("feDesc").value = existing ? existing.description : "";
     document.getElementById("feAmount").value = existing ? String(existing.amount) : "";
     document.getElementById("feHasNota").checked = existing ? Boolean(existing.hasNota) : true;
-    document.getElementById("feNote").value = existing ? (existing.note || "") : "";
+    document.getElementById("feNote").value = tlg ? tlg.publicNote : "";
+
+    const isTlgEl = document.getElementById("feIsTalangan");
+    if (isTlgEl) isTlgEl.checked = existing ? Boolean(tlg?.isTalangan) : Boolean(presetTalangan);
+    const catTlgEl = document.getElementById("feTalanganCat");
+    if (catTlgEl) catTlgEl.value = tlg?.talanganCategory || "beli_obat";
+    const stTlgEl = document.getElementById("feTalanganStatus");
+    if (stTlgEl) stTlgEl.value = tlg?.talanganReimbursed ? "lunas" : "belum";
+    const forTlgEl = document.getElementById("feTalanganFor");
+    if (forTlgEl) forTlgEl.value = tlg?.talanganFor || "";
+    onExpenseTalanganToggle();
 
     const scWrap = document.getElementById("feSubCategoryWrap");
     const scSel = document.getElementById("feSubCategory");
@@ -1090,6 +1151,11 @@ export function createFinanceController(deps) {
     fin.subCatManuallyEdited = true;
   }
 
+  function onExpenseTalanganToggle() {
+    const on = Boolean(document.getElementById("feIsTalangan")?.checked);
+    document.getElementById("feTalanganFieldsWrap")?.classList.toggle("hidden", !on);
+  }
+
   async function submitExpense(e) {
     e.preventDefault();
     if (!isAdmin()) return;
@@ -1102,17 +1168,36 @@ export function createFinanceController(deps) {
       const description = document.getElementById("feDesc").value.trim().slice(0, 200);
       const amount = Number(document.getElementById("feAmount").value);
       const hasNota = Boolean(document.getElementById("feHasNota").checked);
-      const note = document.getElementById("feNote").value.trim().slice(0, 300);
-      const subCategory = type === "operasional"
-        ? (document.getElementById("feSubCategory")?.value || classifyOprSubCategory({ description, note }))
-        : null;
+      const rawPublicNote = document.getElementById("feNote").value.trim();
+      const isTalangan = Boolean(document.getElementById("feIsTalangan")?.checked);
+      const talanganCategory = document.getElementById("feTalanganCat")?.value || "beli_obat";
+      const talanganReimbursed = (document.getElementById("feTalanganStatus")?.value || "belum") === "lunas";
+      const talanganFor = (document.getElementById("feTalanganFor")?.value || "").trim();
 
       if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !description || !Number.isFinite(amount) || amount < 0) {
         showToast("⚠️ Lengkapi tanggal, keterangan, dan nominal (>= 0)!");
         return;
       }
+      if (isTalangan && !talanganFor) {
+        showToast("⚠️ Isi keterangan pembayaran apa yang ditalangkan oleh Kas GSM!");
+        return;
+      }
 
       const existing = fin.editingExpenseId ? fin.expenses.find(x => x.id === fin.editingExpenseId) : null;
+      const prevTlg = existing ? parseExpenseTalangan(existing) : null;
+      const talanganReimbursedDate = talanganReimbursed
+        ? (prevTlg?.talanganReimbursedDate || getState().todayIso || date)
+        : "";
+      const note = packExpenseNote(rawPublicNote, {
+        isTalangan,
+        talanganCategory,
+        talanganFor,
+        talanganReimbursed,
+        talanganReimbursedDate
+      });
+      const subCategory = type === "operasional"
+        ? (document.getElementById("feSubCategory")?.value || classifyOprSubCategory({ description, note }))
+        : null;
       const expId = existing ? existing.id : slugId("exp");
       const userEmail = getState().profile.email;
 
@@ -1597,13 +1682,16 @@ export function createFinanceController(deps) {
       return isYearAll ? m.startsWith(yrPrefix) : m === fin.selectedMonth;
     });
     const summary = computeMonthlyFinanceSummary(monthSales, monthExpenses, fin.selectedMonth);
-    const csv = buildFinanceCsv(fin.selectedMonth, monthSales, monthExpenses, summary, scope);
+    const csvExpenses = scope === "talangan" && fin.talanganScope === "all" ? fin.expenses : monthExpenses;
+    const csvPeriodId = scope === "talangan" && fin.talanganScope === "all" ? "SEMUA" : fin.selectedMonth;
+    const csv = buildFinanceCsv(csvPeriodId, monthSales, csvExpenses, summary, scope);
 
     const fileMap = {
       dashboard: `Dashboard-Keuangan-GSM-${fin.selectedMonth}.csv`,
       sales: `Laporan-Penjualan-GSM-${fin.selectedMonth}.csv`,
       jasa_bhp: `Laporan-Jasa-BHP-GSM-${fin.selectedMonth}.csv`,
       operasional: `Laporan-Operasional-Bagi3-GSM-${fin.selectedMonth}.csv`,
+      talangan: `Laporan-Khusus-Dana-Talangan-GSM-${csvPeriodId}.csv`,
       all: `Laporan-Keuangan-Lengkap-GSM-${fin.selectedMonth}.csv`
     };
     const labelMap = {
@@ -1611,6 +1699,7 @@ export function createFinanceController(deps) {
       sales: "Penjualan Harian",
       jasa_bhp: "Modal Jasa & BHP",
       operasional: "Operasional & Bagi 3",
+      talangan: "Dana Talangan Kas GSM",
       all: "Keuangan Lengkap"
     };
 
@@ -1632,6 +1721,7 @@ export function createFinanceController(deps) {
       operasional: `3. RINCIAN PENGELUARAN OPERASIONAL & BAGI HASIL 1/3 — ${monthUpper}`,
       cashflow: `SLIDE CASHFLOW GSM — ${monthUpper}`,
       modal_produk: `4. PENGELOLAAN UANG MODAL & LABA PER PRODUK — ${monthUpper}`,
+      talangan: `LAPORAN INTERNAL DANA TALANGAN KAS GSM — ${fin.talanganScope === "all" ? "SEMUA PERIODE" : monthUpper}`,
       all: `LAPORAN KEUANGAN GRIYA SEHAT MARYAM — ${monthUpper}`
     };
     const printTitle = document.getElementById("printFinanceTitle");
@@ -1644,7 +1734,8 @@ export function createFinanceController(deps) {
       "print-scope-jasa_bhp",
       "print-scope-operasional",
       "print-scope-cashflow",
-      "print-scope-modal_produk"
+      "print-scope-modal_produk",
+      "print-scope-talangan"
     ];
     document.body.classList.remove("printing-p3ai", ...allScopeClasses);
     document.body.classList.add("printing-finance", `print-scope-${scope}`);
@@ -3042,6 +3133,229 @@ export function createFinanceController(deps) {
     }
   }
 
+  // ==================== SUB-TAB 5: DASHBOARD & REPORT KHUSUS DANA TALANGAN KAS GSM ====================
+  function setTalanganScope(scope) {
+    fin.talanganScope = scope === "all" ? "all" : "period";
+    render();
+  }
+
+  function setTalanganCatFilter(cat) {
+    fin.talanganCatFilter = cat || "semua";
+    render();
+  }
+
+  function setTalanganStatusFilter(st) {
+    fin.talanganStatusFilter = st || "semua";
+    render();
+  }
+
+  function copyTalanganWa() {
+    if (!isFinanceViewer()) return;
+    const isAll = fin.talanganScope === "all";
+    const stats = computeTalanganSummary(fin.expenses, isAll ? "" : fin.selectedMonth);
+    const lbl = isAll ? "Semua Periode (Lintas Bulan)" : formatMonthLabel(fin.selectedMonth);
+    const txt = buildTalanganWaSummary(stats, lbl);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast("📋 Rekap WA Khusus Dana Talangan disalin!"));
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("📋 Rekap WA Khusus Dana Talangan disalin!");
+    }
+  }
+
+  async function toggleTalanganReimbursed(expId) {
+    if (!isAdmin()) return;
+    const existing = fin.expenses.find(x => x.id === expId);
+    if (!existing) return;
+    const tlg = parseExpenseTalangan(existing);
+    if (!tlg.isTalangan) return;
+    const nextReimbursed = !tlg.talanganReimbursed;
+    const nextNote = packExpenseNote(tlg.publicNote, {
+      ...tlg,
+      talanganReimbursed: nextReimbursed,
+      talanganReimbursedDate: nextReimbursed ? (getState().todayIso || existing.date) : ""
+    });
+    const userEmail = getState().profile.email;
+    try {
+      await setDoc(doc(db, "financeExpenses", expId), {
+        id: existing.id,
+        date: existing.date,
+        monthId: existing.monthId || existing.date.slice(0, 7),
+        type: existing.type,
+        ...(existing.subCategory ? { subCategory: existing.subCategory } : {}),
+        description: existing.description,
+        hasNota: Boolean(existing.hasNota),
+        amount: Number(existing.amount) || 0,
+        note: nextNote,
+        createdBy: existing.createdBy || userEmail,
+        updatedAt: new Date().toISOString(),
+        updatedBy: userEmail
+      });
+      if (typeof writeAuditLog === "function") {
+        writeAuditLog({
+          entity: "financeExpense",
+          docId: expId,
+          action: "update",
+          summary: `Status talangan ${existing.description} (${formatRpFinance(existing.amount)}): ${nextReimbursed ? "Sudah Diganti" : "Belum Diganti"}`,
+          before: { talanganReimbursed: tlg.talanganReimbursed },
+          after: { talanganReimbursed: nextReimbursed }
+        });
+      }
+      showToast(nextReimbursed ? "✅ Talangan ditandai SUDAH DIGANTI / LUNAS" : "⏳ Talangan dikembalikan ke BELUM DIGANTI");
+    } catch (err) {
+      showToast("❌ Gagal ubah status talangan: " + err.message);
+    }
+  }
+
+  function renderTalanganPanel(admin) {
+    const panel = document.getElementById("finPanelTalangan");
+    if (!panel) return;
+
+    const isAll = fin.talanganScope === "all";
+    const periodLabel = formatMonthLabel(fin.selectedMonth);
+    const periodStats = computeTalanganSummary(fin.expenses, fin.selectedMonth);
+    const allStats = computeTalanganSummary(fin.expenses, "");
+    const stats = isAll ? allStats : periodStats;
+    const bc = stats.byCategory;
+
+    let rows = [...stats.items];
+    if (fin.talanganCatFilter !== "semua") {
+      rows = rows.filter(r => r.tlg.talanganCategory === fin.talanganCatFilter);
+    }
+    if (fin.talanganStatusFilter === "belum") {
+      rows = rows.filter(r => !r.tlg.talanganReimbursed);
+    } else if (fin.talanganStatusFilter === "lunas") {
+      rows = rows.filter(r => r.tlg.talanganReimbursed);
+    }
+    const filteredTotal = rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+
+    const kpiHtml = `
+      <div class="fin-stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(205px,1fr));margin-bottom:14px;">
+        <div class="fin-stat-card" style="border-left:4px solid #D97706;background:#FFFBEB;">
+          <div class="fin-stat-label">🤝 Total Uang Kas Ditalangkan</div>
+          <div class="fin-stat-val mono" style="color:#92400E;">${formatRpFinance(stats.totalAmount)}</div>
+          <div class="fin-stat-sub">${stats.count} transaksi (${isAll ? "Semua Bulan" : esc(periodLabel)})</div>
+        </div>
+        <div class="fin-stat-card" style="border-left:4px solid #0284C7;">
+          <div class="fin-stat-label">💊 Talangan Beli Obat / Strip Cek</div>
+          <div class="fin-stat-val mono">${formatRpFinance(bc.beli_obat.total)}</div>
+          <div class="fin-stat-sub">${bc.beli_obat.count} item • Belum diganti: <strong>${formatRpFinance(bc.beli_obat.unpaidAmount)}</strong></div>
+        </div>
+        <div class="fin-stat-card" style="border-left:4px solid #059669;">
+          <div class="fin-stat-label">🏥 Talangan Biaya Pengobatan</div>
+          <div class="fin-stat-val mono">${formatRpFinance(bc.pengobatan.total)}</div>
+          <div class="fin-stat-sub">${bc.pengobatan.count} item${bc.lainnya.count > 0 ? ` • Lainnya: ${formatRpFinance(bc.lainnya.total)}` : ` • Belum diganti: ${formatRpFinance(bc.pengobatan.unpaidAmount)}`}</div>
+        </div>
+        <div class="fin-stat-card" style="border-left:4px solid ${stats.unpaidAmount > 0 ? "#DC2626" : "#059669"};background:${stats.unpaidAmount > 0 ? "#FEF2F2" : "#F0FDF4"};">
+          <div class="fin-stat-label">⏳ Belum Diganti (Piutang Kas GSM)</div>
+          <div class="fin-stat-val mono" style="color:${stats.unpaidAmount > 0 ? "#991B1B" : "#065F46"};">${formatRpFinance(stats.unpaidAmount)}</div>
+          <div class="fin-stat-sub">Sudah diganti: <strong>${formatRpFinance(stats.reimbursedAmount)}</strong>${!isAll && allStats.unpaidAmount !== stats.unpaidAmount ? ` • Lintas bln: ${formatRpFinance(allStats.unpaidAmount)}` : ""}</div>
+        </div>
+      </div>
+    `;
+
+    const tableHtml = rows.length ? `
+      <div class="table-scroll">
+        <table class="raker-table fin-table" style="min-width:680px;font-size:12.5px;">
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Pos Kas</th>
+              <th>Keperluan</th>
+              <th>Pengeluaran &amp; Detail Talangan</th>
+              <th style="text-align:center;">Status Ganti</th>
+              <th class="num-col">Nominal</th>
+              ${admin ? `<th class="no-print" style="text-align:center;">Aksi</th>` : ""}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(e => {
+              const catMeta = TALANGAN_CATEGORIES[e.tlg.talanganCategory] || TALANGAN_CATEGORIES.lainnya;
+              const posLbl = e.type === "jasa_bhp" ? "Jasa & BHP" : "Operasional";
+              const isLunas = Boolean(e.tlg.talanganReimbursed);
+              return `
+                <tr>
+                  <td style="white-space:nowrap;">${formatDateShortTable(e.date)}</td>
+                  <td style="white-space:nowrap;"><span class="badge-soft" style="font-size:10.5px;">${esc(posLbl)}</span></td>
+                  <td style="white-space:nowrap;"><span class="badge-soft" style="background:${e.tlg.talanganCategory === "beli_obat" ? "#DBEAFE;color:#1D4ED8" : (e.tlg.talanganCategory === "pengobatan" ? "#DCFCE7;color:#166534" : "#F1F5F9;color:#334155")};font-size:11px;">${esc(catMeta.label)}</span></td>
+                  <td>
+                    <strong>${esc(e.description)}</strong>
+                    <div style="font-size:12px;color:#92400E;margin-top:2px;">🤝 ${esc(e.tlg.talanganFor || "-")}</div>
+                    ${e.tlg.publicNote ? `<div class="muted-sm" style="font-size:11px;">Catatan: ${esc(e.tlg.publicNote)}</div>` : ""}
+                  </td>
+                  <td style="text-align:center;white-space:nowrap;">
+                    ${admin
+                      ? `<button type="button" class="nota-toggle-btn ${isLunas ? "checked" : ""}" onclick="app.toggleFinanceTalanganStatus('${esc(e.id)}')" title="Klik untuk tandai Sudah Diganti / Belum Diganti">${isLunas ? "✅ Sudah Diganti" : "⏳ Belum Diganti"}</button>`
+                      : `<span>${isLunas ? "✅ Lunas" : "⏳ Belum"}</span>`}
+                    ${isLunas && e.tlg.talanganReimbursedDate ? `<div class="muted-sm" style="font-size:10px;margin-top:2px;">${formatDateShortTable(e.tlg.talanganReimbursedDate)}</div>` : ""}
+                  </td>
+                  <td class="num-col mono"><strong>${formatRpFinance(e.amount)}</strong></td>
+                  ${admin ? `
+                    <td class="no-print" style="text-align:center;white-space:nowrap;">
+                      <button type="button" class="btn-icon-sm" title="Edit pengeluaran & talangan" onclick="app.openFinanceExpenseModal('${esc(e.type)}','${esc(e.id)}')">✏️</button>
+                    </td>
+                  ` : ""}
+                </tr>
+              `;
+            }).join("")}
+            <tr class="fin-total-row">
+              <td colspan="5"><strong>TOTAL DANA TALANGAN (${rows.length} item)</strong></td>
+              <td class="num-col mono"><strong>${formatRpFinance(filteredTotal)}</strong></td>
+              ${admin ? `<td class="no-print"></td>` : ""}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    ` : `
+      <div class="empty-state" style="padding:26px 14px;">
+        Belum ada catatan pengeluaran bertanda <strong>🤝 Dana Talangan</strong> ${isAll ? "" : `pada periode <strong>${esc(periodLabel)}</strong>`}.<br/>
+        <span class="muted-sm">Untuk menandai pengeluaran lama (mis. tgl 30 Des beli kolesterol), buka tab <strong>Operasional</strong> → klik <strong>✏️</strong> pada barisnya → centang <strong>🤝 Uang Kas GSM Dipakai Nalangkan</strong>, atau klik <strong>+ Catat Talangan Baru</strong> di atas.</span>
+      </div>
+    `;
+
+    panel.innerHTML = `
+      <div class="card-block">
+        <div class="card-block-head" style="margin-bottom:12px;">
+          <div>
+            <h3>🤝 Dashboard &amp; Report Khusus Dana Talangan Kas GSM</h3>
+            <p class="muted-sm">Memantau uang kas GSM yang dipakai nalangkan beli obat / pengobatan. <strong>Keterangan talangan &amp; panel ini otomatis disembunyikan saat mencetak PDF Laporan Bulanan.</strong></p>
+          </div>
+          <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn-sm" onclick="app.printFinancePdf('talangan')">🖨️ PDF Khusus Talangan</button>
+            <button type="button" class="btn-sm" onclick="app.exportFinanceCsv('talangan')">📊 Excel Talangan</button>
+            <button type="button" class="btn-secondary" onclick="app.copyFinanceTalanganWa()">📋 Salin WA</button>
+            ${admin ? `<button type="button" class="btn-primary" onclick="app.openFinanceExpenseModal('operasional', null, true)">+ Catat Talangan Baru</button>` : ""}
+          </div>
+        </div>
+
+        <div class="unit-detail-filters no-print" style="margin-bottom:12px;">
+          <button type="button" class="chip ${!isAll ? "active" : ""}" onclick="app.setFinanceTalanganScope('period')">📅 Periode ${esc(periodLabel)} (${periodStats.count})</button>
+          <button type="button" class="chip ${isAll ? "active" : ""}" onclick="app.setFinanceTalanganScope('all')">📚 Semua Lintas Bulan (${allStats.count})</button>
+        </div>
+
+        ${kpiHtml}
+
+        <div class="unit-detail-filters no-print" style="margin-bottom:10px;">
+          <button type="button" class="chip ${fin.talanganCatFilter === "semua" ? "active" : ""}" onclick="app.setFinanceTalanganCatFilter('semua')">Semua Kategori (${stats.count})</button>
+          <button type="button" class="chip ${fin.talanganCatFilter === "beli_obat" ? "active" : ""}" onclick="app.setFinanceTalanganCatFilter('beli_obat')">💊 Beli Obat (${bc.beli_obat.count})</button>
+          <button type="button" class="chip ${fin.talanganCatFilter === "pengobatan" ? "active" : ""}" onclick="app.setFinanceTalanganCatFilter('pengobatan')">🏥 Pengobatan (${bc.pengobatan.count})</button>
+          ${bc.lainnya.count > 0 ? `<button type="button" class="chip ${fin.talanganCatFilter === "lainnya" ? "active" : ""}" onclick="app.setFinanceTalanganCatFilter('lainnya')">📦 Lainnya (${bc.lainnya.count})</button>` : ""}
+          <span style="margin:0 4px;color:#CBD5E1;">|</span>
+          <button type="button" class="chip ${fin.talanganStatusFilter === "semua" ? "active" : ""}" onclick="app.setFinanceTalanganStatusFilter('semua')">Semua Status</button>
+          <button type="button" class="chip ${fin.talanganStatusFilter === "belum" ? "active" : ""}" onclick="app.setFinanceTalanganStatusFilter('belum')">⏳ Belum Diganti (${stats.unpaidCount})</button>
+          <button type="button" class="chip ${fin.talanganStatusFilter === "lunas" ? "active" : ""}" onclick="app.setFinanceTalanganStatusFilter('lunas')">✅ Sudah Diganti (${stats.reimbursedCount})</button>
+        </div>
+
+        ${tableHtml}
+      </div>
+    `;
+  }
+
   return {
     startListeners,
     cleanup,
@@ -3064,12 +3378,18 @@ export function createFinanceController(deps) {
     pickExpensePreset,
     onExpenseDescInput,
     onExpenseSubCatChange,
+    onExpenseTalanganToggle,
     setOprCatFilter,
     copyCashflowText,
     cycleExpenseSubCat,
     submitExpense,
     toggleExpenseNota,
+    toggleTalanganReimbursed,
     deleteExpense,
+    setTalanganScope,
+    setTalanganCatFilter,
+    setTalanganStatusFilter,
+    copyTalanganWa,
     openTelegramImportModal,
     handleTelegramFileSelect,
     previewTelegramImport,

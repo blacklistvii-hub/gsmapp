@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=86" />
+  <link rel="stylesheet" href="styles.css?v=87" />
 </head>
 <body>
 
@@ -763,6 +763,7 @@
           <button class="fin-subtab-btn hidden" id="finTabJasaBtn" data-fintab="jasa_bhp" onclick="app.setFinanceSubTab('jasa_bhp')">🧰 Modal Jasa &amp; BHP</button>
           <button class="fin-subtab-btn hidden" id="finTabOprBtn" data-fintab="operasional" onclick="app.setFinanceSubTab('operasional')">⚡ Operasional &amp; Bagi 3</button>
           <button class="fin-subtab-btn hidden" id="finTabModalBtn" data-fintab="modal_produk" onclick="app.setFinanceSubTab('modal_produk')">💼 Modal &amp; Laba Produk</button>
+          <button class="fin-subtab-btn hidden" id="finTabTalanganBtn" data-fintab="talangan" onclick="app.setFinanceSubTab('talangan')">🤝 Dana Talangan <span id="finTalanganTabBadge" class="jd-mini-badge hidden">0</span></button>
         </div>
 
         <!-- PANEL 1: PENJUALAN PRODUK & JASA -->
@@ -837,6 +838,9 @@
 
         <!-- PANEL 4: PENGELOLAAN UANG MODAL & LABA PER PRODUK -->
         <div id="finPanelModalProduk" class="fin-panel hidden"></div>
+
+        <!-- PANEL 5: DASHBOARD & REPORT KHUSUS DANA TALANGAN KAS GSM (TERSEMBUNYI DI PDF BULANAN) -->
+        <div id="finPanelTalangan" class="fin-panel hidden"></div>
       </section>
 
       <!-- VIEW 6: P3AI KALIMANTAN BARAT (CASHFLOW, KEANGGOTAAN & JOBDESC KAB/KOTA) -->
@@ -1687,6 +1691,38 @@
           <label>Catatan Tambahan (Opsional)</label>
           <input type="text" id="feNote" placeholder="Contoh: Beli di apotek / bon titipan" />
         </div>
+
+        <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:10px 12px;margin-bottom:10px;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#92400E;">
+            <input type="checkbox" id="feIsTalangan" onchange="app.onFinanceExpenseTalanganToggle()" />
+            <span>🤝 Uang Kas GSM Dipakai Nalangkan Pembayaran (Info talangan disembunyikan di PDF Bulanan)</span>
+          </label>
+          <div id="feTalanganFieldsWrap" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px dashed #FCD34D;">
+            <div class="two-col">
+              <div class="form-group">
+                <label for="feTalanganCat">Keperluan Talangan *</label>
+                <select id="feTalanganCat">
+                  <option value="beli_obat">💊 Beli Obat / Strip Cek (Kolesterol, GCU, Herbal)</option>
+                  <option value="pengobatan">🏥 Biaya Pengobatan / Berobat Pasien</option>
+                  <option value="lainnya">📦 Talangan Lainnya</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="feTalanganStatus">Status Penggantian</label>
+                <select id="feTalanganStatus">
+                  <option value="belum">⏳ Belum Diganti (Masih Ditalangi GSM)</option>
+                  <option value="lunas">✅ Sudah Diganti / Lunas</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="feTalanganFor">Keterangan Talangan (Untuk Pembayaran Apa / Siapa) *</label>
+              <input type="text" id="feTalanganFor" maxlength="130" placeholder="Contoh: Nalangkan beli obat/strip kolesterol a.n. ..." />
+              <small class="ref-hint">Hanya muncul di aplikasi &amp; Dashboard Khusus Talangan — otomatis tidak ikut tercetak di PDF Laporan Bulanan.</small>
+            </div>
+          </div>
+        </div>
+
         <div class="modal-footer">
           <button type="button" class="btn-secondary" onclick="app.closeModal('modalFinanceExpense')">Batal</button>
           <button type="submit" id="btnSaveFinanceExpense" class="btn-primary">☁️ Simpan Pengeluaran</button>
@@ -3614,6 +3650,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=102"></script>
+  <script type="module" src="app.js?v=103"></script>
 </body>
 </html>
