@@ -15,6 +15,7 @@
       ".firebase/**",
       "**/.*",
       "**/node_modules/**",
+      "supabase/**",
       "data.js",
       "year2026-archive.js",
       "masyarakat-rm.js",

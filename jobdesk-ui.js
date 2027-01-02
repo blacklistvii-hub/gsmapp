@@ -7,6 +7,67 @@
 import { safeCsvCell } from "./finance.js?v=67";
 import { DEFAULT_KPI_MEMBER_EMAILS } from "./kpi-catalog.js?v=67";
 
+export const SUPABASE_TG_BOT_URL = "https://cacdgggtndhupavrhgbb.supabase.co/functions/v1/gsm-telegram-bot";
+
+export const DEFAULT_JOB_HASHTAGS = {
+  "jbgsm-steril-mihrob": "sterilmihrob",
+  "jbgsm-cek-sakit-2x": "ceksakit",
+  "jbgsm-antar-makan-rujukan": "rujukan",
+  "jbgsm-kas-harian": "kasharian",
+  "jbgsm-terapi-homecare": "terapi",
+  "jbgsm-briefing-kontrol": "briefing",
+  "jbgsm-inventaris-mihrob": "inventaris",
+  "jbgsm-cfd-kelas-thibbun": "cfd",
+  "jbgsm-raker-audit-bulanan": "raker"
+};
+
+export function normalizeJobHashtag(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/^#+/, "")
+    .replace(/[^a-z0-9_]/g, "")
+    .slice(0, 32);
+}
+
+export function extractJobHashtag(job) {
+  const raw = String(job?.telegramChatId || "").trim();
+  const m = raw.match(/#([a-zA-Z0-9_]+)/);
+  if (m) return normalizeJobHashtag(m[1]);
+  if (job?.id && DEFAULT_JOB_HASHTAGS[job.id]) return DEFAULT_JOB_HASHTAGS[job.id];
+  const slug = String(job?.title || "jobdesc")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .join("");
+  return normalizeJobHashtag(slug || "jobdesc");
+}
+
+export function extractJobChatId(job) {
+  const raw = String(job?.telegramChatId || "").trim();
+  if (!raw || raw.startsWith("#")) return "";
+  const firstPart = raw.split("|")[0].trim();
+  return firstPart.startsWith("#") ? "" : firstPart;
+}
+
+export function packJobTelegramField(chatId, hashtag) {
+  const cleanChat = String(chatId || "").split("|")[0].trim().replace(/#/g, "").slice(0, 40);
+  const cleanTag = normalizeJobHashtag(hashtag);
+  if (cleanChat && cleanTag) return `${cleanChat}|#${cleanTag}`.slice(0, 80);
+  if (cleanTag) return `#${cleanTag}`.slice(0, 80);
+  return cleanChat.slice(0, 80);
+}
+
+function buildTelegramMessageLink(proof) {
+  if (!proof || !proof.chat_id || !proof.message_id) return "";
+  const rawChat = String(proof.chat_id);
+  if (!rawChat.startsWith("-100")) return "";
+  const internalChatId = rawChat.slice(4);
+  const threadPart = proof.topic_thread_id ? `${proof.topic_thread_id}/` : "";
+  return `https://t.me/c/${internalChatId}/${threadPart}${proof.message_id}`;
+}
+
 export const GSM_TEAM_MEMBERS = [
   { id: "syam", code: "GSM-1", name: "Syam Dwiky Amaldy", shortName: "Syam", role: "Ketua Divisi / Koordinator" },
   { id: "mita", code: "GSM-2", name: "Mita Laraswati, S.KM", shortName: "Mita", role: "Wakil Ketua / Koordinator" },
@@ -492,7 +553,7 @@ function slugIdJob(prefix) {
 export function createJobdeskController(deps) {
   const {
     db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
-    getState, isAdmin, canWriteClinical, showToast, closeModal, onJobdeskChanged
+    getState, getIdToken, isAdmin, canWriteClinical, showToast, closeModal, onJobdeskChanged
   } = deps;
 
   const jState = {
@@ -505,6 +566,20 @@ export function createJobdeskController(deps) {
     leaveRequests: [],
     schedule: JSON.parse(JSON.stringify(DEFAULT_GSM_WORK_SCHEDULE)),
     notifySettings: null,
+    // Telegram Bridge (Supabase Edge Function)
+    tgBridge: {
+      loading: false,
+      loadedMonth: "",
+      tokenConfigured: false,
+      botUsername: "",
+      webhookActive: false,
+      config: null,
+      memberLinks: [],
+      proofs: [],
+      lastSyncAt: "",
+      error: "",
+      objectUrls: []
+    },
     // Modal editor state
     editingJobId: null,
     formScheduleType: "harian",
@@ -522,12 +597,22 @@ export function createJobdeskController(deps) {
     unsubs: []
   };
 
+  function revokeBridgeObjectUrls() {
+    (jState.tgBridge.objectUrls || []).forEach(u => {
+      try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+    });
+    jState.tgBridge.objectUrls = [];
+  }
+
   function cleanup() {
     jState.unsubs.forEach(fn => { if (typeof fn === "function") fn(); });
     jState.unsubs = [];
     jState.jobdesks = [];
     jState.attendance = [];
     jState.leaveRequests = [];
+    jState.tgBridge.loadedMonth = "";
+    jState.tgBridge.proofs = [];
+    revokeBridgeObjectUrls();
   }
 
   function resolveOwnMemberId() {
@@ -616,7 +701,8 @@ export function createJobdeskController(deps) {
   async function sendTelegramOptional(htmlText, customChatId = "") {
     const cfg = jState.notifySettings;
     if (!cfg?.telegramEnabled || !cfg?.telegramBotToken) return false;
-    const chatId = String(customChatId || jState.schedule.defaultTelegramChatId || cfg.telegramChatId || "").trim();
+    const cleanCustom = extractJobChatId({ telegramChatId: customChatId });
+    const chatId = String(cleanCustom || jState.schedule.defaultTelegramChatId || cfg.telegramChatId || "").trim();
     if (!chatId) return false;
     try {
       const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.telegramBotToken)}/sendMessage`, {
@@ -665,12 +751,229 @@ export function createJobdeskController(deps) {
       .join(", ");
   }
 
+  async function callTelegramBridge(queryStr, method = "GET", bodyObj = null) {
+    if (typeof getIdToken !== "function") throw new Error("Token autentikasi belum siap.");
+    const token = await getIdToken();
+    if (!token) throw new Error("Sesi login belum siap.");
+    const resp = await fetch(`${SUPABASE_TG_BOT_URL}?${queryStr}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(bodyObj ? { "Content-Type": "application/json" } : {})
+      },
+      body: bodyObj ? JSON.stringify(bodyObj) : undefined
+    });
+    const json = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+    if (!resp.ok || json.ok === false) {
+      throw new Error(json.error || `HTTP ${resp.status}`);
+    }
+    return json;
+  }
+
+  function buildCatalogPayload() {
+    const src = jState.jobdesks.length > 0 ? jState.jobdesks : DEFAULT_GSM_JOBDESKS;
+    return src.map(j => ({
+      job_id: j.id,
+      hashtag: extractJobHashtag(j),
+      title: j.title,
+      target_count: Math.max(1, Number(j.targetCount) || 1),
+      assigned_members: Array.isArray(j.assignedMembers) ? j.assignedMembers : [],
+      active: j.active !== false
+    }));
+  }
+
+  async function pushCatalogToTelegramBridge() {
+    if (!isAdmin() || typeof getIdToken !== "function") return;
+    try {
+      await callTelegramBridge("action=sync_catalog", "POST", { jobs: buildCatalogPayload() });
+    } catch (err) {
+      console.warn("Sync Telegram catalog skipped:", err?.message);
+    }
+  }
+
+  async function syncTelegramProofs({ silent = false, month = "" } = {}) {
+    if (jState.tgBridge.loading || typeof getIdToken !== "function") return;
+    const todayIso = getState().todayIso || getLocalTodayIsoJob();
+    const targetMonth = month || (jState.subTab === "hari_ini" ? todayIso.slice(0, 7) : jState.selectedMonth);
+    jState.tgBridge.loading = true;
+    jState.tgBridge.error = "";
+    if (!silent && getState().currentTab === "jobdesk") render();
+
+    try {
+      const data = await callTelegramBridge(`action=status&month=${encodeURIComponent(targetMonth)}`, "GET");
+      jState.tgBridge.tokenConfigured = Boolean(data.tokenConfigured);
+      jState.tgBridge.botUsername = String(data.botUsername || "");
+      jState.tgBridge.webhookActive = Boolean(data.webhookActive);
+      jState.tgBridge.config = data.config || null;
+      jState.tgBridge.memberLinks = Array.isArray(data.memberLinks) ? data.memberLinks : [];
+      jState.tgBridge.proofs = Array.isArray(data.proofs) ? data.proofs : [];
+      jState.tgBridge.loadedMonth = targetMonth;
+      jState.tgBridge.lastSyncAt = getNowTimeWib();
+
+      // Auto-sync matched Telegram proofs into lightweight gsmAttendance references (`photo: "tg:id1,id2"`)
+      let syncedCount = 0;
+      if (canWriteClinical() && jState.tgBridge.proofs.length > 0 && jState.jobdesks.length > 0) {
+        const groups = new Map();
+        for (const p of jState.tgBridge.proofs) {
+          if (p.status !== "matched" || !p.member_id || !p.job_id || !p.date_wib) continue;
+          const key = `${p.date_wib}|${p.member_id}|${p.job_id}`;
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(p);
+        }
+
+        const pendingByAttId = new Map();
+        for (const [, list] of groups.entries()) {
+          list.sort((a, b) => Number(a.id) - Number(b.id));
+          const latest = list[list.length - 1];
+          const job = jState.jobdesks.find(j => j.id === latest.job_id);
+          if (!job) continue;
+          const targetCount = Math.max(1, Number(job.targetCount) || 1);
+          if (list.length < targetCount) continue;
+
+          const attId = `${latest.date_wib}_${latest.member_id}`;
+          const existing = jState.attendance.find(a => a.id === attId) || null;
+          const curTask = existing?.tasks?.[job.id];
+          const tgRef = `tg:${list.map(p => p.id).join(",")}`.slice(0, 60);
+          if (curTask?.done && (curTask?.photo === tgRef || (curTask?.photo && !String(curTask.photo).startsWith("tg:")))) {
+            continue;
+          }
+
+          if (!pendingByAttId.has(attId)) {
+            const member = GSM_TEAM_MEMBERS.find(m => m.id === latest.member_id) || {
+              id: latest.member_id,
+              name: latest.member_name || latest.member_id
+            };
+            pendingByAttId.set(attId, {
+              attId,
+              date: latest.date_wib,
+              member,
+              existing,
+              tasks: { ...(existing?.tasks || {}) }
+            });
+          }
+
+          const cleanCaption = String(latest.caption || "").replace(/#[a-zA-Z0-9_]+/g, "").trim();
+          const noteTxt = `✈️ Telegram #${latest.hashtag || extractJobHashtag(job)} (${list.length} foto)${cleanCaption ? ` — ${cleanCaption}` : ""}`.slice(0, 350);
+          pendingByAttId.get(attId).tasks[job.id] = {
+            done: true,
+            time: latest.time_wib || "08:00",
+            note: noteTxt,
+            photo: tgRef
+          };
+          syncedCount++;
+        }
+
+        if (pendingByAttId.size > 0) {
+          const email = getState().profile?.email || "petugas@gsm";
+          const nowIso = new Date().toISOString();
+          const items = Array.from(pendingByAttId.values());
+          for (let i = 0; i < items.length; i += 400) {
+            const batch = writeBatch(db);
+            items.slice(i, i + 400).forEach(({ attId, date, member, existing, tasks }) => {
+              batch.set(doc(db, "gsmAttendance", attId), {
+                id: attId,
+                date,
+                monthId: date.slice(0, 7),
+                memberId: member.id,
+                memberName: member.name,
+                checkInTime: existing?.checkInTime || "",
+                checkInPhoto: existing?.checkInPhoto || "",
+                checkInLoc: existing?.checkInLoc || "",
+                checkOutTime: existing?.checkOutTime || "",
+                checkOutPhoto: existing?.checkOutPhoto || "",
+                checkOutLoc: existing?.checkOutLoc || "",
+                status: existing?.status || "",
+                lateMinutes: existing?.lateMinutes || 0,
+                tasks,
+                notes: existing?.notes || "",
+                createdBy: existing?.createdBy || email,
+                updatedAt: nowIso,
+                updatedBy: email
+              });
+            });
+            await batch.commit();
+          }
+        }
+      }
+
+      if (!silent) {
+        const unmatchedCount = jState.tgBridge.proofs.filter(p => p.status === "unmatched").length;
+        showToast(
+          syncedCount > 0
+            ? `✅ ${syncedCount} bukti foto Telegram disinkronkan ke Checklist!`
+            : (unmatchedCount > 0
+                ? `🔄 Sinkron selesai • ${unmatchedCount} foto menunggu verifikasi hashtag/anggota.`
+                : "🔄 Bukti Telegram sudah sinkron terbaru!")
+        );
+      }
+    } catch (err) {
+      jState.tgBridge.error = err?.message || "Gagal terhubung ke jembatan Telegram";
+      if (!silent) showToast("❌ Gagal sinkron Telegram: " + jState.tgBridge.error);
+    } finally {
+      jState.tgBridge.loading = false;
+      if (getState().currentTab === "jobdesk") render();
+    }
+  }
+
+  async function setupTelegramWebhook() {
+    if (!isAdmin()) return;
+    try {
+      const res = await callTelegramBridge("action=setup_webhook", "POST", { jobs: buildCatalogPayload() });
+      await syncTelegramProofs({ silent: true });
+      showToast(`✅ Webhook GSM Bot${res.botUsername ? ` (@${res.botUsername})` : ""} berhasil diaktifkan!`);
+    } catch (err) {
+      showToast("❌ " + (err?.message || "Gagal mengaktifkan webhook GSM Bot"));
+    }
+  }
+
+  async function assignUnmatchedProof(proofId) {
+    if (!isAdmin()) return;
+    const memberId = document.getElementById(`tgAssignMember_${proofId}`)?.value || "";
+    const jobId = document.getElementById(`tgAssignJob_${proofId}`)?.value || "";
+    if (!memberId || !jobId) {
+      showToast("⚠️ Pilih anggota tim dan jobdesk terlebih dahulu.");
+      return;
+    }
+    const job = jState.jobdesks.find(j => j.id === jobId);
+    try {
+      await callTelegramBridge("action=assign_proof", "POST", {
+        proofId: Number(proofId),
+        memberId,
+        jobId,
+        jobTitle: job?.title || jobId,
+        hashtag: job ? extractJobHashtag(job) : ""
+      });
+      await syncTelegramProofs({ silent: false });
+    } catch (err) {
+      showToast("❌ Gagal menetapkan bukti foto: " + err.message);
+    }
+  }
+
+  async function ignoreUnmatchedProof(proofId) {
+    if (!isAdmin()) return;
+    if (!confirm("Abaikan foto ini dari antrean bukti jobdesk?")) return;
+    try {
+      await callTelegramBridge("action=assign_proof", "POST", {
+        proofId: Number(proofId),
+        ignore: true
+      });
+      await syncTelegramProofs({ silent: true });
+      showToast("🗑️ Foto diabaikan dari antrean.");
+    } catch (err) {
+      showToast("❌ Gagal mengabaikan foto: " + err.message);
+    }
+  }
+
   // ==================== MAIN RENDER ====================
   function render() {
     const container = document.getElementById("jobdeskModuleRoot");
     if (!container) return;
 
     const todayIso = getState().todayIso || getLocalTodayIsoJob();
+    const syncMonth = jState.subTab === "hari_ini" ? todayIso.slice(0, 7) : jState.selectedMonth;
+    if (jState.tgBridge.loadedMonth !== syncMonth && !jState.tgBridge.loading && typeof getIdToken === "function") {
+      syncTelegramProofs({ silent: true, month: syncMonth });
+    }
     const dk = getDayKeyFromIso(todayIso);
     const dayObj = DAY_KEYS_ORDER.find(x => x.key === dk);
     const daySched = jState.schedule.days?.[dk] || { active: true, start: "07:30", end: "16:30" };
@@ -782,9 +1085,12 @@ export function createJobdeskController(deps) {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <div>
             <h3 style="margin:0;font-size:15px;">✅ Checklist Jobdesk Hari Ini (${doneCount}/${myJobs.length} Selesai)</h3>
-            <div class="muted-sm">Selesaikan tugas harian dan lampirkan bukti foto/catatan sesuai jenis bukti tiap tugas</div>
+            <div class="muted-sm">Selesaikan tugas harian via foto di topik <strong>Dok. Jobdesc</strong> Telegram (#hashtag) atau upload langsung</div>
           </div>
-          <span class="badge-soft" style="font-weight:800;font-size:12.5px;">${pct}%</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm" onclick="app.syncJobdeskTelegram()" ${jState.tgBridge.loading ? "disabled" : ""}>${jState.tgBridge.loading ? "⏳ Sinkron..." : "✈️ Sinkron Telegram"}</button>
+            <span class="badge-soft" style="font-weight:800;font-size:12.5px;">${pct}%</span>
+          </div>
         </div>
         <div class="progress-track" style="margin-bottom:14px;"><div class="progress-fill" style="width:${pct}%"></div></div>
 
@@ -793,6 +1099,10 @@ export function createJobdeskController(deps) {
             ${myJobs.map(job => {
               const tRec = att?.tasks?.[job.id] || null;
               const isDone = Boolean(tRec?.done);
+              const jobTag = extractJobHashtag(job);
+              const tgTodayCount = jState.tgBridge.proofs.filter(
+                p => p.status === "matched" && p.date_wib === todayIso && p.member_id === member.id && p.job_id === job.id
+              ).length;
               const proofBadge = job.proofType === "foto"
                 ? `📷 Upload Foto (Target ${job.targetCount})`
                 : (job.proofType === "teks" ? "📝 Laporan Teks" : "☑️ Ceklis Saja");
@@ -803,6 +1113,8 @@ export function createJobdeskController(deps) {
                       <strong>${isDone ? "✅ " : ""}${esc(job.title)}</strong>
                       <span class="jd-pill is-sched">${esc(formatScheduleBadge(job))}</span>
                       <span class="jd-pill">${esc(proofBadge)} • Bobot ${job.weight}</span>
+                      ${job.proofType === "foto" ? `<span class="jd-pill is-tg">#${esc(jobTag)}</span>` : ""}
+                      ${!isDone && tgTodayCount > 0 ? `<span class="jd-pill" style="background:#DBEAFE;color:#1D4ED8;">✈️ ${tgTodayCount}/${job.targetCount} foto di Telegram</span>` : ""}
                     </div>
                     ${job.description ? `<div class="muted-sm" style="margin-top:2px;">${esc(job.description)}</div>` : ""}
                     ${isDone ? `
@@ -1075,12 +1387,97 @@ export function createJobdeskController(deps) {
 
   // ==================== SUB-TAB 5: MANAJEMEN JOBDESK TIM GSM ====================
   function renderJobdeskManagePanel(admin) {
+    const tb = jState.tgBridge;
+    const unmatched = (tb.proofs || []).filter(p => p.status === "unmatched");
+    const statusPill = !tb.tokenConfigured
+      ? `<span class="badge-soft" style="background:#FEF3C7;color:#92400E;">🔑 Menunggu Token GSM Bot di Supabase</span>`
+      : (tb.webhookActive
+          ? `<span class="badge-soft" style="background:#DCFCE7;color:#166534;">🟢 Aktif ${tb.botUsername ? `(@${esc(tb.botUsername)})` : ""}</span>`
+          : `<span class="badge-soft" style="background:#DBEAFE;color:#1D4ED8;">🟡 Token Siap — Klik Hubungkan Webhook</span>`);
+    const topicSummary = tb.config?.group_chat_id
+      ? `📌 Terkunci ke grup <strong>${esc(tb.config.group_title || "Grup GSM")}</strong> (Topik ID: <code class="mono">${tb.config.topic_thread_id != null ? tb.config.topic_thread_id : "Utama"}</code>)`
+      : `⏳ Topik belum dikunci — masuk ke topik <strong>Dok. Jobdesc</strong> di grup Telegram lalu ketik <code>/settopik</code>`;
+
+    const bridgeCardHtml = `
+      <div class="card-block" style="margin-bottom:14px;border-left:4px solid #0284C7;background:#F8FAFC;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h3 style="margin:0;font-size:15px;">✈️ Jembatan GSM Bot Telegram (Topik Dok. Jobdesc)</h3>
+              ${statusPill}
+            </div>
+            <div class="muted-sm" style="margin-top:3px;">Foto tim tetap disimpan di server Telegram (Firestore tetap super ringan). Aplikasi otomatis mengambil link foto &amp; checklist KPI lewat #hashtag.</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm" onclick="app.syncJobdeskTelegram()" ${tb.loading ? "disabled" : ""}>${tb.loading ? "⏳ Sinkron..." : "🔄 Sinkron Sekarang"}</button>
+            ${admin ? `<button type="button" class="btn-sm btn-sm-primary" onclick="app.setupJobdeskTelegramWebhook()">🔗 Hubungkan Webhook Bot</button>` : ""}
+          </div>
+        </div>
+
+        <div style="font-size:12.5px;background:#fff;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;margin-bottom:10px;line-height:1.55;">
+          <div>${topicSummary}</div>
+          <div class="muted-sm" style="margin-top:4px;">
+            <strong>Perintah di grup Telegram:</strong>
+            <code>/settopik</code> (kunci topik Dok. Jobdesc) •
+            <code>/daftar nama</code> (hubungkan akun anggota, mis. <code>/daftar sazkia</code>) •
+            <code>/hashtag</code> (lihat daftar kode jobdesc)
+          </div>
+          ${tb.memberLinks.length > 0 ? `
+            <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+              <span class="muted-sm" style="font-size:11.5px;">Anggota terhubung (${tb.memberLinks.length}/6):</span>
+              ${tb.memberLinks.map(l => `<span class="badge-soft" style="background:#DCFCE7;color:#166534;font-size:11px;">✓ ${esc(l.member_name)} (${esc(l.telegram_username ? `@${l.telegram_username}` : l.telegram_name)})</span>`).join("")}
+            </div>
+          ` : `<div class="muted-sm" style="margin-top:5px;font-size:11.5px;">Belum ada anggota yang mengetik <code>/daftar nama</code> di grup Telegram.</div>`}
+        </div>
+
+        ${unmatched.length > 0 && admin ? `
+          <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:10px 12px;">
+            <div style="font-weight:700;font-size:12.5px;color:#92400E;margin-bottom:8px;">⚠️ Antrean Verifikasi Foto Telegram (${unmatched.length} foto belum dikenali hashtag/anggotanya)</div>
+            <div class="table-scroll">
+              <table class="raker-table" style="min-width:600px;font-size:11.5px;background:#fff;">
+                <thead>
+                  <tr><th>Tanggal</th><th>Pengirim TG</th><th>Caption</th><th>Tetapkan Anggota &amp; Jobdesk</th><th>Aksi</th></tr>
+                </thead>
+                <tbody>
+                  ${unmatched.map(p => `
+                    <tr>
+                      <td class="mono" style="white-space:nowrap;">${esc(fmtDateShortJob(p.date_wib))} ${esc(p.time_wib || "")}</td>
+                      <td><strong>${esc(p.telegram_sender_name || "-")}</strong></td>
+                      <td>${esc(p.caption || "(tanpa caption)")}</td>
+                      <td>
+                        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                          <select id="tgAssignMember_${p.id}" class="select-input" style="width:auto;padding:4px 6px;font-size:11px;">
+                            <option value="">-- Anggota --</option>
+                            ${GSM_TEAM_MEMBERS.map(m => `<option value="${esc(m.id)}" ${p.member_id === m.id ? "selected" : ""}>${esc(m.shortName)}</option>`).join("")}
+                          </select>
+                          <select id="tgAssignJob_${p.id}" class="select-input" style="width:auto;max-width:190px;padding:4px 6px;font-size:11px;">
+                            <option value="">-- Pilih Jobdesk --</option>
+                            ${jState.jobdesks.map(j => `<option value="${esc(j.id)}" ${p.job_id === j.id ? "selected" : ""}>#${esc(extractJobHashtag(j))} — ${esc(j.title)}</option>`).join("")}
+                          </select>
+                        </div>
+                      </td>
+                      <td style="white-space:nowrap;">
+                        <button type="button" class="btn-sm" onclick="app.previewRawTelegramProof(${p.id})" title="Lihat foto">📷</button>
+                        <button type="button" class="btn-sm btn-sm-primary" onclick="app.assignUnmatchedTelegramProof(${p.id})">✓ Tetapkan</button>
+                        <button type="button" class="btn-sm btn-sm-danger" onclick="app.ignoreUnmatchedTelegramProof(${p.id})" title="Abaikan">✕</button>
+                      </td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+
     return `
+      ${bridgeCardHtml}
       <div class="card-block">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
           <div>
             <h3 style="margin:0;font-size:15.5px;">📋 Daftar Jobdesk Harian, Mingguan &amp; Bulanan Tim GSM</h3>
-            <div class="muted-sm">Atur daftar tugas SOP Griya Sehat Maryam, jenis bukti, bobot KPI, dan pembagian per anggota tim</div>
+            <div class="muted-sm">Atur daftar tugas SOP Griya Sehat Maryam, kode #hashtag Telegram, jenis bukti, bobot KPI, dan pembagian per anggota tim</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${admin && jState.jobdesks.length === 0 ? `<button type="button" class="btn-secondary" onclick="app.seedDefaultGsmJobdesks()">⚡ Muat 9 Jobdesk Standar GSM</button>` : ""}
@@ -1092,6 +1489,8 @@ export function createJobdeskController(deps) {
           <div class="jd-list">
             ${jState.jobdesks.map(job => {
               const proofTxt = job.proofType === "foto" ? `Target ${job.targetCount} Foto` : (job.proofType === "teks" ? "Laporan Teks" : "Ceklis Saja");
+              const jobTag = extractJobHashtag(job);
+              const jobChat = extractJobChatId(job);
               return `
                 <div class="jd-task-row ${job.active === false ? "is-inactive" : ""}">
                   <div class="jd-task-main">
@@ -1099,7 +1498,8 @@ export function createJobdeskController(deps) {
                       <strong>${esc(job.title)}</strong>
                       <span class="jd-pill is-sched">${esc(formatScheduleBadge(job))}</span>
                       <span class="jd-pill">${esc(proofTxt)} • Bobot ${job.weight}</span>
-                      ${job.telegramChatId ? `<span class="jd-pill is-tg">TG: ${esc(job.telegramChatId)}</span>` : ""}
+                      <span class="jd-pill is-tg">#${esc(jobTag)}</span>
+                      ${jobChat ? `<span class="jd-pill">TG: ${esc(jobChat)}</span>` : ""}
                       ${job.active === false ? `<span class="jd-pill is-off">Nonaktif</span>` : ""}
                     </div>
                     ${job.description ? `<div class="muted-sm" style="margin-top:3px;">${esc(job.description)}</div>` : ""}
@@ -1191,15 +1591,18 @@ export function createJobdeskController(deps) {
     try {
       const batch = writeBatch(db);
       DEFAULT_GSM_JOBDESKS.forEach(j => {
+        const tag = DEFAULT_JOB_HASHTAGS[j.id] || extractJobHashtag(j);
         batch.set(doc(db, "gsmJobdesks", j.id), {
           ...j,
+          telegramChatId: packJobTelegramField(j.telegramChatId, tag),
           createdBy: email,
           updatedAt: nowIso,
           updatedBy: email
         });
       });
       await batch.commit();
-      showToast("✅ 9 Jobdesk Standar SOP GSM berhasil dimuat ke Cloud!");
+      pushCatalogToTelegramBridge();
+      showToast("✅ 9 Jobdesk Standar SOP GSM (+ #hashtag Telegram) berhasil dimuat ke Cloud!");
     } catch (err) {
       showToast("❌ Gagal memuat jobdesk standar: " + err.message);
     }
@@ -1249,7 +1652,9 @@ export function createJobdeskController(deps) {
     document.getElementById("jdTargetCount").value = String(job ? (job.targetCount ?? 1) : 1);
     document.getElementById("jdWeight").value = String(job ? (job.weight ?? 1) : 1);
     document.getElementById("jdOrder").value = String(job ? (job.order ?? 1) : (jState.jobdesks.length + 1));
-    document.getElementById("jdTgChat").value = job ? (job.telegramChatId || "") : "";
+    const hashEl = document.getElementById("jdHashtag");
+    if (hashEl) hashEl.value = job ? `#${extractJobHashtag(job)}` : "";
+    document.getElementById("jdTgChat").value = job ? extractJobChatId(job) : "";
     document.getElementById("jdActive").checked = job ? (job.active !== false) : true;
 
     renderJobdeskModalChips();
@@ -1269,7 +1674,10 @@ export function createJobdeskController(deps) {
       const targetCount = Math.max(1, Math.min(50, parseInt(document.getElementById("jdTargetCount").value, 10) || 1));
       const weight = Math.max(1, Math.min(20, parseInt(document.getElementById("jdWeight").value, 10) || 1));
       const order = Math.max(0, Math.min(999, parseInt(document.getElementById("jdOrder").value, 10) || 0));
-      const telegramChatId = (document.getElementById("jdTgChat").value || "").trim().slice(0, 80);
+      const rawTgChat = (document.getElementById("jdTgChat").value || "").trim().slice(0, 40);
+      const rawHashtag = (document.getElementById("jdHashtag")?.value || "").trim();
+      const autoTag = rawHashtag ? normalizeJobHashtag(rawHashtag) : extractJobHashtag({ id: jState.editingJobId, title });
+      const telegramChatId = packJobTelegramField(rawTgChat, autoTag);
       const active = Boolean(document.getElementById("jdActive").checked);
       const dateStart = (jState.formScheduleType === "rentang" || jState.formScheduleType === "sekali")
         ? (document.getElementById("jdDateStart").value || "")
@@ -1294,8 +1702,9 @@ export function createJobdeskController(deps) {
         updatedAt: new Date().toISOString(),
         updatedBy: email
       });
+      pushCatalogToTelegramBridge();
       closeModal("modalGsmJobdesk");
-      showToast(`✅ Jobdesk "${title}" tersimpan!`);
+      showToast(`✅ Jobdesk "${title}" (#${autoTag}) tersimpan!`);
     } catch (err) {
       showToast("❌ Gagal menyimpan jobdesk: " + err.message);
     } finally {
@@ -1532,10 +1941,11 @@ export function createJobdeskController(deps) {
         updatedBy: email
       });
 
-      if (job?.telegramChatId) {
+      const directChatId = extractJobChatId(job);
+      if (directChatId) {
         sendTelegramOptional(
           `✅ <b>LAPORAN JOBDESK TIM GSM</b>\n👤 <b>${esc(member.name)}</b>\n📋 ${esc(job.title)}\n🕒 ${esc(fmtDateShortJob(date))} (${getNowTimeWib()} WIB)${note ? `\n📝 ${esc(note)}` : ""}`,
-          job.telegramChatId
+          directChatId
         );
       }
 
@@ -1547,6 +1957,67 @@ export function createJobdeskController(deps) {
       jState.saving = false;
       if (btn) btn.disabled = false;
     }
+  }
+
+  async function renderTelegramPhotoGalleryInModal(proofIds, caption) {
+    const bodyEl = document.getElementById("jpViewBody");
+    const titleEl = document.getElementById("jpViewTitle");
+    if (titleEl) titleEl.textContent = "📷 Bukti Dokumentasi Telegram GSM";
+    revokeBridgeObjectUrls();
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div style="font-size:13px;font-weight:600;margin-bottom:10px;color:#334155;">${esc(caption)}</div>
+        <div class="empty-state" style="padding:20px;">⏳ Mengambil foto langsung dari server Telegram secara aman...</div>
+      `;
+    }
+    document.getElementById("modalGsmPhotoView").classList.remove("hidden");
+
+    try {
+      const token = typeof getIdToken === "function" ? await getIdToken() : "";
+      if (!token) throw new Error("Sesi login diperlukan untuk melihat foto.");
+      const cards = [];
+      for (const pid of proofIds) {
+        const meta = jState.tgBridge.proofs.find(p => Number(p.id) === Number(pid)) || null;
+        const tgLink = meta ? buildTelegramMessageLink(meta) : "";
+        const resp = await fetch(`${SUPABASE_TG_BOT_URL}?action=photo&id=${encodeURIComponent(pid)}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!resp.ok) {
+          cards.push(`<div class="empty-state" style="padding:12px;">⚠️ Foto #${esc(pid)} gagal dimuat (HTTP ${resp.status}).${tgLink ? ` <a href="${esc(tgLink)}" target="_blank" rel="noopener">✈️ Buka di Telegram</a>` : ""}</div>`);
+          continue;
+        }
+        const blob = await resp.blob();
+        const objUrl = URL.createObjectURL(blob);
+        jState.tgBridge.objectUrls.push(objUrl);
+        cards.push(`
+          <div style="margin-bottom:12px;">
+            <img src="${objUrl}" alt="Bukti Telegram #${esc(pid)}" style="width:100%;max-height:440px;object-fit:contain;border-radius:10px;border:1px solid #E2E8F0;background:#F8FAFC;" />
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:11.5px;color:#475569;">
+              <span>${meta ? `🕒 ${esc(fmtDateShortJob(meta.date_wib))} ${esc(meta.time_wib || "")} WIB • ${esc(meta.caption || `#${meta.hashtag || ""}`)}` : `Bukti Telegram #${esc(pid)}`}</span>
+              ${tgLink ? `<a href="${esc(tgLink)}" target="_blank" rel="noopener" class="btn-sm" style="text-decoration:none;">✈️ Buka Pesan Asli di Telegram</a>` : ""}
+            </div>
+          </div>
+        `);
+      }
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <div style="font-size:13px;font-weight:600;margin-bottom:10px;color:#334155;">${esc(caption)}</div>
+          ${cards.join("")}
+        `;
+      }
+    } catch (err) {
+      if (bodyEl) {
+        bodyEl.innerHTML = `<div class="empty-state" style="padding:18px;color:#991B1B;">❌ ${esc(err?.message || "Gagal memuat foto Telegram.")}</div>`;
+      }
+    }
+  }
+
+  function previewRawTelegramProof(proofId) {
+    const p = jState.tgBridge.proofs.find(x => Number(x.id) === Number(proofId));
+    const cap = p
+      ? `Foto Antrean Telegram • ${p.telegram_sender_name || "-"} (${fmtDateShortJob(p.date_wib)} ${p.time_wib || ""})${p.caption ? ` — ${p.caption}` : ""}`
+      : `Bukti Telegram #${proofId}`;
+    renderTelegramPhotoGalleryInModal([proofId], cap);
   }
 
   function previewPhoto(attId, kind, jobId = "") {
@@ -1561,6 +2032,13 @@ export function createJobdeskController(deps) {
       const job = jState.jobdesks.find(j => j.id === jobId);
       src = tRec?.photo || "";
       caption = `${job?.title || "Jobdesk"} • ${a.memberName} (${fmtDateShortJob(a.date)} ${tRec?.time || ""})${tRec?.note ? ` — ${tRec.note}` : ""}`;
+    }
+    if (typeof src === "string" && src.startsWith("tg:")) {
+      const ids = src.slice(3).split(",").map(s => s.trim()).filter(Boolean);
+      if (ids.length > 0) {
+        renderTelegramPhotoGalleryInModal(ids, caption);
+        return;
+      }
     }
     const bodyEl = document.getElementById("jpViewBody");
     const titleEl = document.getElementById("jpViewTitle");
@@ -1758,6 +2236,11 @@ export function createJobdeskController(deps) {
     handleProofPhotoSelect,
     submitTaskProof,
     previewPhoto,
+    previewRawTelegramProof,
+    syncTelegramProofs,
+    setupTelegramWebhook,
+    assignUnmatchedProof,
+    ignoreUnmatchedProof,
     submitLeaveRequest,
     reviewLeaveRequest,
     deleteLeaveRequest,

@@ -79,7 +79,7 @@ import { createKpiController } from "./kpi-ui.js?v=67";
 import { createP3aiController } from "./p3ai-ui.js?v=67";
 import { createImtController } from "./imt-ui.js?v=97";
 import { createRehabController } from "./rehab-ui.js?v=81";
-import { createJobdeskController } from "./jobdesk-ui.js?v=76";
+import { createJobdeskController } from "./jobdesk-ui.js?v=102";
 import {
   CLINICAL_ROLES,
   DEFAULT_MASTER_POLI,
@@ -589,6 +589,7 @@ const imtCtrl = createImtController({
 const jobdeskCtrl = createJobdeskController({
   db, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch,
   getState: () => state,
+  getIdToken: () => (auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve("")),
   isAdmin,
   canWriteClinical,
   showToast,
@@ -9420,7 +9421,12 @@ window.app = {
   reviewGsmLeaveRequest: (id, dec) => jobdeskCtrl.reviewLeaveRequest(id, dec),
   deleteGsmLeaveRequest: (id) => jobdeskCtrl.deleteLeaveRequest(id),
   saveGsmWorkSchedule: (e) => jobdeskCtrl.saveWorkSchedule(e),
-  exportJobdeskKpiCsv: () => jobdeskCtrl.exportKpiCsv()
+  exportJobdeskKpiCsv: () => jobdeskCtrl.exportKpiCsv(),
+  syncJobdeskTelegram: () => jobdeskCtrl.syncTelegramProofs({ silent: false }),
+  setupJobdeskTelegramWebhook: () => jobdeskCtrl.setupTelegramWebhook(),
+  assignUnmatchedTelegramProof: (id) => jobdeskCtrl.assignUnmatchedProof(id),
+  ignoreUnmatchedTelegramProof: (id) => jobdeskCtrl.ignoreUnmatchedProof(id),
+  previewRawTelegramProof: (id) => jobdeskCtrl.previewRawTelegramProof(id)
 };
 
 // Bootstrap Auth Listener, Live Presence Lifecycle & Auto-Date Rollover Guard
